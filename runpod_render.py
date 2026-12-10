@@ -61,10 +61,14 @@ def bundle(skip_frames):
     return out
 
 
+def exit_on_signal(signum, _frame):
+    raise SystemExit(f'terminated by signal {signum}')
+
+
 def main():
     # make termination run the `finally` blocks that copy frames back and delete the pod
     for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: (_ for _ in ()).throw(SystemExit('terminated')))
+        signal.signal(sig, exit_on_signal)
     ap = argparse.ArgumentParser()
     ap.add_argument('f0', type=int); ap.add_argument('f1', type=int, help='end frame (exclusive)')
     ap.add_argument('--clip', type=str.upper, choices=['A', 'B', 'C'], help='walk clip to render')
