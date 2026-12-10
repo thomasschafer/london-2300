@@ -5,3 +5,4 @@ frames/
 *.blend1
 __pycache__/
 .agy/
+__pycache__/
