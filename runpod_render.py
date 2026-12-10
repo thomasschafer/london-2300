@@ -10,7 +10,7 @@ script ends, however it ends, after copying back whatever frames exist (rerun wi
 resume: frames already present locally are skipped on the pod too). Check `runpodctl pod list` is empty if this
 script was killed.
 """
-import argparse, json, os, subprocess, tarfile, tempfile, time
+import argparse, json, os, signal, subprocess, tarfile, tempfile, time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # a small, current image that hosts are likely to have cached: Blender only needs Python and the host's NVIDIA driver
@@ -62,6 +62,9 @@ def bundle(skip_frames):
 
 
 def main():
+    # make termination run the `finally` blocks that copy frames back and delete the pod
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: (_ for _ in ()).throw(SystemExit('terminated')))
     ap = argparse.ArgumentParser()
     ap.add_argument('f0', type=int); ap.add_argument('f1', type=int, help='end frame (exclusive)')
     ap.add_argument('--clip', type=str.upper, choices=['A', 'B', 'C'], help='walk clip to render')
