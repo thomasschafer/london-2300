@@ -3,9 +3,9 @@
 
   python3 runpod_render.py 0 840 --out frames/cut1 [--samples 96] [--max-minutes 120] [--gpus "A,B"]
 
-Frames are `render.py frames` output (one PNG per frame, named by frame number), copied into --out. The code and the
-local asset cache (assets/: OSM data, Poly Haven textures, Quaternius characters) are uploaded together, so the pod
-downloads nothing but Python packages. Needs runpodctl configured (`runpodctl doctor`). The pod is deleted when the
+Frames are `render.py frames` output (one PNG per frame, named by frame number), copied into --out. The code (from
+the committed HEAD, not the working tree) and the local asset cache (assets/: OSM data, Poly Haven textures,
+Quaternius characters) are uploaded together, so the pod downloads nothing but Python packages. Needs runpodctl configured (`runpodctl doctor`). The pod is deleted when the
 script ends, however it ends, after copying back whatever frames exist (rerun with the same range and --out to
 resume: frames already present locally are skipped on the pod too). Check `runpodctl pod list` is empty if this
 script was killed.
@@ -18,7 +18,7 @@ IMAGE = 'runpod/pytorch:1.0.3-cu1281-torch291-ubuntu2404'
 GPUS = ['NVIDIA RTX PRO 4000 Blackwell', 'NVIDIA A40', 'NVIDIA GeForce RTX 4090', 'NVIDIA RTX PRO 4500 Blackwell',
         'NVIDIA L40S']
 KEY = os.path.expanduser('~/.runpod/ssh/runpodctl-ssh-key')
-BUNDLE = ['render.py', 'london2300', 'assets']
+CODE = ['render.py', 'london2300']
 SETUP = ('export LC_ALL=C.UTF-8 LANG=C.UTF-8; set -e; '
          'apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libxrender1 libxi6 '
          'libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 ffmpeg >/dev/null; '
@@ -41,15 +41,19 @@ def delete_strays(name):
 
 
 def bundle(skip_frames):
-    out = os.path.join(tempfile.mkdtemp(), 'bundle.tgz')
-    with tarfile.open(out, 'w:gz') as t:
-        for p in BUNDLE:
-            t.add(os.path.join(ROOT, p), arcname=p,
-                  filter=lambda i: None if '__pycache__' in i.name or i.name.endswith('.blend1') else i)
+    """Code from the committed HEAD (so a render matches a commit, whatever is being edited), plus the local asset
+    cache, which isn't in git."""
+    tmp = tempfile.mkdtemp()
+    code = os.path.join(tmp, 'code.tar')
+    run(['git', '-C', ROOT, 'archive', '--format=tar', '-o', code, 'HEAD', *CODE])
+    out = os.path.join(tmp, 'bundle.tgz')
+    with tarfile.open(out, 'w:gz') as t, tarfile.open(code) as c:
+        for m in c.getmembers():
+            t.addfile(m, c.extractfile(m) if m.isfile() else None)
+        t.add(os.path.join(ROOT, 'assets'), arcname='assets')
         # empty placeholder files for frames we already have, so --resume skips them on the pod
         for name in skip_frames:
-            info = tarfile.TarInfo(f'out/{name}')
-            t.addfile(info)
+            t.addfile(tarfile.TarInfo(f'out/{name}'))
     return out
 
 
@@ -66,33 +70,42 @@ def main():
     dest = os.path.abspath(a.out); os.makedirs(dest, exist_ok=True)
     have = sorted(f for f in os.listdir(dest) if f.endswith('.png') and os.path.getsize(os.path.join(dest, f)))
     tgz = bundle(have)
-    print(f'bundle {os.path.getsize(tgz) / 1e6:.0f} MB; {len(have)} frames already local', flush=True)
+    head = subprocess.run(['git', '-C', ROOT, 'rev-parse', '--short', 'HEAD'], text=True, capture_output=True).stdout.strip()
+    print(f'bundle {os.path.getsize(tgz) / 1e6:.0f} MB (code at {head}); {len(have)} frames already local', flush=True)
 
     pod_name = f'l2300-render-{os.getpid()}'
-    pod_id, errors = None, []
-    for gpu in a.gpus.split(','):
-        out = subprocess.run(['runpodctl', 'pod', 'create', '--name', pod_name, '--image', IMAGE, '--gpu-id', gpu,
-                              '--container-disk-in-gb', '30', '--ports', '22/tcp', '--wait', '--wait-timeout', '10m'],
-                             text=True, capture_output=True)
-        pods = [p for p in list_pods() if p.get('name') == pod_name]
-        if not out.returncode and pods:
-            pod_id = pods[0]['id']
-            break
-        errors.append(f'{gpu}: {(out.stdout + out.stderr).strip()[-200:]}')
-        delete_strays(pod_name)
-    if not pod_id:
-        raise SystemExit('no GPU available:\n' + '\n'.join(errors))
     started = time.time()
+    pod_id, errors = None, []
     try:
-        render_on_pod(a, pod_id, pod_name, tgz, dest, started)
+        for gpu in a.gpus.split(','):
+            out = subprocess.run(['runpodctl', 'pod', 'create', '--name', pod_name, '--image', IMAGE, '--gpu-id', gpu,
+                                  '--container-disk-in-gb', '30', '--ports', '22/tcp', '--wait', '--wait-timeout',
+                                  '10m'], text=True, capture_output=True)
+            pods = [p for p in list_pods() if p.get('name') == pod_name]
+            if out.returncode or not pods:
+                errors.append(f'{gpu}: {(out.stdout + out.stderr).strip()[-200:]}')
+                delete_strays(pod_name)
+                continue
+            pod_id = pods[0]['id']
+            COST[0] = float(pods[0].get('costPerHr') or 0)
+            endpoint = wait_for_ssh(pod_id)
+            if endpoint:
+                print(f'pod {pod_id} ({gpu}, ${COST[0]}/h) at {endpoint[0]}:{endpoint[1]}', flush=True)
+                render_on_pod(a, endpoint, tgz, dest, started)
+                break
+            # some hosts stall pulling the image: give up on this one and try the next GPU type
+            errors.append(f'{gpu}: pod {pod_id} never became reachable over SSH')
+            print(errors[-1], flush=True)
+            delete_strays(pod_name)
+            pod_id = None
+        else:
+            raise SystemExit('no GPU available:\n' + '\n'.join(errors))
     finally:
-        run(['runpodctl', 'pod', 'delete', pod_id], capture_output=True)
         delete_strays(pod_name)
         mins = (time.time() - started) / 60
         n = len([f for f in os.listdir(dest) if f.endswith('.png')])
-        print(f'pod {pod_id} deleted after {mins:.1f} min (about ${COST[0] * mins / 60:.2f}); '
+        print(f'pods deleted after {mins:.1f} min (about ${COST[0] * mins / 60:.2f}); '
               f'{n} frames in {os.path.relpath(dest, ROOT)}', flush=True)
-
 
 COST = [0.0]
 
@@ -101,9 +114,9 @@ def list_pods():
     return json.loads(subprocess.run(['runpodctl', 'pod', 'list'], text=True, capture_output=True, check=True).stdout)
 
 
-def wait_for_ssh(pod_id, timeout=900):
-    """Return (ip, port) once the pod's SSH endpoint is up. `pod create --wait` can return while the container is
-    still starting, before SSH details exist."""
+def wait_for_ssh(pod_id, timeout=480):
+    """Return (ip, port) once the pod's SSH endpoint is up, or None if it isn't up within `timeout` seconds.
+    `pod create --wait` can return while the container is still starting, before SSH details exist."""
     deadline = time.time() + timeout
     last = ''
     while time.time() < deadline:
@@ -122,14 +135,12 @@ def wait_for_ssh(pod_id, timeout=900):
             if not probe.returncode:
                 return ip, str(port)
         time.sleep(10)
-    raise SystemExit(f'pod {pod_id} never became reachable over SSH; last ssh info: {last[-400:]}')
+    print(f'last ssh info for {pod_id}: {last[-300:]}', flush=True)
+    return None
 
 
-def render_on_pod(a, pod_id, pod_name, tgz, dest, started):
-    pod = next(p for p in list_pods() if p['id'] == pod_id)
-    COST[0] = float(pod.get('costPerHr') or 0)
-    ip, port = wait_for_ssh(pod_id)
-    print(f'pod {pod_id} ({pod.get("gpuId")}, ${COST[0]}/h) at {ip}:{port}', flush=True)
+def render_on_pod(a, endpoint, tgz, dest, started):
+    ip, port = endpoint
     ssh = ['ssh', '-i', KEY, '-p', port, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30',
            f'root@{ip}']
     try:
