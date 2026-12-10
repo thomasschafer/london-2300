@@ -27,7 +27,7 @@ import time
 import bpy
 
 from london2300.build import build_scene
-from london2300.camera import KEY_MOMENTS, pose_camera_at_frame
+from london2300.camera import EXTRA_VIEWS, KEY_MOMENTS, pose_camera_at_frame, pose_camera_static
 from london2300.config import CLIP_DURATION, FPS, FRAMES_DIR, RENDERS_DIR
 
 
@@ -51,18 +51,23 @@ def _render_frame(state, frame: int, filepath: str, motion_blur: bool = True) ->
 
 def cmd_still(args: argparse.Namespace) -> None:
     os.makedirs(args.out, exist_ok=True)
-    targets: list[tuple[str, float]] = []
+    targets: list[tuple[str, float | tuple]] = []
     if args.presets:
         for name, sec in KEY_MOMENTS.items():
             targets.append((f"still_{name}.png", sec))
+    if args.extras:
+        for name, spec in EXTRA_VIEWS.items():
+            targets.append((f"still_{name}.png", spec))
     for item in args.times:
         if item in KEY_MOMENTS:
             targets.append((f"still_{item}.png", KEY_MOMENTS[item]))
+        elif item in EXTRA_VIEWS:
+            targets.append((f"still_{item}.png", EXTRA_VIEWS[item]))
         else:
             sec = float(item)
             targets.append((f"still_t{sec:05.2f}s.png", sec))
     if not targets:
-        raise SystemExit("still: pass --presets or one or more timestamps/moment names")
+        raise SystemExit("still: pass --presets, --extras, or one or more timestamps/moment names")
 
     state = build_scene(
         samples=args.samples,
@@ -70,11 +75,19 @@ def cmd_still(args: argparse.Namespace) -> None:
         gpu_mode=args.gpu,
         motion_blur=not args.no_motion_blur,
     )
-    for filename, sec in targets:
-        frame = int(round(sec * FPS))
+    for filename, target in targets:
         out_path = os.path.join(args.out, filename)
-        dt = _render_frame(state, frame, out_path, motion_blur=not args.no_motion_blur)
-        print(f"still {filename} (t={sec:.2f}s, f={frame}): {dt:.1f}s -> {out_path}", flush=True)
+        if isinstance(target, tuple):
+            pose_camera_static(state.scene, state.camera, *target)
+            state.scene.render.filepath = out_path
+            t0 = time.time()
+            bpy.ops.render.render(write_still=True)
+            dt = time.time() - t0
+            print(f"still {filename} (static view): {dt:.1f}s -> {out_path}", flush=True)
+        else:
+            frame = int(round(target * FPS))
+            dt = _render_frame(state, frame, out_path, motion_blur=not args.no_motion_blur)
+            print(f"still {filename} (t={target:.2f}s, f={frame}): {dt:.1f}s -> {out_path}", flush=True)
 
 
 def cmd_frames(args: argparse.Namespace) -> None:
@@ -144,6 +157,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
         "ffmpeg", "-y",
         "-framerate", f"{in_fps:.6f}",
         "-i", os.path.join(tmp_dir, "%05d.png"),
+        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
         "-r", str(FPS),
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
@@ -168,8 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-motion-blur", action="store_true")
 
     sp_still = sub.add_parser("still", help="Render one or more stills at chosen moments")
-    sp_still.add_argument("times", nargs="*", help="Timestamps in seconds or preset names (bank_of_england, royal_exchange, mansion_house, poultry)")
-    sp_still.add_argument("--presets", action="store_true", help="Render all key view preset stills")
+    sp_still.add_argument("times", nargs="*", help="Timestamps in seconds or preset names (bank_of_england, royal_exchange, mansion_house, poultry, midland_bank_poultry, royal_exchange_detail)")
+    sp_still.add_argument("--presets", action="store_true", help="Render all 4 key trajectory preset stills")
+    sp_still.add_argument("--extras", action="store_true", help="Render extra architectural detail stills (Midland Bank/Poultry & Royal Exchange closeup)")
     sp_still.add_argument("--out", default=RENDERS_DIR)
     add_common(sp_still, default_samples=48, default_scale=75)
     sp_still.set_defaults(func=cmd_still)

@@ -26,12 +26,18 @@ EYE_HEIGHT = 1.65  # metres (DESIGN.md)
 LENS_MM = 24.0     # 24 mm full-frame equivalent
 SENSOR_W_MM = 36.0
 
-# Key timestamps for the 3 core establishing stills (plus Mansion House glance)
+# Key timestamps for the 4 core trajectory stills
 KEY_MOMENTS = {
     "bank_of_england": 1.2,
     "royal_exchange": 6.4,
-    "mansion_house": 11.2,
+    "mansion_house": 11.6,
     "poultry": 27.2,
+}
+
+# Extra static inspection viewpoints (x, y, z, yaw_deg, pitch_deg) to showcase architectural detail
+EXTRA_VIEWS = {
+    "midland_bank_poultry": (-50.0, 6.2, 1.65, 292.0, 10.5),
+    "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
 }
 
 
@@ -231,12 +237,13 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
         (1.6, 36.0),   # Slow admiring pan along Soane's south front toward the central Corinthian portico
         (3.6, 48.0),   # Sweeping east along Threadneedle St curtain wall
         (5.4, 79.0),   # Turn right (east) across Bank junction -> Wellington, War Memorial, Royal Exchange & towers
-        (7.4, 83.0),   # Hold across Royal Exchange portico & eastern 2300 skyline
-        (9.6, 224.0),  # Swing right across the open junction -> Mansion House portico
-        (11.8, 236.0), # Take in Mansion House's 6-column portico on its high podium
-        (14.2, 267.0), # Turn forward (west) down Mansion House Street toward Poultry
-        (17.5, 278.0), # Brief natural glance slightly right toward Princes St / The Ned
-        (20.2, 268.0), # Return gaze straight down Poultry toward No 1 Poultry's striped prow
+        (7.2, 83.0),   # Hold across Royal Exchange portico & eastern 2300 skyline
+        (8.8, 154.0),  # Slower, natural 140-deg turn sweeping past Cornhill / Lombard St
+        (10.5, 226.0), # Settle across the open junction onto Mansion House portico
+        (12.2, 236.0), # Take in Mansion House's 6-column portico & balustraded stairs
+        (14.6, 267.0), # Turn forward (west) down Mansion House Street toward Poultry
+        (17.8, 279.0), # Brief natural glance slightly right toward 1 Princes St / Lutyens' Midland Bank
+        (20.6, 268.0), # Return gaze straight down Poultry toward No 1 Poultry's striped prow
         (24.5, 270.0), # Walking toward Poultry mouth, framing No 1 Poultry & Cheapside
         (28.0, 269.0), # Strong closing composition straight into Poultry
     ])
@@ -245,10 +252,10 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
         (2.4, 15.0),   # Natural slight upward glance at Baker's pediment & copper cupolas
         (4.2, 7.0),    # Settling back toward eye level as head turns east
         (5.6, 5.5),    # Framing Wellington statue, War Memorial, and Royal Exchange 8-column portico
-        (6.8, 11.0),   # Subtle glance up at the slender hazy 2300 eastern skyline towers
-        (8.8, 4.0),    # Eye level turning toward Mansion House
-        (11.2, 7.5),   # Looking slightly up at Mansion House's elevated 6-column portico & pediment
-        (14.0, 2.5),   # Natural walking horizon down Mansion House Street
+        (6.8, 11.5),   # Subtle glance up at the slender hazy 2300 eastern lattice towers
+        (9.0, 4.0),    # Eye level sweeping across Lombard St toward Mansion House
+        (11.6, 7.5),   # Looking slightly up at Mansion House's elevated 6-column portico & pediment
+        (14.4, 2.5),   # Natural walking horizon down Mansion House Street
         (19.0, 4.5),   # Slight lift as No 1 Poultry approaches
         (24.5, 9.0),   # Taking in No 1 Poultry's full striped clock tower & prow
         (28.0, 8.0),   # Closing view framing No 1 Poultry cleanly and Poultry stretching west
@@ -307,6 +314,39 @@ def create_walking_camera(scene: bpy.types.Scene) -> bpy.types.Object:
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
     return cam_obj
+
+
+def pose_camera_static(
+    scene: bpy.types.Scene,
+    cam_obj: bpy.types.Object,
+    x: float,
+    y: float,
+    z: float,
+    yaw_deg: float,
+    pitch_deg: float,
+    roll_deg: float = 0.0,
+) -> None:
+    """Pose the camera at an arbitrary static world viewpoint (compass yaw CW from +Y North)."""
+    if cam_obj.animation_data:
+        cam_obj.animation_data_clear()
+    yaw = math.radians(yaw_deg)
+    pitch = math.radians(pitch_deg)
+    roll = math.radians(roll_deg)
+    cp = math.cos(pitch)
+    fwd = Vector((math.sin(yaw) * cp, math.cos(yaw) * cp, math.sin(pitch))).normalized()
+    right = fwd.cross(Vector((0.0, 0.0, 1.0))).normalized()
+    up = right.cross(fwd).normalized()
+    if abs(roll) > 1e-6:
+        cr, sr = math.cos(roll), math.sin(roll)
+        right, up = right * cr - up * sr, right * sr + up * cr
+    from mathutils import Matrix
+    rot_mat = Matrix((
+        (right.x, up.x, -fwd.x),
+        (right.y, up.y, -fwd.y),
+        (right.z, up.z, -fwd.z),
+    ))
+    cam_obj.location = Vector((x, y, z))
+    cam_obj.rotation_euler = rot_mat.to_euler("XYZ")
 
 
 def pose_camera_at_frame(
