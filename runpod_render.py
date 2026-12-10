@@ -19,7 +19,7 @@ IMAGE = 'runpod/base:3.0.0-ubuntu2404'
 ENV = '{"NVIDIA_DRIVER_CAPABILITIES": "all"}'
 # tried in order until one is available: good ray-tracing performance per dollar first
 GPUS = ['NVIDIA RTX PRO 4000 Blackwell', 'NVIDIA A40', 'NVIDIA GeForce RTX 4090', 'NVIDIA RTX PRO 4500 Blackwell',
-        'NVIDIA L40S']
+        'NVIDIA GeForce RTX 5090', 'NVIDIA RTX A6000', 'NVIDIA L40S', 'NVIDIA RTX A5000', 'NVIDIA GeForce RTX 4080 SUPER']
 KEY = os.path.expanduser('~/.runpod/ssh/runpodctl-ssh-key')
 CODE = ['render.py', 'london2300']
 SETUP = ('export LC_ALL=C.UTF-8 LANG=C.UTF-8; set -e; '
@@ -93,7 +93,11 @@ def main():
                 continue
             pod_id = pods[0]['id']
             COST[0] = float(pods[0].get('costPerHr') or 0)
-            endpoint = wait_for_ssh(pod_id)
+            try:
+                created = json.loads(out.stdout[out.stdout.index('{'):])
+            except ValueError:
+                created = {}
+            endpoint = wait_for_ssh(pod_id, created)
             if endpoint:
                 print(f'pod {pod_id} ({gpu}, ${COST[0]}/h) at {endpoint[0]}:{endpoint[1]}', flush=True)
                 render_on_pod(a, endpoint, tgz, dest, started)
@@ -119,28 +123,40 @@ def list_pods():
     return json.loads(subprocess.run(['runpodctl', 'pod', 'list'], text=True, capture_output=True, check=True).stdout)
 
 
-def wait_for_ssh(pod_id, timeout=480):
-    """Return (ip, port) once the pod's SSH endpoint is up, or None if it isn't up within `timeout` seconds.
-    `pod create --wait` can return while the container is still starting, before SSH details exist."""
+def ssh_endpoint(d):
+    """(ip, port) of a pod's public SSH port from `pod create`/`pod get` JSON, or None if it isn't published yet."""
+    if not isinstance(d, dict):
+        return None
+    ssh = d.get('ssh') or {}
+    if ssh.get('ip') and ssh.get('port'):
+        return ssh['ip'], str(ssh['port'])
+    ip, ports = d.get('publicIp'), d.get('portMappings') or {}
+    if ip and ports.get('22'):
+        return ip, str(ports['22'])
+    return None
+
+
+def wait_for_ssh(pod_id, created, timeout=480):
+    """Return (ip, port) once we can log in to the pod over SSH, or None if that doesn't happen within `timeout`
+    seconds. Readiness is only judged by a real login: Runpod's status fields can lag minutes behind a container
+    that is already up."""
     deadline = time.time() + timeout
-    last = ''
+    info = created
     while time.time() < deadline:
-        r = subprocess.run(['runpodctl', 'ssh', 'info', pod_id], text=True, capture_output=True)
-        last = (r.stdout + r.stderr).strip()
+        endpoint = ssh_endpoint(info)
+        if endpoint:
+            probe = subprocess.run(['ssh', '-i', KEY, '-p', endpoint[1], '-o', 'StrictHostKeyChecking=accept-new',
+                                    '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', f'root@{endpoint[0]}', 'true'],
+                                   capture_output=True)
+            if not probe.returncode:
+                return endpoint
+        time.sleep(10)
+        r = subprocess.run(['runpodctl', 'pod', 'get', pod_id], text=True, capture_output=True)
         try:
             info = json.loads(r.stdout)
         except ValueError:
             info = {}
-        info = info.get('ssh', info) if isinstance(info, dict) else {}
-        ip, port = info.get('ip'), info.get('port')
-        if ip and port:
-            probe = subprocess.run(['ssh', '-i', KEY, '-p', str(port), '-o', 'StrictHostKeyChecking=accept-new',
-                                    '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', f'root@{ip}', 'true'],
-                                   capture_output=True)
-            if not probe.returncode:
-                return ip, str(port)
-        time.sleep(10)
-    print(f'last ssh info for {pod_id}: {last[-300:]}', flush=True)
+    print(f'pod {pod_id} last details: {json.dumps(info)[:600]}', flush=True)
     return None
 
 
