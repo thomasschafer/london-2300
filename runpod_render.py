@@ -13,7 +13,10 @@ script was killed.
 import argparse, json, os, subprocess, tarfile, tempfile, time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-IMAGE = 'runpod/pytorch:1.0.3-cu1281-torch291-ubuntu2404'
+# a small, current image that hosts are likely to have cached: Blender only needs Python and the host's NVIDIA driver
+# (mounted by the container runtime; OptiX needs every driver capability, hence NVIDIA_DRIVER_CAPABILITIES=all)
+IMAGE = 'runpod/base:3.0.0-ubuntu2404'
+ENV = '{"NVIDIA_DRIVER_CAPABILITIES": "all"}'
 # tried in order until one is available: good ray-tracing performance per dollar first
 GPUS = ['NVIDIA RTX PRO 4000 Blackwell', 'NVIDIA A40', 'NVIDIA GeForce RTX 4090', 'NVIDIA RTX PRO 4500 Blackwell',
         'NVIDIA L40S']
@@ -21,8 +24,9 @@ KEY = os.path.expanduser('~/.runpod/ssh/runpodctl-ssh-key')
 CODE = ['render.py', 'london2300']
 SETUP = ('export LC_ALL=C.UTF-8 LANG=C.UTF-8; set -e; '
          'apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libxrender1 libxi6 '
-         'libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 ffmpeg >/dev/null; '
-         'mkdir -p /root/l2300 && tar xzf /root/bundle.tgz -C /root/l2300 && cd /root/l2300 && '
+         'libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 curl >/dev/null; '
+         'command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; }; '
+         'export PATH=$HOME/.local/bin:$PATH; mkdir -p /root/l2300 && tar xzf /root/bundle.tgz -C /root/l2300 && cd /root/l2300 && '
          'uv venv -q -p 3.11 .venv && uv pip install -q -p .venv/bin/python bpy==5.0.1 numpy scipy pillow shapely '
          'pyproj requests && .venv/bin/python -c "import bpy; print(\'bpy\', bpy.app.version_string)"')
 
@@ -60,6 +64,7 @@ def bundle(skip_frames):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('f0', type=int); ap.add_argument('f1', type=int, help='end frame (exclusive)')
+    ap.add_argument('--clip', type=str.upper, choices=['A', 'B', 'C'], help='walk clip to render')
     ap.add_argument('--out', required=True, help='local directory for the frames')
     ap.add_argument('--samples', type=int, default=96)
     ap.add_argument('--scale', type=int, default=100)
@@ -79,7 +84,7 @@ def main():
     try:
         for gpu in a.gpus.split(','):
             out = subprocess.run(['runpodctl', 'pod', 'create', '--name', pod_name, '--image', IMAGE, '--gpu-id', gpu,
-                                  '--container-disk-in-gb', '30', '--ports', '22/tcp', '--wait', '--wait-timeout',
+                                  '--container-disk-in-gb', '30', '--ports', '22/tcp', '--env', ENV, '--wait', '--wait-timeout',
                                   '10m'], text=True, capture_output=True)
             pods = [p for p in list_pods() if p.get('name') == pod_name]
             if out.returncode or not pods:
@@ -150,10 +155,11 @@ def render_on_pod(a, endpoint, tgz, dest, started):
         budget = max(60, int(a.max_minutes * 60 - (time.time() - started)))
         print(f'rendering frames {a.f0}-{a.f1} (time cap {budget // 60} min)', flush=True)
         r = subprocess.run(ssh + [
-            f'export LC_ALL=C.UTF-8; cd /root/l2300 && '
-            f'timeout {budget} .venv/bin/python render.py frames {a.f0} {a.f1} --samples {a.samples} '
+            f'export LC_ALL=C.UTF-8; nvidia-smi -L; cd /root/l2300 && '
+            f'timeout {budget} .venv/bin/python render.py frames {a.f0} {a.f1} {"--clip " + a.clip if a.clip else ""} '
+            f'--samples {a.samples} '
             f'--scale {a.scale} --gpu OPTIX --out out --resume {a.extra} 2>&1 '
-            f'| grep --line-buffered -E "rendering on|^frame|Rendered|Error|Traceback|s/frame"'], text=True)
+            f'| grep --line-buffered -E "rendering on|^frame|^clip|Rendered|Error|Traceback|s/frame"'], text=True)
         if r.returncode:
             print(f'render exited with {r.returncode} (124 means the time cap was hit)', flush=True)
     finally:
