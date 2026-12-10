@@ -412,12 +412,21 @@ def _build_single_lattice_supertall(
     mats: MaterialPalette,
     coll: bpy.types.Collection,
 ) -> bpy.types.Object:
-    """Build a slender, calm 2300 super-tall tower with an exposed 3D structural diagrid lattice
-    and deeply recessed multi-storey open sky gardens (no 2020 boxy glass curtain walls!)."""
+    """Build a solid, calm, well-built 2300 super-tall tower: full architectural mass with visible
+    floor plates and shaded window facades, with the structural lattice and carved multi-storey
+    sky gardens expressed on top of the solid building volume."""
     bm = bmesh.new()
-    # Material slots: 0=sky_tower_frame (pale stone/composite lattice), 1=sky_tower_core (dark shaded core),
-    #                 2=foliage_skygarden (canopy greenery inside open sky gardens)
-    mat_slots = [mats.sky_tower_frame, mats.sky_tower_core, mats.foliage_skygarden]
+    # Material slots:
+    #   0 = sky_tower_frame  (warm pale architectural stone/composite structure, floor slabs & piers)
+    #   1 = sky_tower_facade (solid limestone spandrel + shaded matte window bays every 4.2 m)
+    #   2 = sky_tower_core   (deep matte shadowed inner core inside open sky-garden voids)
+    #   3 = foliage_skygarden (lush tree canopies inside recessed sky gardens)
+    mat_slots = [
+        mats.sky_tower_frame,
+        mats.sky_tower_facade,
+        mats.sky_tower_core,
+        mats.foliage_skygarden,
+    ]
 
     rot_z = math.radians(rot_deg)
     cr, sr = math.cos(rot_z), math.sin(rot_z)
@@ -426,15 +435,17 @@ def _build_single_lattice_supertall(
         return (cx + lx * cr - ly * sr, cy + lx * sr + ly * cr, lz)
 
     def _taper(z: float) -> float:
-        # Graceful architectural taper: 1.0 at base -> ~0.62 at crown
+        # Dignified subtle architectural taper (1.0 at base -> ~0.74 at crown) with gentle stepped feel
         f = max(0.0, min(1.0, z / total_h))
-        return 1.0 - 0.36 * (f ** 1.35)
+        return 1.0 - 0.26 * (f ** 1.25)
 
     def _in_garden(z_mid: float) -> bool:
         return any(g0 * total_h <= z_mid <= g1 * total_h for g0, g1 in sky_gardens)
 
-    # 1. Stepped/tapered architectural core modules (solid calm massing with dramatic open sky-garden cut-outs!)
-    n_modules = 24
+    # 1. Solid architectural building mass with crisp 3D floor-plate ledges every ~12.6 m (3 floors)
+    # and deeply carved multi-storey sky-garden terraces!
+    mod_h = 12.6
+    n_modules = max(14, int(round(total_h / mod_h)))
     mod_h = total_h / n_modules
     for mi in range(n_modules):
         z0 = mi * mod_h
@@ -445,37 +456,55 @@ def _build_single_lattice_supertall(
         d = base_d * s
 
         if _in_garden(zm):
-            # Deeply carved open multi-storey sky-garden terrace exposing structural frame & lush canopy!
-            _bm_add_box(bm, w * 0.52, d * 0.52, mod_h, cx, cy, zm, rot_z=rot_z, mat_idx=1)
-            _bm_add_box(bm, w * 0.98, d * 0.98, 2.0, cx, cy, z0 + 1.0, rot_z=rot_z, mat_idx=0)
-            for gx, gy, gs in ((-0.26, -0.26, 0.36), (0.26, -0.24, 0.38), (-0.24, 0.26, 0.36), (0.25, 0.25, 0.34)):
-                px, py, pz = _to_world(gx * w, gy * d, z0 + mod_h * 0.44)
-                _bm_add_box(bm, w * gs, d * gs, mod_h * 0.65, px, py, pz, rot_z=rot_z + 0.35, mat_idx=2)
+            # Recessed open sky-garden: solid shadowed inner lift core + wide garden terrace slab + trees
+            _bm_add_box(bm, w * 0.58, d * 0.58, mod_h, cx, cy, zm, rot_z=rot_z, mat_idx=2)
+            _bm_add_box(bm, w * 1.02, d * 1.02, 2.2, cx, cy, z0 + 1.1, rot_z=rot_z, mat_idx=0)
+            # Lush multi-layered tree canopy masses spilling across the recessed terrace
+            for gx, gy, gs, gh in (
+                (-0.32, -0.28, 0.34, 0.72),
+                (0.30, -0.30, 0.36, 0.78),
+                (-0.28, 0.30, 0.34, 0.68),
+                (0.32, 0.28, 0.32, 0.74),
+                (0.0, -0.34, 0.30, 0.62),
+                (-0.34, 0.0, 0.28, 0.66),
+            ):
+                px, py, pz = _to_world(gx * w, gy * d, z0 + 2.0 + mod_h * gh * 0.42)
+                _bm_add_box(bm, w * gs, d * gs, mod_h * gh, px, py, pz, rot_z=rot_z + 0.28, mat_idx=3)
         else:
-            # Solid architectural shaded core sitting just behind the exposed structural lattice
-            _bm_add_box(bm, w * 0.93, d * 0.93, mod_h - 0.15, cx, cy, zm, rot_z=rot_z, mat_idx=1)
-            # Crisp structural spandrel floor bands giving calm horizontal architectural scale
-            _bm_add_box(bm, w * 1.01, d * 1.01, 1.85, cx, cy, z0 + 0.92, rot_z=rot_z, mat_idx=0)
+            # Solid full-width architectural tower body with visible floor plates & recessed window bays!
+            _bm_add_box(bm, w * 0.96, d * 0.96, mod_h - 0.10, cx, cy, zm, rot_z=rot_z, mat_idx=1)
+            # Projecting 3D structural floor-plate belt & cornice slab every 3 storeys
+            _bm_add_box(bm, w * 1.015, d * 1.015, 1.35, cx, cy, z0 + 0.68, rot_z=rot_z, mat_idx=0)
+            # Intermediate slim vertical stone ribs along each face for architectural texture
+            for side_y in (-0.495, 0.495):
+                for u in (-0.25, 0.0, 0.25):
+                    rx, ry, rz = _to_world(u * w, side_y * d, zm)
+                    _bm_add_box(bm, 1.25, 0.85, mod_h, rx, ry, rz, rot_z=rot_z, mat_idx=0)
+            for side_x in (-0.495, 0.495):
+                for u in (-0.25, 0.0, 0.25):
+                    rx, ry, rz = _to_world(side_x * w, u * d, zm)
+                    _bm_add_box(bm, 0.85, 1.25, mod_h, rx, ry, rz, rot_z=rot_z, mat_idx=0)
 
-    # 2. Exposed 3D structural diagrid exoskeleton & tapered corner mega-columns (finer calm architectural scale)
-    n_diag = 14
+    # 2. Disciplined structural exoskeleton expressed ON TOP of the solid mass:
+    # sturdy tapered corner mega-columns + refined slim mega-diagrid braces (never hollow scaffolding!)
+    n_diag = 7
     diag_h = total_h / n_diag
-    strut_t = max(0.95, base_w * 0.028)
+    strut_t = max(0.55, base_w * 0.013)
 
-    for sx in (-0.5, 0.5):
-        for sy in (-0.5, 0.5):
+    for sx in (-0.495, 0.495):
+        for sy in (-0.495, 0.495):
             for di in range(n_diag):
                 z0, z1 = di * diag_h, (di + 1) * diag_h
                 s0, s1 = _taper(z0), _taper(z1)
                 p0 = _to_world(sx * base_w * s0, sy * base_d * s0, z0)
                 p1 = _to_world(sx * base_w * s1, sy * base_d * s1, z1)
-                _bm_add_strut(bm, p0, p1, strut_t * 1.45, mat_idx=0)
+                _bm_add_strut(bm, p0, p1, strut_t * 2.1, mat_idx=0)
 
     for di in range(n_diag):
         z0, z1 = di * diag_h, (di + 1) * diag_h
         s0, s1 = _taper(z0), _taper(z1)
-        w0, d0 = base_w * s0 * 0.5, base_d * s0 * 0.5
-        w1, d1 = base_w * s1 * 0.5, base_d * s1 * 0.5
+        w0, d0 = base_w * s0 * 0.505, base_d * s0 * 0.505
+        w1, d1 = base_w * s1 * 0.505, base_d * s1 * 0.505
         faces_pts = [
             ((-w0, -d0), (w0, -d0), (-w1, -d1), (w1, -d1)),
             ((w0, -d0), (w0, d0), (w1, -d1), (w1, d1)),
@@ -486,28 +515,17 @@ def _build_single_lattice_supertall(
             _bm_add_strut(bm, _to_world(bl[0], bl[1], z0), _to_world(tr[0], tr[1], z1), strut_t, mat_idx=0)
             _bm_add_strut(bm, _to_world(br[0], br[1], z0), _to_world(tl[0], tl[1], z1), strut_t, mat_idx=0)
 
-    # 3. Calm stepped/tapered architectural crown (no glowing spire)
+    # 3. Solid stepped architectural crown + penthouse parapet (no hollow wireframe tip!)
     s_top = _taper(total_h)
     tw, td = base_w * s_top, base_d * s_top
-    crown_h = 18.0
-    _bm_add_box(bm, tw * 0.72, td * 0.72, crown_h * 0.75, cx, cy, total_h + crown_h * 0.38, rot_z=rot_z, mat_idx=1)
-    for sx in (-0.48, 0.48):
-        for sy in (-0.48, 0.48):
-            _bm_add_strut(
-                bm,
-                _to_world(sx * tw, sy * td, total_h),
-                _to_world(sx * tw * 0.76, sy * td * 0.76, total_h + crown_h),
-                strut_t * 1.15,
-                mat_idx=0,
-            )
-    ct_pts = [
-        _to_world(-0.36 * tw, -0.36 * td, total_h + crown_h),
-        _to_world(0.36 * tw, -0.36 * td, total_h + crown_h),
-        _to_world(0.36 * tw, 0.36 * td, total_h + crown_h),
-        _to_world(-0.36 * tw, 0.36 * td, total_h + crown_h),
-    ]
-    for i in range(4):
-        _bm_add_strut(bm, ct_pts[i], ct_pts[(i + 1) % 4], strut_t * 1.0, mat_idx=0)
+    crown_h = 16.0
+    _bm_add_box(bm, tw * 1.02, td * 1.02, 3.2, cx, cy, total_h + 1.6, rot_z=rot_z, mat_idx=0)
+    _bm_add_box(bm, tw * 0.84, td * 0.84, crown_h * 0.72, cx, cy, total_h + 3.0 + crown_h * 0.36, rot_z=rot_z, mat_idx=1)
+    _bm_add_box(bm, tw * 0.88, td * 0.88, 2.4, cx, cy, total_h + 3.0 + crown_h * 0.72, rot_z=rot_z, mat_idx=0)
+    # Subtle rooftop garden edge on crown setback
+    for gx, gy in ((-0.34, -0.34), (0.34, -0.34), (-0.34, 0.34), (0.34, 0.34)):
+        px, py, pz = _to_world(gx * tw, gy * td, total_h + 4.4)
+        _bm_add_box(bm, tw * 0.24, td * 0.24, 3.4, px, py, pz, rot_z=rot_z + 0.2, mat_idx=3)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -521,15 +539,13 @@ def _build_single_lattice_supertall(
 
 
 def _build_eastern_skyline_2300(mats: MaterialPalette, coll: bpy.types.Collection) -> None:
-    """Build four varied, asymmetrical, calm 2300 super-tall lattice towers (275-415m) in the eastern cluster."""
-    # Composed as a natural asymmetrical London cluster rising softly behind the Royal Exchange
-    # so varied tapered crowns, structural lattices & recessed sky gardens read inside the frame!
+    """Build four varied, substantial, calm 2300 super-tall towers (275-405m) in the eastern cluster."""
     towers = [
         # (name, x, y, base_w, base_d, height, rot_deg, sky_gardens)
-        ("Tower2300_BishopsgateCrown", 525.0, 122.0, 44.0, 38.0, 415.0, 18.0, [(0.32, 0.40), (0.64, 0.72)]),
-        ("Tower2300_LeadenhallLattice", 585.0, 56.0, 38.0, 34.0, 345.0, -14.0, [(0.40, 0.49), (0.72, 0.80)]),
-        ("Tower2300_StMaryAxeTower", 650.0, 145.0, 34.0, 32.0, 295.0, 26.0, [(0.46, 0.56)]),
-        ("Tower2300_CornhillSpire", 510.0, -24.0, 32.0, 28.0, 275.0, 8.0, [(0.44, 0.53)]),
+        ("Tower2300_BishopsgateCrown", 535.0, 128.0, 58.0, 48.0, 405.0, 16.0, [(0.34, 0.42), (0.68, 0.76)]),
+        ("Tower2300_LeadenhallLattice", 595.0, 56.0, 52.0, 44.0, 340.0, -12.0, [(0.42, 0.51), (0.74, 0.82)]),
+        ("Tower2300_StMaryAxeTower", 660.0, 152.0, 48.0, 42.0, 295.0, 24.0, [(0.48, 0.58)]),
+        ("Tower2300_CornhillSpire", 520.0, -28.0, 46.0, 40.0, 275.0, 8.0, [(0.44, 0.53)]),
     ]
     for name, cx, cy, bw, bd, total_h, rot_deg, gardens in towers:
         _build_single_lattice_supertall(name, cx, cy, bw, bd, total_h, rot_deg, gardens, mats, coll)

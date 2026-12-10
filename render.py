@@ -29,6 +29,8 @@ import bpy
 from london2300.build import build_scene
 from london2300.camera import EXTRA_VIEWS, KEY_MOMENTS, pose_camera_at_frame, pose_camera_static
 from london2300.config import CLIP_DURATION, FPS, FRAMES_DIR, RENDERS_DIR
+from london2300.crowd import animate_street_life
+from london2300.streets import animate_walbrook
 
 
 def _env_int(name: str, default: int) -> int:
@@ -42,6 +44,8 @@ def _env_str(name: str, default: str) -> str:
 
 
 def _render_frame(state, frame: int, filepath: str, motion_blur: bool = True) -> float:
+    animate_street_life(state.street_life, state.scene, frame, fps=FPS, motion_blur=motion_blur)
+    animate_walbrook(state.materials, frame / float(FPS))
     pose_camera_at_frame(state.scene, state.camera, state.trajectory, frame, fps=FPS, keyframe_motion_blur=motion_blur)
     state.scene.render.filepath = filepath
     t0 = time.time()
@@ -78,6 +82,9 @@ def cmd_still(args: argparse.Namespace) -> None:
     for filename, target in targets:
         out_path = os.path.join(args.out, filename)
         if isinstance(target, tuple):
+            # Pose street life at a lively mid-clip timestamp (t=12s) for static detail views
+            animate_street_life(state.street_life, state.scene, int(round(12.0 * FPS)), fps=FPS, motion_blur=False)
+            animate_walbrook(state.materials, 12.0)
             pose_camera_static(state.scene, state.camera, *target)
             state.scene.render.filepath = out_path
             t0 = time.time()

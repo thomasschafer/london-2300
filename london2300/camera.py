@@ -34,10 +34,12 @@ KEY_MOMENTS = {
     "poultry": 27.2,
 }
 
-# Extra static inspection viewpoints (x, y, z, yaw_deg, pitch_deg) to showcase architectural detail
+# Extra static inspection viewpoints (x, y, z, yaw_deg, pitch_deg) to showcase architectural & street detail
 EXTRA_VIEWS = {
     "midland_bank_poultry": (-50.0, 6.2, 1.65, 292.0, 10.5),
     "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
+    "walbrook_detail": (-14.5, 2.2, 1.65, 224.0, -7.5),
+    "poultry_canopies": (-52.0, 6.8, 1.65, 286.0, 6.5),
 }
 
 

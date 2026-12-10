@@ -78,11 +78,11 @@ def setup_daylight(
     # Separate camera sky brightness vs diffuse/glossy bounce strength so shaded facades
     # (Mansion House north front, Royal Exchange portico) glow with natural cool-blue June sky fill!
     bg_cam = nt.nodes.new("ShaderNodeBackground")
-    bg_cam.inputs["Strength"].default_value = 1.40
+    bg_cam.inputs["Strength"].default_value = 1.38
     nt.links.new(hue.outputs["Color"], bg_cam.inputs["Color"])
 
     bg_illum = nt.nodes.new("ShaderNodeBackground")
-    bg_illum.inputs["Strength"].default_value = 1.85
+    bg_illum.inputs["Strength"].default_value = 1.95
     nt.links.new(hue.outputs["Color"], bg_illum.inputs["Color"])
 
     mix_sh = nt.nodes.new("ShaderNodeMixShader")
@@ -111,8 +111,8 @@ def setup_daylight(
     # Sun light emits along its local -Z axis -> point -Z from sun_dir_from toward origin
     sun_obj.rotation_euler = (-Vector(sun_dir_from)).to_track_quat("-Z", "Y").to_euler()
 
-    # Exposure calibrated for HDRI + Sun under AgX
-    scene.view_settings.exposure = -0.45
+    # Exposure calibrated for HDRI + Sun under AgX (keeps sunlit Portland creamy, shaded Mansion House airy)
+    scene.view_settings.exposure = -0.58
 
     # Configure Mist pass for realistic June morning aerial perspective (zero volumetric raymarch cost!)
     # Foreground & immediate Bank junction landmarks (<70m) stay crisp and punchy;
