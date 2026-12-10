@@ -93,6 +93,10 @@ def reset_scene(
     sc.render.fps = fps
     sc.render.image_settings.file_format = "PNG"
 
+    # Keep the scene's render data between frames, so frame ranges only re-sync what moves rather than rebuilding
+    # every static mesh and BVH each frame. L2300_PERSISTENT=0 turns it off for comparison.
+    sc.render.use_persistent_data = os.environ.get("L2300_PERSISTENT", "1") != "0"
+
     sc.render.use_motion_blur = motion_blur
     sc.render.motion_blur_shutter = 0.5  # 180-degree shutter
     sc.render.motion_blur_position = "CENTER"
