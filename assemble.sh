@@ -11,10 +11,11 @@ inputs=() filters=""
 i=0
 for clip in A B C; do
   dir=frames/clip$clip
-  n=$(ls $dir/*.png 2>/dev/null | wc -l | tr -d ' ')
+  frames=($dir/*.png(N))
+  n=${#frames}
   [ "$n" -gt 0 ] || { echo "no frames in $dir" >&2; exit 1; }
-  first=$(ls $dir/*.png | head -1 | xargs basename .png)
-  last=$(ls $dir/*.png | tail -1 | xargs basename .png)
+  first=${frames[1]:t:r}
+  last=${frames[-1]:t:r}
   if [ $(( 10#$last - 10#$first + 1 )) -ne "$n" ]; then
     echo "$dir has gaps: $n frames from $first to $last" >&2; exit 1
   fi

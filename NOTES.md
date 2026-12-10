@@ -86,45 +86,17 @@ Downloads OSM data (`bank_junction_osm.json` and `cheapside_stpauls_osm.json`), 
 .venv/bin/python render.py frames 0 840 --clip C --samples 96 --scale 100 --gpu OPTIX --resume --out frames/clipC
 ```
 
-Or via `runpod_render.py` (driven by the directing agent):
+Or via `runpod_render.py`, which rents a pod, uploads the committed code and the asset cache, renders, copies the frames back and always deletes the pod (see its docstring; run it detached with `nohup`, as a long render outlives a tool's time limit):
 
 ```zsh
-python3 runpod_render.py 0 750 --clip B --out frames/clipB --samples 96
-python3 runpod_render.py 0 840 --clip C --out frames/clipC --samples 96
+python3 runpod_render.py 0 840 --clip A --out frames/clipA --max-minutes 185 --gpus "<cheap GPU ids>"
 ```
 
-Encode rendered PNG frames to 1080p H.264 MP4 (or concatenate Clips A + B + C with jump cuts) and a 720p mobile copy:
+Join the three clips with hard jump cuts into a 1080p H.264 master and a 720p phone copy in `renders/final/` (it refuses sequences with missing frames):
 
-```bash
-ffmpeg -y -framerate 30 -i frames/cut1/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 19 -movflags +faststart renders/london2300_clipA_1080p.mp4
-ffmpeg -y -framerate 30 -i frames/clipB/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 19 -movflags +faststart renders/london2300_clipB_1080p.mp4
-ffmpeg -y -framerate 30 -i frames/clipC/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 19 -movflags +faststart renders/london2300_clipC_1080p.mp4
-ffmpeg -y -i renders/london2300_clipA_1080p.mp4 -vf scale=1280:720 -c:v libx264 -pix_fmt yuv420p -crf 21 -movflags +faststart renders/london2300_clipA_720p.mp4
+```zsh
+./assemble.sh
 ```
-
-## Asset and data sources
-
-All third-party assets are CC0 or ODbL and downloaded automatically into gitignored `assets/`:
-
-- **OpenStreetMap** (ODbL, OpenStreetMap contributors): Building footprints, highways, monuments, and station entrances via OSM v0.6 `/api/0.6/map.json`, cached in `assets/osm/bank_junction_osm.json` (Bank/Poultry/east Cheapside) and `assets/osm/cheapside_stpauls_osm.json` (west Cheapside/New Change/St Paul's Churchyard/St Paul's Cathedral/Ludgate Hill).
-- **Quaternius Universal Base Characters** (CC0, https://quaternius.itch.io/universal-base-characters): Rigged male/female base meshes, skin/normal textures, and hairstyles, extracted automatically into `assets/quaternius/universal-base-characters/`.
-- **Poly Haven HDRI** (CC0, https://polyhaven.com):
-  - `kloofendal_48d_partly_cloudy_puresky` (2k `.hdr`): partly-cloudy morning sky dome (desaturated & blended with warm London horizon haze).
-- **Poly Haven PBR textures** (CC0, https://polyhaven.com, 1k `Diffuse`/`Rough`/`nor_gl`):
-  - `concrete_wall_006`: fine stone micro-grain/normal base for Portland limestone, York-stone slabs, and No 1 Poultry stonework.
-  - `cobblestone_floor_04`: shared-space granite setts and wet Walbrook river-cobble bed.
-  - `brick_wall_001`: 2300 reclaimed brick infill facades.
-  - `clay_plaster`: 2300 terracotta infill facades.
-  - `white_sandstone_blocks_02`: warm limestone 2300 infill facades.
-  - `sandstone_blocks_04`: warm sandstone 2300 infill facades.
-  - `brown_planks_03`: engineered timber shading fins, street benches, and cargo bike boxes.
-  - `roof_slates_02`: heritage slate/mansard roofs.
-  - `bark_brown_02`: tree bark normal/roughness for London plane & Mediterranean trunks.
-  - `brown_mud_leaves_01`: damp soil and leaf mulch inside planting beds and rain gardens.
-- **Generated textures** (Pillow, cached in `assets/generated/`):
-  - `royal_exchange_frieze_col_v2.png` & `royal_exchange_frieze_bump_v2.png` (carved `"THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF"` frieze).
-  - `no1_poultry_clock.png` & `royal_exchange_clock.png` (10:30 AM architectural clock dials, also reused on St Mary-le-Bow's projecting Bow Clock and St Paul's SW Clock Tower).
-  - `bank_station_roundel.png` (weathered heritage `BANK` Underground roundel plaque).
 
 ## Performance and state of work
 
@@ -138,6 +110,6 @@ All third-party assets are CC0 or ODbL and downloaded automatically into gitigno
   - **Clip A**: 1440×810 @ 48 samples: 27–33 s/frame; 1920×1080 @ 96 samples: ~74 s steady-state + 0.59 s post.
   - **Clip B**: 1440×810 @ 48 samples: **14.1 – 31.3 s/frame** + 0.31 s post; 576×324 @ 6 samples preview (`250` frames): **~2.3 s/frame** (609 s total).
   - **Clip C**: 1440×810 @ 48 samples: **23.8 – 32.0 s/frame** + 0.33 s post; 576×324 @ 6 samples preview (`280` frames): **~1.22 s/frame** (380 s total).
-  - **Expected Runpod NVIDIA RTX 4090 / L40S OptiX at 1920×1080 @ 96 samples**: **~5 – 8.5 s/frame** across all three clips (VRAM well under 8 GB).
-- **Ready for**:
-  - Review of reworked Clip C stills and low-res preview (`renders/preview_clipC.mp4`), followed by full-quality 1080p Runpod OptiX renders of Clips B (750 frames) and C (840 frames) to join with Clip A.
+- **Runpod (1920x1080, 96 samples, OptiX)**: about 8-9 s render + 1.4-1.8 s post a frame on an RTX PRO 4000 or 4500 Blackwell, plus about 10 minutes of setup per pod (installing bpy, an 8-minute CPU scene build, and a 2-minute OptiX kernel compile on the first frame). An L40S was no faster, as much of each frame is CPU-side scene syncing, so the cheaper GPUs give the best value. `use_persistent_data` (on by default) cuts that syncing.
+- **Final render (2026-12-10)**: all three clips rendered at full quality and assembled into `renders/final/london-2300.mp4` (81 s, 2,430 frames). Runpod cost about $5.40 in total, of which about $1.00 went on failed pod starts while the render script was being made reliable. Clip A frames 283-288 were re-rendered after fixing a camera motion-blur bug (Euler keys flipping between equivalent solutions).
+
