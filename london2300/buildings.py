@@ -26,8 +26,15 @@ HERITAGE_PORTLAND_NAMES = (
     "st mary woolnoth",
     "st michael",
     "st peter",
+    "st vedast",
+    "st paul's chapterhouse",
+    "st paul's cathedral school",
+    "temple bar",
     "the banking hall",
 )
+
+# Interior retail sub-units inside One New Change (way/33083748) that would z-fight with the main mass
+ONE_NEW_CHANGE_SUB_IDS = {320410522, 320406742, 320406741, 320410517}
 
 
 def _is_heritage_portland(b: OsmBuilding) -> bool:
@@ -558,10 +565,29 @@ def build_context_buildings(
     mats: MaterialPalette,
     exclude_ids: set[int],
     exclude_footprints: list[Polygon] | None = None,
+    clip: str = "A",
 ) -> bpy.types.Collection:
-    """Build 3D-detailed nearby 2300 context buildings, lightweight distant blocks, and eastern lattice towers."""
+    """Build 3D-detailed nearby 2300 context buildings, lightweight distant blocks, and (Clip A) eastern lattice towers."""
     coll = get_collection("ContextBuildings")
-    origin = Point(0.0, 0.0)
+    clip_u = clip.upper()
+    if clip_u == "A":
+        focus = Point(0.0, 0.0)
+        detail_radius = 215.0
+        max_radius = 560.0
+        include_eastern = True
+    elif clip_u == "B":
+        focus = Point(-315.0, 76.0)
+        detail_radius = 265.0
+        max_radius = 580.0
+        include_eastern = False
+    elif clip_u == "C":
+        focus = Point(-560.0, 115.0)
+        detail_radius = 230.0
+        max_radius = 580.0
+        include_eastern = False
+    else:
+        raise ValueError(f"Unknown clip '{clip}'")
+
     excl_union = unary_union(exclude_footprints) if exclude_footprints else None
 
     detailed_count = 0
@@ -570,6 +596,8 @@ def build_context_buildings(
         if not is_above_ground(b):
             continue
         if b.osm_id in exclude_ids:
+            continue
+        if clip_u != "A" and b.osm_id in ONE_NEW_CHANGE_SUB_IDS:
             continue
         if b.tags.get("historic") in ("memorial", "monument") or b.tags.get("memorial"):
             continue
@@ -585,21 +613,36 @@ def build_context_buildings(
                 continue
 
         cx, cy = poly.centroid.x, poly.centroid.y
-        dist = poly.centroid.distance(origin)
-        if dist > 560.0:
+        dist = poly.centroid.distance(focus)
+        if dist > max_radius:
             continue
 
         height = b.height
-        # In 2300, bulky 20th/21st-century eastern glass boxes (x > 220, height > 65m) have been replaced
-        # by mid-rise podium blocks + our slender 2300 eastern super-tall lattice towers!
-        if cx > 220.0 and height > 65.0:
-            height = 32.0 + (b.osm_id % 18)
-        elif -380.0 < cx < 180.0 and height > 40.0 and "height" not in b.tags:
-            height = 28.0
-        height = max(10.0, min(height, 58.0))
+        if clip_u == "A":
+            # In 2300, bulky 20th/21st-century eastern glass boxes (x > 220, height > 65m) have been replaced
+            # by mid-rise podium blocks + our slender 2300 eastern super-tall lattice towers!
+            if cx > 220.0 and height > 65.0:
+                height = 32.0 + (b.osm_id % 18)
+            elif -380.0 < cx < 180.0 and height > 40.0 and "height" not in b.tags:
+                height = 28.0
+            height = max(10.0, min(height, 58.0))
+        else:
+            # St Paul's Heights protected view corridor along Cheapside & St Paul's Churchyard:
+            # mid-rise 2300 infill (typically 16-28 m) preserves clear sky silhouettes around
+            # St Mary-le-Bow's steeple and St Paul's dome & west towers.
+            if b.osm_id == 33083748:  # One New Change (exact protected-view height)
+                height = 23.5
+            elif b.osm_id == 302634013:  # Cheapside House (2300 mid-rise replacement)
+                height = 25.5
+            elif b.osm_id == 172649356:  # West Cheapside corner pavilion block
+                height = 24.5
+            elif cx < -480.0 and -20.0 < cy < 185.0:
+                height = max(11.0, min(height, 26.5))
+            else:
+                height = max(12.0, min(height, 29.5))
 
-        # Full 3D architectural detail for all nearby visible streets (within 215 m of Bank junction / Poultry!)
-        if dist < 215.0:
+        # Full 3D architectural detail for all nearby visible streets
+        if dist < detail_radius:
             obj = _build_detailed_2300_building(b, height, mats, coll)
             if obj is not None:
                 detailed_count += 1
@@ -612,6 +655,11 @@ def build_context_buildings(
             if obj is not None:
                 distant_count += 1
 
-    _build_eastern_skyline_2300(mats, coll)
-    print(f"Built {detailed_count} detailed 3D 2300 buildings, {distant_count} distant blocks, and 4 eastern lattice towers", flush=True)
+    if include_eastern:
+        _build_eastern_skyline_2300(mats, coll)
+    print(
+        f"Built {detailed_count} detailed 3D 2300 buildings, {distant_count} distant blocks"
+        + (", and 4 eastern lattice towers" if include_eastern else f" (clip {clip_u})"),
+        flush=True,
+    )
     return coll

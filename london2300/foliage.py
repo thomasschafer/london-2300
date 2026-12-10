@@ -564,10 +564,13 @@ def _add_fallen_leaves(
 def build_foliage(
     mats: MaterialPalette,
     walbrook_line: LineString | None = None,
+    clip: str = "A",
 ) -> tuple[bpy.types.Collection, list[tuple[float, float, float]]]:
-    """Build mature centuries-old London planes & Mediterranean trees in rain gardens and planting beds."""
+    """Build mature centuries-old London planes & Mediterranean trees in rain gardens and planting beds.
+    Scoped to `clip` ('A', 'B', or 'C') using the same 5 rich instanced prototypes."""
     coll = get_collection("UrbanForest")
-    rng = random.Random(23003)
+    clip_u = clip.upper()
+    rng = random.Random(23003 if clip_u == "A" else (23011 if clip_u == "B" else 23017))
     obstacles: list[tuple[float, float, float]] = []
 
     # 1. Rich instanced botanical prototypes (realistic leaf scale & dense mature crowns)
@@ -588,47 +591,123 @@ def build_foliage(
         _build_grass_tuft_mesh("Proto_Sedge_C", 603, radius=0.58, height=0.68, leaf_mat=mats.leaf_rain_garden),
     ]
 
-    beds = [
-        ("RainGarden_Threadneedle_W", 23.5, 25.0, 5.4, 2.4, 24.5, 0.24),
-        ("RainGarden_Threadneedle_E", 48.0, 35.8, 5.8, 2.4, 24.5, 0.24),
-        ("RainGarden_Cornhill_W", 23.0, -2.5, 5.8, 2.4, -8.0, 0.26),
-        ("RainGarden_Cornhill_E", 51.5, 8.2, 4.6, 2.1, -6.0, 0.24),
-        ("RainGarden_Walbrook_E", -9.5, -8.0, 5.4, 2.1, -22.0, 0.20),
-        ("RainGarden_Walbrook_W", -45.5, -2.8, 5.6, 2.2, 12.0, 0.20),
-        ("RainGarden_Princes_E", -17.5, 11.2, 4.2, 1.8, -10.0, 0.22),
-        ("RainGarden_Princes_W", -34.5, 11.4, 5.2, 2.0, -7.0, 0.22),
-        ("RainGarden_PoultryMouth_N", -54.0, 12.6, 4.4, 1.9, -14.0, 0.22),
-        ("RainGarden_QueenVic_S", -66.5, -0.5, 5.6, 2.4, -18.0, 0.24),
-        ("RainGarden_Poultry_MidN", -84.0, 19.2, 4.2, 1.7, -15.0, 0.22),
-        ("RainGarden_Poultry_FarN", -104.5, 24.6, 4.4, 1.7, -15.0, 0.22),
-    ]
+    if clip_u == "A":
+        beds = [
+            ("RainGarden_Threadneedle_W", 23.5, 25.0, 5.4, 2.4, 24.5, 0.24),
+            ("RainGarden_Threadneedle_E", 48.0, 35.8, 5.8, 2.4, 24.5, 0.24),
+            ("RainGarden_Cornhill_W", 23.0, -2.5, 5.8, 2.4, -8.0, 0.26),
+            ("RainGarden_Cornhill_E", 51.5, 8.2, 4.6, 2.1, -6.0, 0.24),
+            ("RainGarden_Walbrook_E", -9.5, -8.0, 5.4, 2.1, -22.0, 0.20),
+            ("RainGarden_Walbrook_W", -45.5, -2.8, 5.6, 2.2, 12.0, 0.20),
+            ("RainGarden_Princes_E", -17.5, 11.2, 4.2, 1.8, -10.0, 0.22),
+            ("RainGarden_Princes_W", -34.5, 11.4, 5.2, 2.0, -7.0, 0.22),
+            ("RainGarden_PoultryMouth_N", -54.0, 12.6, 4.4, 1.9, -14.0, 0.22),
+            ("RainGarden_QueenVic_S", -66.5, -0.5, 5.6, 2.4, -18.0, 0.24),
+            ("RainGarden_Poultry_MidN", -84.0, 19.2, 4.2, 1.7, -15.0, 0.22),
+            ("RainGarden_Poultry_FarN", -104.5, 24.6, 4.4, 1.7, -15.0, 0.22),
+        ]
+        trees = [
+            ("Tree_LondonPlane_Threadneedle_W", proto_plane_a, 24.2, 25.2, 0.96, 15.0),
+            ("Tree_LondonPlane_Threadneedle_E", proto_plane_b, 48.4, 36.0, 1.02, 112.0),
+            ("Tree_LondonPlane_PrincesNorth", proto_plane_a, -10.5, 28.5, 1.00, 210.0),
+            ("Tree_LondonPlane_QueenVic", proto_plane_b, -66.8, -0.4, 0.95, 48.0),
+            ("Tree_LondonPlane_LombardS", proto_plane_a, 14.5, -24.5, 0.98, 165.0),
+            ("Tree_LondonPlane_CornhillFar", proto_plane_b, 69.5, -4.2, 0.94, 290.0),
+            ("Tree_StonePine_CornhillCorner", proto_pine, 23.2, -2.5, 1.00, 25.0),
+            ("Tree_StonePine_WalbrookSE", proto_pine, 4.5, -14.8, 0.94, 140.0),
+            ("Tree_StonePine_PoultryMouth", proto_pine, -54.2, 12.7, 0.90, 68.0),
+            ("Tree_StonePine_PoultryFar", proto_pine, -104.5, 24.6, 0.95, 200.0),
+            ("Tree_HolmOak_MansionHouseSt", proto_holm, -34.5, 11.4, 0.92, 40.0),
+            ("Tree_HolmOak_RoyalExchS", proto_holm, 51.6, 8.2, 0.92, 155.0),
+            ("Tree_HolmOak_WalbrookW", proto_holm, -45.6, -2.8, 0.88, 260.0),
+            ("Tree_HolmOak_PoultryMid", proto_holm, -84.0, 19.2, 0.86, 95.0),
+            ("Tree_Olive_WalbrookE", proto_olive, -9.5, -8.0, 0.98, 18.0),
+            ("Tree_Olive_PrincesE", proto_olive, -17.5, 11.2, 0.90, 132.0),
+            ("Tree_Olive_No1PoultryCorner", proto_olive, -72.0, 1.8, 0.94, 240.0),
+        ]
+    elif clip_u == "B":
+        # Cheapside & Bow Churchyard urban forest (leaves clear sky window in front of St Mary-le-Bow tower!)
+        beds = [
+            ("RainGarden_Cheap_E_N", -268.0, 68.0, 4.8, 1.9, -15.0, 0.22),
+            ("RainGarden_Cheap_E_S", -268.0, 56.8, 4.8, 1.9, -15.0, 0.22),
+            ("RainGarden_Cheap_MidN1", -294.0, 77.2, 4.6, 1.8, -15.0, 0.22),
+            ("RainGarden_Cheap_MidN2", -324.0, 86.2, 4.8, 1.8, -15.0, 0.22),
+            ("RainGarden_BowChyd_W1", -334.5, 67.5, 5.6, 2.4, -15.0, 0.24),
+            ("RainGarden_BowChyd_W2", -338.5, 55.0, 5.0, 2.2, -15.0, 0.22),
+            ("RainGarden_Cheap_W_N1", -340.5, 89.2, 4.8, 1.9, -15.0, 0.22),
+            ("RainGarden_Cheap_W_S1", -364.0, 81.2, 5.0, 2.0, -15.0, 0.22),
+            ("RainGarden_Cheap_W_N2", -405.0, 106.0, 5.2, 2.0, -15.0, 0.22),
+            ("RainGarden_Cheap_W_S2", -409.5, 93.8, 5.0, 2.0, -15.0, 0.22),
+            ("RainGarden_Cheap_FarN", -428.0, 112.0, 4.8, 1.9, -15.0, 0.22),
+            ("RainGarden_Cheap_FarS", -436.0, 102.2, 4.8, 1.9, -15.0, 0.22),
+        ]
+        trees = [
+            # Grand centuries-old London planes (placed cleanly outside shade-sail spans so canopies never pierce sails!)
+            ("Tree_LondonPlane_BowChyd", proto_plane_a, -335.0, 67.2, 0.96, 35.0),
+            ("Tree_LondonPlane_CheapW_S2", proto_plane_b, -409.5, 93.8, 0.95, 145.0),
+            ("Tree_LondonPlane_CheapW_N2", proto_plane_a, -405.0, 106.0, 0.95, 220.0),
+            ("Tree_LondonPlane_CheapFar_S", proto_plane_b, -436.0, 102.2, 0.96, 80.0),
+            ("Tree_LondonPlane_CheapE_S", proto_plane_a, -268.0, 56.8, 0.92, 18.0),
+            # Mediterranean Stone Pines (cleanly east/west of shade sails)
+            ("Tree_StonePine_BowChydS", proto_pine, -338.5, 55.0, 0.95, 110.0),
+            ("Tree_StonePine_CheapW_N1", proto_pine, -340.5, 89.2, 0.88, 260.0),
+            ("Tree_StonePine_CheapFar_N", proto_pine, -428.0, 112.0, 0.94, 42.0),
+            # Mature Holm Oaks
+            ("Tree_HolmOak_CheapE_N", proto_holm, -268.0, 68.0, 0.88, 70.0),
+            ("Tree_HolmOak_CheapMidN2", proto_holm, -324.0, 86.2, 0.82, 305.0),
+            # Gnarled Mediterranean Olives (low ~5m stature fits cleanly UNDER the 8m shade sails & keeps steeple clear!)
+            ("Tree_Olive_CheapMidN1", proto_olive, -294.0, 77.2, 0.92, 24.0),
+            ("Tree_Olive_BowDoorE", proto_olive, -306.5, 65.5, 0.88, 138.0),
+            ("Tree_Olive_BowDoorW", proto_olive, -327.0, 70.8, 0.90, 245.0),
+            ("Tree_Olive_CheapUnderSailS", proto_olive, -364.0, 81.2, 0.94, 15.0),
+            ("Tree_Olive_CheapUnderSailN", proto_olive, -378.0, 98.2, 0.92, 195.0),
+        ]
+    elif clip_u == "C":
+        # West Cheapside, New Change & St Paul's Churchyard urban forest
+        # Flanking the sightline cleanly so St Paul's Dome, Drum Colonnade, Lantern & West Towers stay clear!
+        beds = [
+            ("RainGarden_WCheap_N1", -478.0, 126.8, 4.6, 1.8, -15.0, 0.22),
+            ("RainGarden_WCheap_S1", -482.0, 114.6, 4.6, 1.8, -15.0, 0.22),
+            ("RainGarden_WCheap_N2", -504.0, 136.0, 4.8, 1.9, -15.0, 0.22),
+            ("RainGarden_ONC_Corner", -522.0, 114.5, 4.8, 2.0, -42.0, 0.22),
+            ("RainGarden_NewChg_E", -533.5, 102.5, 5.2, 2.0, -72.0, 0.22),
+            ("RainGarden_NewChg_S", -538.0, 86.5, 5.4, 2.2, -76.0, 0.24),
+            ("RainGarden_StPaulsStn_N", -534.0, 146.5, 5.2, 2.2, -16.0, 0.24),
+            ("RainGarden_Pater_Mouth", -564.0, 131.5, 5.4, 2.2, -12.0, 0.24),
+            ("RainGarden_Chyd_NE_N", -592.0, 125.0, 5.2, 2.2, -5.0, 0.24),
+            ("RainGarden_Chyd_Mid_N", -622.0, 117.5, 5.0, 2.0, -5.0, 0.24),
+            ("RainGarden_Chyd_LawnsE", -574.0, 81.0, 5.2, 2.2, 6.0, 0.24),
+            ("RainGarden_Chyd_LawnsN", -606.0, 96.5, 4.6, 2.0, 6.0, 0.22),
+        ]
+        trees = [
+            # Grand centuries-old London planes flanking New Change, Paternoster mouth & St Paul's Churchyard
+            ("Tree_LondonPlane_StPaulsStn", proto_plane_a, -534.0, 146.5, 0.98, 22.0),
+            ("Tree_LondonPlane_PaterMouth", proto_plane_b, -564.5, 131.8, 0.96, 130.0),
+            ("Tree_LondonPlane_NewChgS", proto_plane_a, -538.5, 86.5, 0.94, 210.0),
+            ("Tree_LondonPlane_ChydNE", proto_plane_b, -592.5, 125.2, 0.95, 55.0),
+            ("Tree_LondonPlane_ChydFarN", proto_plane_a, -622.5, 117.5, 0.96, 175.0),
+            ("Tree_LondonPlane_ChydSE", proto_plane_b, -574.0, 80.5, 0.92, 290.0),
+            # Mediterranean Stone Pines
+            ("Tree_StonePine_WCheapN2", proto_pine, -504.0, 136.0, 0.92, 48.0),
+            ("Tree_StonePine_NewChgE", proto_pine, -533.5, 102.5, 0.88, 165.0),
+            ("Tree_StonePine_ChydW", proto_pine, -650.0, 113.5, 0.96, 88.0),
+            # Mature Holm Oaks
+            ("Tree_HolmOak_WCheapN1", proto_holm, -478.0, 126.8, 0.88, 15.0),
+            ("Tree_HolmOak_WCheapS1", proto_holm, -482.0, 114.6, 0.86, 120.0),
+            ("Tree_HolmOak_ChydLawnN", proto_holm, -606.0, 96.5, 0.85, 240.0),
+            ("Tree_HolmOak_ChydApseS", proto_holm, -568.0, 52.0, 0.92, 310.0),
+            # Gnarled Mediterranean Olives (low sculptural foreground accents)
+            ("Tree_Olive_ONCCorner", proto_olive, -522.0, 114.5, 0.95, 35.0),
+            ("Tree_Olive_ChydGateE", proto_olive, -558.0, 104.5, 0.90, 150.0),
+            ("Tree_Olive_PaterN", proto_olive, -578.0, 127.0, 0.92, 260.0),
+        ]
+    else:
+        raise ValueError(f"Unknown clip '{clip}'")
+
     for bname, cx, cy, length, width, rot_deg, curb_h in beds:
         _add_planting_bed(bname, cx, cy, length, width, math.radians(rot_deg), mats, grass_meshes, coll, rng, curb_h=curb_h)
         obstacles.append((cx, cy, max(length, width) * 0.55 + 0.4))
 
-    trees = [
-        # Grand centuries-old London planes (massive crowns casting crisp dappled morning shade!)
-        ("Tree_LondonPlane_Threadneedle_W", proto_plane_a, 24.2, 25.2, 0.96, 15.0),
-        ("Tree_LondonPlane_Threadneedle_E", proto_plane_b, 48.4, 36.0, 1.02, 112.0),
-        ("Tree_LondonPlane_PrincesNorth", proto_plane_a, -10.5, 28.5, 1.00, 210.0),
-        ("Tree_LondonPlane_QueenVic", proto_plane_b, -66.8, -0.4, 0.95, 48.0),
-        ("Tree_LondonPlane_LombardS", proto_plane_a, 14.5, -24.5, 0.98, 165.0),
-        ("Tree_LondonPlane_CornhillFar", proto_plane_b, 69.5, -4.2, 0.94, 290.0),
-        # Mediterranean Stone Pines
-        ("Tree_StonePine_CornhillCorner", proto_pine, 23.2, -2.5, 1.00, 25.0),
-        ("Tree_StonePine_WalbrookSE", proto_pine, 4.5, -14.8, 0.94, 140.0),
-        ("Tree_StonePine_PoultryMouth", proto_pine, -54.2, 12.7, 0.90, 68.0),
-        ("Tree_StonePine_PoultryFar", proto_pine, -104.5, 24.6, 0.95, 200.0),
-        # Mature Holm Oaks
-        ("Tree_HolmOak_MansionHouseSt", proto_holm, -34.5, 11.4, 0.92, 40.0),
-        ("Tree_HolmOak_RoyalExchS", proto_holm, 51.6, 8.2, 0.92, 155.0),
-        ("Tree_HolmOak_WalbrookW", proto_holm, -45.6, -2.8, 0.88, 260.0),
-        ("Tree_HolmOak_PoultryMid", proto_holm, -84.0, 19.2, 0.86, 95.0),
-        # Gnarled Mediterranean Olives
-        ("Tree_Olive_WalbrookE", proto_olive, -9.5, -8.0, 0.98, 18.0),
-        ("Tree_Olive_PrincesE", proto_olive, -17.5, 11.2, 0.90, 132.0),
-        ("Tree_Olive_No1PoultryCorner", proto_olive, -72.0, 1.8, 0.94, 240.0),
-    ]
     fallen_spots: list[tuple[float, float]] = []
     for tname, proto, tx, ty, sc, rot_deg in trees:
         obj = bpy.data.objects.new(tname, proto)
@@ -641,5 +720,5 @@ def build_foliage(
 
     _add_fallen_leaves(fallen_spots[:8], mats, coll, rng)
 
-    print(f"Built {len(trees)} mature instanced 2300 trees and {len(beds)} rain gardens / planting beds", flush=True)
+    print(f"Built {len(trees)} mature instanced 2300 trees and {len(beds)} rain gardens / planting beds (clip {clip_u})", flush=True)
     return coll, obstacles

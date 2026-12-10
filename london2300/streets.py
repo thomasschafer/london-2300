@@ -211,22 +211,30 @@ def build_streets(
     osm: OsmData,
     mats: MaterialPalette,
     landmark_footprints: list[Polygon] | None = None,
-) -> tuple[bpy.types.Collection, LineString]:
-    """Build the kerbless 2300 Bank junction ground plane, granite-sett ribbons, drainage borders,
-    and recessed 3D daylit Walbrook stone channel."""
+    clip: str = "A",
+) -> tuple[bpy.types.Collection, LineString | None]:
+    """Build the kerbless 2300 ground plane, granite-sett ribbons, drainage borders,
+    and (for Clip A) the recessed 3D daylit Walbrook stone channel."""
     coll = get_collection("Streets")
+    clip_u = clip.upper()
 
-    walbrook_line = LineString(WALBROOK_POINTS)
-    # Cut the recessed channel cleanly out of the flat ground & granite setts (no z-fighting!)
-    walbrook_cutout = walbrook_line.buffer(0.55, cap_style=2, join_style=2)
+    if clip_u == "A":
+        walbrook_line: LineString | None = LineString(WALBROOK_POINTS)
+        # Cut the recessed channel cleanly out of the flat ground & granite setts (no z-fighting!)
+        walbrook_cutout = walbrook_line.buffer(0.55, cap_style=2, join_style=2)
+        ground_poly = box(-700.0, -420.0, 820.0, 480.0).difference(walbrook_cutout)
+        clip_zone = box(-420.0, -260.0, 380.0, 260.0)
+    else:
+        walbrook_line = None
+        walbrook_cutout = None
+        ground_poly = box(-1180.0, -380.0, 120.0, 460.0)
+        clip_zone = box(-960.0, -200.0, -100.0, 340.0)
 
-    # 1. Broad pale York-stone pedestrian ground covering the entire scene bbox (with Walbrook hole)
-    ground_poly = box(-700.0, -420.0, 820.0, 480.0).difference(walbrook_cutout)
+    # 1. Broad pale York-stone pedestrian ground covering the scene bbox
     for idx, poly in enumerate(_iter_polys(ground_poly)):
         add_polygon_surface(f"Ground_YorkStone_{idx}", poly, z=0.0, material=mats.york_stone, collection=coll)
 
     # 2. Shared-space granite-sett carriageway ribbons from real OSM streets
-    clip_zone = box(-420.0, -260.0, 380.0, 260.0)
     road_buffers = []
     for st in osm.streets:
         if st.highway not in SHARED_SPACE_HIGHWAYS:
@@ -248,21 +256,25 @@ def build_streets(
         if landmark_footprints:
             bldg_polys.extend(p.buffer(2.2, join_style=2) for p in landmark_footprints)
 
-        # Also keep granite setts comfortably clear of the Walbrook coping so York stone frames both sides
-        bldg_polys.append(walbrook_line.buffer(1.45, cap_style=2, join_style=2))
+        # Also keep granite setts comfortably clear of the Walbrook coping in Clip A
+        if walbrook_line is not None:
+            bldg_polys.append(walbrook_line.buffer(1.45, cap_style=2, join_style=2))
 
         bldg_union = unary_union(bldg_polys)
         roads_clean = roads_union.difference(bldg_union).simplify(0.25, preserve_topology=True)
 
         # Subtle dark-stone drainage channel border around the level granite setts
-        drain_border = roads_clean.buffer(0.28, join_style=2).difference(roads_clean).difference(walbrook_cutout)
+        drain_border = roads_clean.buffer(0.28, join_style=2).difference(roads_clean)
+        if walbrook_cutout is not None:
+            drain_border = drain_border.difference(walbrook_cutout)
         for idx, poly in enumerate(_iter_polys(drain_border)):
             add_polygon_surface(f"Street_DrainChannel_{idx}", poly, z=0.005, material=mats.drainage_stone, collection=coll)
 
         for idx, poly in enumerate(_iter_polys(roads_clean)):
             add_polygon_surface(f"Street_GraniteSetts_{idx}", poly, z=0.010, material=mats.granite_setts, collection=coll)
 
-    # 3. Recessed 3D daylit Walbrook rill with running water & pedestrian footbridges
-    _build_walbrook_channel(walbrook_line, mats, coll)
+    # 3. Recessed 3D daylit Walbrook rill with running water & pedestrian footbridges (Clip A only)
+    if walbrook_line is not None:
+        _build_walbrook_channel(walbrook_line, mats, coll)
 
     return coll, walbrook_line

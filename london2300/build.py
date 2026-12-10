@@ -9,7 +9,7 @@ import bpy
 from . import humans
 from .buildings import build_context_buildings
 from .camera import WalkingTrajectory, build_walking_trajectory, create_walking_camera
-from .config import CLIP_DURATION, FPS, RES_X, RES_Y
+from .config import CLIP_DURATION, CLIP_DURATIONS, DEFAULT_CLIP, FPS, RES_X, RES_Y
 from .crowd import StreetLife, build_crowd_and_vehicles
 from .foliage import build_foliage
 from .geo import OsmData, load_osm_data
@@ -29,6 +29,7 @@ class SceneState:
     osm: OsmData
     materials: MaterialPalette
     street_life: StreetLife
+    clip: str = DEFAULT_CLIP
 
 
 def build_scene(
@@ -39,10 +40,16 @@ def build_scene(
     res_x: int = RES_X,
     res_y: int = RES_Y,
     fps: int = FPS,
-    duration: float = CLIP_DURATION,
+    duration: float | None = None,
+    clip: str = DEFAULT_CLIP,
 ) -> SceneState:
-    """Build the full Bank junction + Poultry scene (architecture + 2300 street layer)
-    and return a ready-to-render SceneState."""
+    """Build the London 2300 scene scoped to `clip` ('A', 'B', or 'C') and return a ready-to-render SceneState."""
+    clip_u = clip.upper()
+    if clip_u not in CLIP_DURATIONS:
+        raise ValueError(f"Unknown clip '{clip}' (expected one of {sorted(CLIP_DURATIONS)})")
+    if duration is None:
+        duration = CLIP_DURATIONS[clip_u]
+
     scene = reset_scene(
         res_x=res_x,
         res_y=res_y,
@@ -54,22 +61,20 @@ def build_scene(
     )
     humans.reset_library()
 
-    osm = load_osm_data()
+    osm = load_osm_data(include_west=(clip_u != "A"))
     mats = build_materials()
     setup_daylight(scene)
 
-    excluded_ids, landmark_polys = build_landmarks(osm, mats)
-    _, walbrook_line = build_streets(osm, mats, landmark_footprints=landmark_polys)
-    build_context_buildings(osm, mats, exclude_ids=excluded_ids, exclude_footprints=landmark_polys)
+    excluded_ids, landmark_polys = build_landmarks(osm, mats, clip=clip_u)
+    _, walbrook_line = build_streets(osm, mats, landmark_footprints=landmark_polys, clip=clip_u)
+    build_context_buildings(osm, mats, exclude_ids=excluded_ids, exclude_footprints=landmark_polys, clip=clip_u)
 
-    # Chunk 3 street layer: urban forest, rain gardens, Poultry shade sails, station entrances,
-    # street furniture, micro-details, summer crowd, bicycles, cargo bikes, and delivery robots
-    build_foliage(mats, walbrook_line=walbrook_line)
-    _, _, seating_spots = build_street_furniture(mats)
-    _, street_life = build_crowd_and_vehicles(mats, seating_spots=seating_spots)
+    build_foliage(mats, walbrook_line=walbrook_line, clip=clip_u)
+    _, _, seating_spots = build_street_furniture(mats, clip=clip_u)
+    _, street_life = build_crowd_and_vehicles(mats, seating_spots=seating_spots, clip=clip_u)
 
     cam_obj = create_walking_camera(scene)
-    traj = build_walking_trajectory(duration=duration)
+    traj = build_walking_trajectory(duration=duration, clip=clip_u)
 
     scene.frame_start = 0
     scene.frame_end = int(round(duration * fps))
@@ -81,4 +86,5 @@ def build_scene(
         osm=osm,
         materials=mats,
         street_life=street_life,
+        clip=clip_u,
     )

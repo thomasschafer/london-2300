@@ -268,50 +268,184 @@ class StreetLife:
 def build_crowd_and_vehicles(
     mats: MaterialPalette,
     seating_spots: list[tuple[float, float, float]],
+    clip: str = "A",
 ) -> tuple[bpy.types.Collection, StreetLife]:
-    """Populate Bank junction, Royal Exchange piazza, Mansion House frontage, and Poultry with
-    summer pedestrians (walking, standing, seated), bicycles, cargo bikes, and low delivery robots.
+    """Populate the active clip's streetscape with summer pedestrians (walking, standing, seated),
+    bicycles, cargo bikes, and low autonomous delivery robots.
 
     All pedestrian paths are curated to stay >= 7-9 m from the camera when in view, avoiding
     any close-up CG giveaways while filling the streetscape with natural human scale and life.
     """
     coll = get_collection("Crowd")
-    rng = random.Random(23007)
+    clip_u = clip.upper()
+    rng = random.Random(23007 if clip_u == "A" else (23019 if clip_u == "B" else 23029))
 
     walkers: list[MovingWalker] = []
     vehicles: list[MovingVehicle] = []
 
-    # 1. Walking summer pedestrians (16 varied walkers across every key sightline, never crowding the lens!)
-    # Format: (waypoints, speed_m_s, sex, with_parasol)
-    walker_specs = [
-        # Threadneedle St / Bank of England frontage (visible in still_bank_of_england & still_royal_exchange at 16-45m!)
-        ([(28.0, 21.5), (56.0, 34.5)], 1.28, "f", False),
-        ([(52.0, 31.8), (22.0, 18.2)], 1.32, "m", False),
-        ([(36.5, 24.0), (16.0, 15.0)], 1.18, "f", True),   # carrying a light cream summer parasol!
-        # Royal Exchange piazza & steps (visible in still_royal_exchange at 28-65m!)
-        ([(48.0, 22.5), (66.0, 24.0), (70.0, 12.0)], 1.25, "m", False),
-        ([(64.0, 14.5), (42.0, 18.5), (24.0, 12.0)], 1.35, "f", False),
-        ([(50.0, 15.0), (54.0, 29.0)], 1.22, "m", False),
-        # Cornhill / Lombard south side (frames the right side of still_royal_exchange & sweep!)
-        ([(55.0, -1.5), (22.0, 2.5), (4.0, 1.5)], 1.34, "f", False),
-        ([(16.0, -1.8), (48.0, -2.8)], 1.26, "m", False),
-        # Crossing south of Bank junction near Mansion House & Walbrook (staying cleanly clear of Mansion House stairs & camera!)
-        ([(-15.0, -4.5), (0.0, -8.5), (15.0, -15.5)], 1.24, "f", True),
-        ([(12.0, -14.0), (-6.0, -5.8), (-16.5, -2.5)], 1.24, "m", False),
-        # Mansion House Street & entering Poultry (kept >= 12-16 m ahead of camera in Poultry & canopy views!)
-        ([(-54.0, 10.2), (-86.0, 17.5), (-112.0, 24.5)], 1.32, "m", False),
-        ([(-98.0, 18.0), (-74.0, 12.2), (-58.0, 9.2)], 1.26, "f", False),
-        ([(-62.0, 5.2), (-82.0, 11.4), (-106.0, 18.5)], 1.22, "f", False),
-        ([(-104.0, 21.2), (-78.0, 14.4), (-62.0, 10.5)], 1.30, "m", False),
-        # Queen Victoria St / No 1 Poultry plaza
-        ([(-58.0, -5.0), (-78.0, -11.0)], 1.20, "m", False),
-        ([(-76.0, 5.8), (-56.0, -0.5)], 1.24, "f", False),
-    ]
+    if clip_u == "A":
+        walker_specs = [
+            ([(28.0, 21.5), (56.0, 34.5)], 1.28, "f", False),
+            ([(52.0, 31.8), (22.0, 18.2)], 1.32, "m", False),
+            ([(36.5, 24.0), (16.0, 15.0)], 1.18, "f", True),
+            ([(48.0, 22.5), (66.0, 24.0), (70.0, 12.0)], 1.25, "m", False),
+            ([(64.0, 14.5), (42.0, 18.5), (24.0, 12.0)], 1.35, "f", False),
+            ([(50.0, 15.0), (54.0, 29.0)], 1.22, "m", False),
+            ([(55.0, -1.5), (22.0, 2.5), (4.0, 1.5)], 1.34, "f", False),
+            ([(16.0, -1.8), (48.0, -2.8)], 1.26, "m", False),
+            ([(-15.0, -4.5), (0.0, -8.5), (15.0, -15.5)], 1.24, "f", True),
+            ([(12.0, -14.0), (-6.0, -5.8), (-16.5, -2.5)], 1.24, "m", False),
+            ([(-54.0, 10.2), (-86.0, 17.5), (-112.0, 24.5)], 1.32, "m", False),
+            ([(-98.0, 18.0), (-74.0, 12.2), (-58.0, 9.2)], 1.26, "f", False),
+            ([(-62.0, 5.2), (-82.0, 11.4), (-106.0, 18.5)], 1.22, "f", False),
+            ([(-104.0, 21.2), (-78.0, 14.4), (-62.0, 10.5)], 1.30, "m", False),
+            ([(-58.0, -5.0), (-78.0, -11.0)], 1.20, "m", False),
+            ([(-76.0, 5.8), (-56.0, -0.5)], 1.24, "f", False),
+        ]
+        chosen_indices = [0, 2, 3, 5, 8, 10, 12]
+        standing_specs = [
+            (56.8, 16.5, 2.1, "m"),
+            (55.9, 17.1, -1.0, "f"),
+            (-50.0, 11.4, 2.5, "f"),
+            (-73.5, 5.2, 0.4, "m"),
+        ]
+        parked_base = [
+            (33.5, 22.6, 114.0, 0),
+            (34.5, 23.0, 118.0, 1),
+            (-25.4, 10.5, 82.0, 2),
+            (-24.4, 10.4, 86.0, 0),
+            (35.1, -3.7, 78.0, 1),
+        ]
+        moving_bike_specs = [
+            (3, [(66.0, 2.2), (24.0, 5.2), (-22.0, 3.4), (-78.0, 12.6), (-118.0, 24.5)], 3.4, "m"),
+            (2, [(-64.0, 9.6), (-92.0, 17.0), (-142.0, 31.0)], 3.0, "f"),
+            (3, [(-8.0, 32.0), (1.0, 8.0), (12.0, -14.0), (24.0, -32.0)], 3.1, "m"),
+        ]
+        robot_specs = [
+            ([(20.0, 8.2), (44.0, 5.5), (68.0, 1.5)], 1.22),
+            ([(-14.0, 7.6), (-44.0, 8.4), (-78.0, 16.5)], 1.28),
+            ([(-58.0, 1.4), (-32.0, 0.8), (-10.0, -2.0), (10.0, -8.5)], 1.18),
+        ]
+    elif clip_u == "B":
+        # Clip B camera walks (-290, 72.0) -> (-323, 81.2) along north-centre of Cheapside.
+        # Keep walkers on south pavement, Bow Churchyard, and well ahead/behind along Cheapside!
+        walker_specs = [
+            # South Cheapside footway heading west past St Mary-le-Bow (10-35m from camera!)
+            ([(-306.0, 68.5), (-340.0, 78.2), (-380.0, 89.2)], 1.26, "f", True),   # summer parasol!
+            ([(-316.0, 69.2), (-356.0, 80.5), (-394.0, 91.0)], 1.32, "m", False),
+            ([(-358.0, 82.0), (-326.0, 72.5), (-296.0, 63.8)], 1.24, "f", False),
+            ([(-378.0, 88.0), (-342.0, 78.0), (-310.0, 69.0)], 1.30, "m", False),
+            # Bow Churchyard & west side of St Mary-le-Bow
+            ([(-331.0, 64.0), (-333.5, 74.0), (-352.0, 82.5)], 1.20, "f", False),
+            ([(-342.0, 66.5), (-331.0, 70.5), (-312.0, 66.5)], 1.22, "m", False),
+            # Ahead down Cheapside north & centre (starts >= 22m ahead so never crowds lens!)
+            ([(-322.0, 83.2), (-358.0, 93.2), (-396.0, 103.5)], 1.34, "m", False),
+            ([(-335.0, 86.2), (-372.0, 96.5), (-408.0, 106.2)], 1.28, "f", False),
+            ([(-348.0, 84.5), (-384.0, 94.5), (-418.0, 103.8)], 1.25, "f", True),  # parasol further down Cheapside
+            ([(-398.0, 102.0), (-366.0, 93.2), (-336.0, 85.2)], 1.28, "m", False),
+            ([(-412.0, 100.5), (-376.0, 90.8), (-344.0, 82.2)], 1.30, "f", False),
+            ([(-388.0, 91.5), (-354.0, 82.0), (-324.0, 73.8)], 1.22, "m", False),
+            # Mid-west Cheapside depth crowd (45-100m ahead)
+            ([(-364.0, 88.5), (-404.0, 99.5)], 1.32, "f", False),
+            ([(-402.0, 96.5), (-362.0, 85.8)], 1.26, "m", False),
+            ([(-375.0, 96.8), (-418.0, 108.5)], 1.24, "m", False),
+            ([(-424.0, 104.5), (-386.0, 94.0)], 1.28, "f", False),
+        ]
+        chosen_indices = [1, 2, 3, 4, 5, 9, 13]
+        standing_specs = [
+            (-318.2, 69.2, 2.8, "f"),    # admiring St Mary-le-Bow doorway
+            (-317.2, 69.5, -0.3, "m"),   # companion chatting outside doorway
+            (-333.5, 72.8, 0.4, "f"),    # near Bow Churchyard fountain
+            (-349.0, 91.2, 2.2, "m"),    # outside Cheapside café
+        ]
+        parked_base = [
+            (-302.0, 80.3, 75.0, 0),
+            (-301.0, 80.1, 78.0, 1),
+            (-336.5, 72.3, 72.0, 2),
+            (-335.5, 72.1, 76.0, 0),
+            (-366.0, 96.0, 74.0, 1),
+        ]
+        moving_bike_specs = [
+            # Cargo bike gliding west down Cheapside well ahead of camera
+            (3, [(-318.0, 74.2), (-362.0, 86.2), (-422.0, 102.5)], 3.2, "m"),
+            # Commuter cyclist heading east along Cheapside south carriageway (stays >= 8m laterally from camera!)
+            (2, [(-402.0, 94.5), (-352.0, 80.5), (-310.0, 69.5), (-268.0, 58.2)], 3.1, "f"),
+            # Second commuter cyclist gliding west ahead
+            (0, [(-336.0, 79.5), (-384.0, 92.5), (-436.0, 106.8)], 3.3, "m"),
+        ]
+        robot_specs = [
+            # Robot 0: rolling east along south Cheapside margin past St Mary-le-Bow
+            ([(-356.0, 79.2), (-322.0, 70.0), (-292.0, 62.0)], 1.20),
+            # Robot 1: rolling west ahead down Cheapside north margin
+            ([(-316.0, 82.0), (-354.0, 92.2), (-394.0, 103.0)], 1.26),
+            # Robot 2: rolling west along Cheapside south margin further ahead
+            ([(-342.0, 76.5), (-378.0, 86.5), (-416.0, 97.2)], 1.18),
+        ]
+    elif clip_u == "C":
+        # Clip C camera walks (-514, 130.5) -> (-545, 120.5) toward St Paul's Cathedral.
+        # Populate New Change, west Cheapside & St Paul's Churchyard at 12-70m ahead!
+        walker_specs = [
+            # Crossing New Change & west Cheapside plaza ahead of camera (16-45m, cleanly separated from standing pair!)
+            ([(-536.0, 103.5), (-558.0, 108.5), (-590.0, 111.0)], 1.28, "f", True),  # cream parasol!
+            ([(-550.0, 104.0), (-576.0, 111.0), (-608.0, 114.0)], 1.32, "m", False),
+            ([(-584.0, 118.0), (-556.0, 114.5), (-532.0, 106.5)], 1.24, "f", False),
+            ([(-596.0, 115.0), (-566.0, 112.0), (-542.0, 102.0)], 1.30, "m", False),
+            # St Paul's Churchyard north walk & Paternoster Square mouth (30-75m!)
+            ([(-564.0, 125.0), (-596.0, 119.5), (-632.0, 114.0)], 1.26, "m", False),
+            ([(-624.0, 115.5), (-590.0, 120.5), (-562.0, 124.5)], 1.28, "f", False),
+            ([(-572.0, 104.0), (-604.0, 107.0), (-638.0, 108.0)], 1.22, "f", True),  # parasol near cathedral garden!
+            ([(-630.0, 106.0), (-596.0, 103.5), (-568.0, 99.0)], 1.25, "m", False),
+            # New Change north-south walkers flanking One New Change & Cathedral School
+            ([(-538.0, 136.0), (-546.0, 106.0), (-544.0, 76.0)], 1.30, "m", False),
+            ([(-548.0, 78.0), (-549.0, 106.0), (-544.0, 134.0)], 1.26, "f", False),
+            ([(-562.0, 92.0), (-566.0, 118.0), (-570.0, 134.0)], 1.22, "m", False),
+            ([(-568.0, 132.0), (-564.0, 108.0), (-562.0, 84.0)], 1.24, "f", False),
+            # Deeper Churchyard & Paternoster Square life
+            ([(-582.0, 112.0), (-618.0, 110.5)], 1.28, "f", False),
+            ([(-615.0, 117.0), (-580.0, 122.0)], 1.32, "m", False),
+            ([(-554.0, 94.0), (-582.0, 96.0)], 1.20, "f", False),
+            ([(-534.0, 140.0), (-564.0, 135.0)], 1.26, "m", False),
+        ]
+        chosen_indices = [1, 2, 4, 5, 6, 10, 14]
+        standing_specs = [
+            (-558.5, 114.2, -1.9, "f"),  # visitor looking toward St Paul's Dome
+            (-557.6, 114.8, -2.2, "m"),  # companion admiring St Paul's
+            (-562.2, 122.0, 0.5, "f"),   # near Churchyard drinking fountain
+            (-575.5, 112.5, -2.0, "m"),  # admiring East Apse & North Transept
+        ]
+        parked_base = [
+            (-506.0, 138.8, 75.0, 0),
+            (-505.0, 138.6, 78.0, 1),
+            (-555.0, 126.8, 78.0, 2),
+            (-554.0, 126.6, 82.0, 0),
+            (-536.2, 98.0, 18.0, 1),
+        ]
+        moving_bike_specs = [
+            # Cargo bike gliding south->north along New Change well ahead of camera
+            (3, [(-540.0, 68.0), (-550.0, 108.0), (-552.0, 146.0)], 3.2, "m"),
+            # Commuter cyclist gliding west from Cheapside toward St Paul's Churchyard
+            (2, [(-532.0, 124.0), (-562.0, 116.5), (-612.0, 112.5)], 3.0, "f"),
+            # Second cargo bike crossing north->south down New Change
+            (3, [(-554.0, 148.0), (-552.0, 112.0), (-542.0, 72.0)], 3.1, "m"),
+        ]
+        robot_specs = [
+            # Robot 0: rolling calmly across New Change plaza toward St Paul's Churchyard
+            ([(-534.0, 115.0), (-562.0, 113.5), (-596.0, 112.0)], 1.20),
+            # Robot 1: rolling south along One New Change west frontage
+            ([(-526.0, 118.0), (-538.0, 102.0), (-542.0, 82.0)], 1.22),
+            # Robot 2: rolling east along St Paul's Churchyard north edge
+            ([(-612.0, 117.5), (-580.0, 120.0), (-554.0, 125.0)], 1.18),
+        ]
+    else:
+        raise ValueError(f"Unknown clip '{clip}'")
+
+    seed_off = 0 if clip_u == "A" else (1000 if clip_u == "B" else 2000)
+
     for wi, (wps, spd, sex, parasol) in enumerate(walker_specs):
         h_scale = rng.uniform(0.95, 1.05)
         hum = humans.build_human(
             f"Walker_{wi:02d}",
-            seed=300 + wi * 17,
+            seed=300 + seed_off + wi * 17,
             loc=(wps[0][0], wps[0][1], 0.0),
             heading=0.0,
             sex=sex,
@@ -322,16 +456,13 @@ def build_crowd_and_vehicles(
         )
         walkers.append(MovingWalker(human=hum, waypoints=wps, speed=spd, phase_offset=rng.uniform(0.0, 2.0 * math.pi)))
 
-    # 2. Seated people on benches & outdoor café chairs (7 people distributed across the scene!)
-    # Select well-spaced spots from seating_spots so benches & cafés look genuinely inhabited
-    chosen_indices = [0, 2, 3, 5, 8, 10, 12]
     for si, idx in enumerate(chosen_indices):
         if idx >= len(seating_spots):
             continue
         sx, sy, heading = seating_spots[idx]
         hum = humans.build_human(
             f"Seated_{si:02d}",
-            seed=500 + si * 23,
+            seed=500 + seed_off + si * 23,
             loc=(sx, sy, 0.0),
             heading=heading,
             height=rng.uniform(0.96, 1.03),
@@ -340,17 +471,10 @@ def build_crowd_and_vehicles(
         )
         humans.pose_sitting(hum, variant=si)
 
-    # 3. Standing / chatting pairs (4 people near Royal Exchange steps, drinking fountain, and Poultry)
-    standing_specs = [
-        (56.8, 16.5, 2.1, "m"),
-        (55.9, 17.1, -1.0, "f"),   # chatting pair near Royal Exchange steps
-        (-50.0, 11.4, 2.5, "f"),   # near Poultry drinking fountain
-        (-73.5, 5.2, 0.4, "m"),    # looking toward No 1 Poultry
-    ]
     for sti, (px, py, hdg, sex) in enumerate(standing_specs):
         hum = humans.build_human(
             f"Standing_{sti:02d}",
-            seed=700 + sti * 19,
+            seed=700 + seed_off + sti * 19,
             loc=(px, py, 0.0),
             heading=hdg,
             sex=sex,
@@ -360,44 +484,26 @@ def build_crowd_and_vehicles(
         )
         humans.pose_standing(hum, variant=sti)
 
-    # 4. Bicycles & front-loading cargo bikes (parked + 3 riding smoothly along the shared space!)
     bike_sage = _build_bicycle_mesh("Proto_Bike_Sage", (0.14, 0.28, 0.22), mats, is_cargo=False)
     bike_navy = _build_bicycle_mesh("Proto_Bike_Navy", (0.08, 0.14, 0.26), mats, is_cargo=False)
     bike_rust = _build_bicycle_mesh("Proto_Bike_Rust", (0.44, 0.16, 0.11), mats, is_cargo=False)
     cargo_bike = _build_bicycle_mesh("Proto_CargoBike", (0.12, 0.18, 0.15), mats, is_cargo=True)
+    bike_pool = (bike_sage, bike_navy, bike_rust, cargo_bike)
 
-    # 5 parked bicycles resting against our Sheffield stands
-    parked_specs = [
-        (33.5, 22.6, 114.0, bike_sage),
-        (34.5, 23.0, 118.0, bike_navy),
-        (-25.4, 10.5, 82.0, bike_rust),
-        (-24.4, 10.4, 86.0, bike_sage),
-        (35.1, -3.7, 78.0, bike_navy),
-    ]
-    for pi, (bx, by, rdeg, bmesh_data) in enumerate(parked_specs):
-        bobj = bpy.data.objects.new(f"ParkedBike_{pi}", bmesh_data)
+    for pi, (bx, by, rdeg, bi) in enumerate(parked_base):
+        bobj = bpy.data.objects.new(f"ParkedBike_{pi}", bike_pool[bi])
         bobj.location = (bx, by, 0.0)
         bobj.rotation_euler = (0.0, math.radians(6.0), math.radians(rdeg))
         link_obj(bobj, coll)
 
-    # 3 moving cyclists (1 commuter bike + 2 wooden-box cargo bikes) gliding along granite-sett ribbons
-    # Timed carefully so cyclists stay at natural mid-distance (~12-40 m, never right in front of the lens!)
-    moving_bikes = [
-        # Cargo bike gliding east->west across Cornhill toward Bank junction & Poultry
-        (cargo_bike, [(66.0, 2.2), (24.0, 5.2), (-22.0, 3.4), (-78.0, 12.6), (-118.0, 24.5)], 3.4, "m"),
-        # Commuter cyclist heading west down Poultry well ahead of camera (cleanly mid-distance under shade sails!)
-        (bike_rust, [(-64.0, 9.6), (-92.0, 17.0), (-142.0, 31.0)], 3.0, "f"),
-        # Second cargo bike crossing north->south along Princes St -> Lombard St
-        (cargo_bike, [(-8.0, 32.0), (1.0, 8.0), (12.0, -14.0), (24.0, -32.0)], 3.1, "m"),
-    ]
-    for ci, (bmesh_data, wps, spd, sex) in enumerate(moving_bikes):
+    for ci, (bi, wps, spd, sex) in enumerate(moving_bike_specs):
+        bmesh_data = bike_pool[bi]
         bobj = bpy.data.objects.new(f"MovingBike_{ci}", bmesh_data)
         bobj.location = (wps[0][0], wps[0][1], 0.0)
         link_obj(bobj, coll)
-        # Rigged cyclist parented directly to the bicycle!
         rider = humans.build_human(
             f"Cyclist_{ci}",
-            seed=820 + ci * 29,
+            seed=820 + seed_off + ci * 29,
             loc=(0.0, 0.36 if bmesh_data == cargo_bike else 0.14, 0.04),
             heading=0.0,
             sex=sex,
@@ -409,16 +515,7 @@ def build_crowd_and_vehicles(
         humans.pose_cycling(rider, pedal_phase=ci * 1.4)
         vehicles.append(MovingVehicle(obj=bobj, waypoints=wps, speed=spd, cyclist=rider))
 
-    # 5. Small, low autonomous delivery robots (3 rolling calmly at walking pace ~1.25 m/s)
     robot_mesh = _build_delivery_robot_mesh(mats)
-    robot_specs = [
-        # Robot 0: rolling along Royal Exchange / Cornhill shared space (visible in Royal Exchange view!)
-        ([(20.0, 8.2), (44.0, 5.5), (68.0, 1.5)], 1.22),
-        # Robot 1: rolling along Mansion House Street north margin toward Poultry (visible in Mansion House & Poultry!)
-        ([(-14.0, 7.6), (-44.0, 8.4), (-78.0, 16.5)], 1.28),
-        # Robot 2: rolling east along Mansion House south edge near Walbrook
-        ([(-58.0, 1.4), (-32.0, 0.8), (-10.0, -2.0), (10.0, -8.5)], 1.18),
-    ]
     for ri, (wps, spd) in enumerate(robot_specs):
         robj = bpy.data.objects.new(f"DeliveryRobot_{ri}", robot_mesh)
         robj.location = (wps[0][0], wps[0][1], 0.0)
@@ -426,13 +523,12 @@ def build_crowd_and_vehicles(
         vehicles.append(MovingVehicle(obj=robj, waypoints=wps, speed=spd))
 
     street_life = StreetLife(walkers=walkers, vehicles=vehicles)
-    # Initialize poses at t=0
     animate_street_life(street_life, bpy.context.scene, frame=0, fps=30, motion_blur=False)
 
     print(
-        f"Built living street layer: {len(walkers)} walkers, {len(chosen_indices)} seated, "
-        f"{len(standing_specs)} standing, {len(parked_specs)} parked bikes, "
-        f"{len(moving_bikes)} moving bikes/cargo bikes, and {len(robot_specs)} delivery robots",
+        f"Built living street layer (clip {clip_u}): {len(walkers)} walkers, {len(chosen_indices)} seated, "
+        f"{len(standing_specs)} standing, {len(parked_base)} parked bikes, "
+        f"{len(moving_bike_specs)} moving bikes/cargo bikes, and {len(robot_specs)} delivery robots",
         flush=True,
     )
     return coll, street_life

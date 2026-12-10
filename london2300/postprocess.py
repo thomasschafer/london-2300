@@ -143,42 +143,74 @@ def compute_lagged_ae_sequence(
     return out
 
 
-def compute_trajectory_ae_ev(t_sec: float) -> float:
-    """Deterministic causal lagged auto-exposure curve (EV offset) calibrated to our 28 s Bank junction
-    -> Royal Exchange -> Mansion House (north shade) -> Poultry (bright sunlit gap) trajectory.
-
-    Matches real camera AE lag across distributed single-frame Runpod renders and key stills:
-      - t = 0..4s   (sunlit Bank of England south wall): settles slightly tight (-0.12 EV)
-      - t = 4..7.5s (bright open sky over Royal Exchange): pulls down slightly (-0.22 EV)
-      - t = 7.5..10.5s (sweeping past shaded Cornhill/Lombard into Mansion House north shade):
-        lags behind the dark transition, then climbs steadily up to +0.28 EV by t ~ 12.5s
-      - t = 13..20s (walking down shaded Mansion House St past 1 Princes St): holds +0.18..+0.24 EV
-      - t = 21..28s (emerging toward sunlit No 1 Poultry & bright Poultry sky): lags slightly bright
-        (creating authentic mild highlight/sky clip) then settles gently back toward +0.02 EV.
-    """
-    # Scene brightness target EVs calibrated directly against the measured 28 s linear HDR preview pass
-    keys = [
-        (0.0, -0.44),
-        (1.5, -0.31),
-        (3.0, -0.30),
-        (4.5, -0.38),
-        (6.0, -0.28),
-        (7.5, -0.16),
-        (9.0, 0.52),
-        (10.5, 0.08),
-        (12.0, 0.08),
-        (13.5, 0.00),
-        (15.0, -0.04),
-        (16.5, -0.04),
-        (18.0, 0.02),
-        (19.5, 0.15),
-        (21.0, 0.16),
-        (22.5, 0.15),
-        (24.0, 0.10),
-        (25.5, 0.15),
-        (27.0, 0.19),
-        (28.0, 0.20),
-    ]
+def compute_trajectory_ae_ev(t_sec: float, clip: str = "A") -> float:
+    """Deterministic causal lagged auto-exposure curve (EV offset) calibrated to each clip's
+    linear HDR scene brightness transitions so distributed Runpod renders match the preview AE lag."""
+    clip_u = clip.upper()
+    if clip_u == "A":
+        keys = [
+            (0.0, -0.44),
+            (1.5, -0.31),
+            (3.0, -0.30),
+            (4.5, -0.38),
+            (6.0, -0.28),
+            (7.5, -0.16),
+            (9.0, 0.52),
+            (10.5, 0.08),
+            (12.0, 0.08),
+            (13.5, 0.00),
+            (15.0, -0.04),
+            (16.5, -0.04),
+            (18.0, 0.02),
+            (19.5, 0.15),
+            (21.0, 0.16),
+            (22.5, 0.15),
+            (24.0, 0.10),
+            (25.5, 0.15),
+            (27.0, 0.19),
+            (28.0, 0.20),
+        ]
+    elif clip_u == "B":
+        # Calibrated directly against the measured 25 s Clip B linear HDR preview pass
+        keys = [
+            (0.0, 0.58),
+            (1.5, 0.58),
+            (3.0, 0.58),
+            (4.5, 0.58),
+            (6.0, 0.13),
+            (7.5, -0.02),
+            (9.0, -0.07),
+            (10.5, 0.29),
+            (12.0, 0.58),
+            (15.0, 0.58),
+            (18.0, 0.58),
+            (21.0, 0.58),
+            (25.0, 0.58),
+        ]
+    elif clip_u == "C":
+        # Calibrated directly against the measured 25 s Clip C linear HDR preview pass
+        keys = [
+            (0.0, 0.12),
+            (1.5, 0.01),
+            (3.0, -0.02),
+            (4.5, -0.11),
+            (6.0, -0.22),
+            (7.5, -0.29),
+            (9.0, -0.29),
+            (10.5, -0.34),
+            (12.0, -0.32),
+            (13.5, -0.31),
+            (15.0, -0.31),
+            (16.5, -0.29),
+            (18.0, -0.28),
+            (19.5, -0.32),
+            (21.0, -0.39),
+            (22.5, -0.41),
+            (24.0, -0.40),
+            (25.0, -0.42),
+        ]
+    else:
+        raise ValueError(f"Unknown clip '{clip}'")
 
     def _interp_target(tt: float) -> float:
         if tt <= keys[0][0]:

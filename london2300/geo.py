@@ -18,7 +18,7 @@ from pyproj import Transformer
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from .config import ORIGIN_LAT, ORIGIN_LON, OSM_BBOX, OSM_CACHE_DIR
+from .config import ORIGIN_LAT, ORIGIN_LON, OSM_BBOX, OSM_BBOX_WEST, OSM_CACHE_DIR
 
 OSM_MAP_API = "https://api.openstreetmap.org/api/0.6/map.json"
 OVERPASS_ENDPOINTS = [
@@ -27,6 +27,7 @@ OVERPASS_ENDPOINTS = [
 ]
 
 CACHE_FILENAME = "bank_junction_osm.json"
+CACHE_FILENAME_WEST = "cheapside_stpauls_osm.json"
 
 _TRANSFORMER = Transformer.from_crs(
     "EPSG:4326",
@@ -122,18 +123,22 @@ def _fetch_via_osm_map_api(bbox: tuple[float, float, float, float]) -> dict[str,
     return {"elements": list(merged.values())}
 
 
-def fetch_osm_raw(force: bool = False) -> dict[str, Any]:
-    """Return cached OSM JSON, downloading on first use."""
+def _fetch_osm_bbox(
+    bbox: tuple[float, float, float, float],
+    cache_filename: str,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Return cached OSM JSON for `bbox`, downloading on first use."""
     os.makedirs(OSM_CACHE_DIR, exist_ok=True)
-    cache_path = os.path.join(OSM_CACHE_DIR, CACHE_FILENAME)
+    cache_path = os.path.join(OSM_CACHE_DIR, cache_filename)
     if not force and os.path.exists(cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             return json.load(f)
 
     last_err: Exception | None = None
     try:
-        print("Fetching OSM data via tiled OSM v0.6 map API...", flush=True)
-        data = _fetch_via_osm_map_api(OSM_BBOX)
+        print(f"Fetching OSM data ({cache_filename}) via tiled OSM v0.6 map API...", flush=True)
+        data = _fetch_via_osm_map_api(bbox)
         if data.get("elements"):
             tmp_path = cache_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
@@ -145,11 +150,11 @@ def fetch_osm_raw(force: bool = False) -> dict[str, Any]:
         last_err = exc
         print(f"OSM v0.6 map API failed: {exc}", flush=True)
 
-    query = _build_overpass_query(OSM_BBOX)
+    query = _build_overpass_query(bbox)
     headers = {"User-Agent": "london-2300-scene-builder/1.0"}
     for endpoint in OVERPASS_ENDPOINTS:
         try:
-            print(f"Fetching OSM data from {endpoint}...", flush=True)
+            print(f"Fetching OSM data ({cache_filename}) from {endpoint}...", flush=True)
             resp = requests.post(endpoint, data={"data": query}, headers=headers, timeout=35)
             resp.raise_for_status()
             data = resp.json()
@@ -166,6 +171,22 @@ def fetch_osm_raw(force: bool = False) -> dict[str, Any]:
             print(f"Overpass fetch failed ({endpoint}): {exc}", flush=True)
 
     raise RuntimeError(f"Failed to fetch OSM data from all endpoints: {last_err}")
+
+
+def fetch_osm_raw(force: bool = False, include_west: bool = False) -> dict[str, Any]:
+    """Return cached OSM JSON (optionally merged with the western Cheapside/St Paul's extension)."""
+    base = _fetch_osm_bbox(OSM_BBOX, CACHE_FILENAME, force=force)
+    if not include_west:
+        return base
+    west = _fetch_osm_bbox(OSM_BBOX_WEST, CACHE_FILENAME_WEST, force=force)
+    merged: dict[tuple[str, int], dict[str, Any]] = {}
+    for src in (base, west):
+        for el in src.get("elements", []):
+            key = (el["type"], el["id"])
+            prev = merged.get(key)
+            if prev is None or ("tags" in el and "tags" not in prev):
+                merged[key] = el
+    return {"elements": list(merged.values())}
 
 
 def _parse_metres(val: str | None) -> float | None:
@@ -273,9 +294,9 @@ def _make_polygon(outer_ring: list[tuple[float, float]], inner_rings: list[list[
         return None
 
 
-def load_osm_data(force: bool = False) -> OsmData:
+def load_osm_data(force: bool = False, include_west: bool = False) -> OsmData:
     """Load and parse OSM buildings, streets, monuments, and station entrances into local XY metres."""
-    raw = fetch_osm_raw(force=force)
+    raw = fetch_osm_raw(force=force, include_west=include_west)
     elements = raw.get("elements", [])
 
     nodes_xy: dict[int, tuple[float, float]] = {}

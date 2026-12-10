@@ -26,8 +26,13 @@ import time
 import bpy
 
 from london2300.build import build_scene
-from london2300.camera import EXTRA_VIEWS, KEY_MOMENTS, pose_camera_at_frame, pose_camera_static
-from london2300.config import CLIP_DURATION, FPS, FRAMES_DIR, RENDERS_DIR
+from london2300.camera import (
+    EXTRA_VIEWS_BY_CLIP,
+    KEY_MOMENTS_BY_CLIP,
+    pose_camera_at_frame,
+    pose_camera_static,
+)
+from london2300.config import CLIP_DURATIONS, DEFAULT_CLIP, FPS, FRAMES_DIR, RENDERS_DIR
 from london2300.crowd import animate_street_life
 from london2300.postprocess import (
     DEFAULT_POST_CONFIG,
@@ -93,7 +98,7 @@ def _render_frame_with_post(
 
     t_p0 = time.time()
     hdr = load_exr_via_bpy(exr_path)
-    ae_ev = compute_trajectory_ae_ev(frame / float(FPS))
+    ae_ev = compute_trajectory_ae_ev(frame / float(FPS), clip=state.clip)
     rgb_u8 = process_hdr_frame(hdr, frame_seed=frame, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
     save_rgb_png(rgb_u8, out_png_path)
     if not keep_exr and os.path.exists(exr_path):
@@ -103,30 +108,39 @@ def _render_frame_with_post(
 
 
 def cmd_still(args: argparse.Namespace) -> None:
+    clip = args.clip.upper()
+    key_moments = KEY_MOMENTS_BY_CLIP[clip]
+    extra_views = EXTRA_VIEWS_BY_CLIP[clip]
+    prefix = "still_" if clip == "A" else f"still_clip{clip}_"
+
     os.makedirs(args.out, exist_ok=True)
     targets: list[tuple[str, float | tuple]] = []
     if args.presets:
-        for name, sec in KEY_MOMENTS.items():
-            targets.append((f"still_{name}.png", sec))
+        for name, sec in key_moments.items():
+            targets.append((f"{prefix}{name}.png", sec))
     if args.extras:
-        for name, spec in EXTRA_VIEWS.items():
-            targets.append((f"still_{name}.png", spec))
+        for name, spec in extra_views.items():
+            targets.append((f"{prefix}{name}.png", spec))
     for item in args.times:
-        if item in KEY_MOMENTS:
-            targets.append((f"still_{item}.png", KEY_MOMENTS[item]))
-        elif item in EXTRA_VIEWS:
-            targets.append((f"still_{item}.png", EXTRA_VIEWS[item]))
+        if item in key_moments:
+            targets.append((f"{prefix}{item}.png", key_moments[item]))
+        elif item in extra_views:
+            targets.append((f"{prefix}{item}.png", extra_views[item]))
         else:
             sec = float(item)
-            targets.append((f"still_t{sec:05.2f}s.png", sec))
+            targets.append((f"{prefix}t{sec:05.2f}s.png", sec))
     if not targets:
-        raise SystemExit("still: pass --presets, --extras, or one or more timestamps/moment names")
+        raise SystemExit(
+            f"still (clip {clip}): pass --presets, --extras, or timestamps/names "
+            f"({list(key_moments)} / {list(extra_views)})"
+        )
 
     state = build_scene(
         samples=args.samples,
         scale=args.scale,
         gpu_mode=args.gpu,
         motion_blur=not args.no_motion_blur,
+        clip=clip,
     )
     apply_post = not args.no_post
 
@@ -152,7 +166,7 @@ def cmd_still(args: argparse.Namespace) -> None:
                     os.remove(exr_path)
                 dt_post = time.time() - tp0
                 print(
-                    f"still {filename} (static view, AE={ae_ev:+.2f}EV): {dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
+                    f"still {filename} (clip {clip}, static view, AE={ae_ev:+.2f}EV): {dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
                     flush=True,
                 )
             else:
@@ -160,7 +174,7 @@ def cmd_still(args: argparse.Namespace) -> None:
                 state.scene.render.filepath = out_path
                 t0 = time.time()
                 bpy.ops.render.render(write_still=True)
-                print(f"still {filename} (static view, raw): {time.time() - t0:.1f}s -> {out_path}", flush=True)
+                print(f"still {filename} (clip {clip}, static view, raw): {time.time() - t0:.1f}s -> {out_path}", flush=True)
         else:
             frame = int(round(target * FPS))
             dt_ren, dt_post = _render_frame_with_post(
@@ -171,19 +185,22 @@ def cmd_still(args: argparse.Namespace) -> None:
                 apply_post=apply_post,
                 keep_exr=args.keep_exr,
             )
-            ae_ev = compute_trajectory_ae_ev(target) if apply_post else 0.0
+            ae_ev = compute_trajectory_ae_ev(target, clip=clip) if apply_post else 0.0
             print(
-                f"still {filename} (t={target:.2f}s, f={frame}, AE={ae_ev:+.2f}EV): "
+                f"still {filename} (clip {clip}, t={target:.2f}s, f={frame}, AE={ae_ev:+.2f}EV): "
                 f"{dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
                 flush=True,
             )
 
 
 def cmd_frames(args: argparse.Namespace) -> None:
-    os.makedirs(args.out, exist_ok=True)
+    clip = args.clip.upper()
+    clip_dur = CLIP_DURATIONS[clip]
+    out_dir = args.out or os.path.join(FRAMES_DIR, "cut1" if clip == "A" else f"clip{clip}")
+    os.makedirs(out_dir, exist_ok=True)
     if args.t0 is not None or args.t1 is not None:
         t0 = 0.0 if args.t0 is None else args.t0
-        t1 = CLIP_DURATION if args.t1 is None else args.t1
+        t1 = clip_dur if args.t1 is None else args.t1
         f0 = int(round(t0 * FPS))
         f1 = int(round(t1 * FPS))
     elif args.f0 is not None and args.f1 is not None:
@@ -196,6 +213,7 @@ def cmd_frames(args: argparse.Namespace) -> None:
         scale=args.scale,
         gpu_mode=args.gpu,
         motion_blur=not args.no_motion_blur,
+        clip=clip,
     )
     step = max(1, args.step)
     worker = args.worker
@@ -205,7 +223,7 @@ def cmd_frames(args: argparse.Namespace) -> None:
     total = 0
     t_start = time.time()
     for f in range(f0 + worker * step, f1, step * workers):
-        out_path = os.path.join(args.out, f"{f:05d}.png")
+        out_path = os.path.join(out_dir, f"{f:05d}.png")
         if args.resume and os.path.exists(out_path):
             continue
         dt_ren, dt_post = _render_frame_with_post(
@@ -217,21 +235,26 @@ def cmd_frames(args: argparse.Namespace) -> None:
             keep_exr=args.keep_exr,
         )
         total += 1
-        print(f"frame {f:05d} (t={f / FPS:.2f}s): {dt_ren:.2f}s render + {dt_post:.2f}s post", flush=True)
+        print(f"clip {clip} frame {f:05d} (t={f / FPS:.2f}s): {dt_ren:.2f}s render + {dt_post:.2f}s post", flush=True)
 
     elapsed = time.time() - t_start
     avg = elapsed / max(total, 1)
-    print(f"Rendered {total} frames in {elapsed:.1f}s ({avg:.2f}s/frame) -> {args.out}", flush=True)
+    print(f"Rendered {total} frames (clip {clip}) in {elapsed:.1f}s ({avg:.2f}s/frame) -> {out_dir}", flush=True)
 
 
 def cmd_preview(args: argparse.Namespace) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    tmp_dir = os.path.join(RENDERS_DIR, "_preview_frames")
+    clip = args.clip.upper()
+    clip_dur = CLIP_DURATIONS[clip]
+    out_mp4 = args.out or os.path.join(RENDERS_DIR, f"preview_clip{clip}.mp4")
+    t1 = clip_dur if args.t1 is None else args.t1
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
+    tmp_dir = os.path.join(RENDERS_DIR, f"_preview_frames_{clip}")
     shutil.rmtree(tmp_dir, ignore_errors=True)
     os.makedirs(tmp_dir, exist_ok=True)
 
     f0 = int(round(args.t0 * FPS))
-    f1 = int(round(args.t1 * FPS))
+    f1 = int(round(t1 * FPS))
     step = max(1, args.step)
     apply_post = not args.no_post
 
@@ -240,13 +263,13 @@ def cmd_preview(args: argparse.Namespace) -> None:
         scale=args.scale,
         gpu_mode=args.gpu,
         motion_blur=not args.no_motion_blur,
+        clip=clip,
     )
 
     frames_list = list(range(f0, f1, step))
     t_start = time.time()
 
     if apply_post:
-        # Pass 1: Render linear float32 EXRs and measure per-frame scene brightness for true causal AE lag
         _set_output_format(state.scene, use_exr=True)
         ev_targets: list[float] = []
         exr_paths: list[str] = []
@@ -258,12 +281,11 @@ def cmd_preview(args: argparse.Namespace) -> None:
             exr_paths.append(exr_path)
             if idx % 15 == 0 or idx == len(frames_list) - 1:
                 print(
-                    f"preview render {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s, "
+                    f"preview clip {clip} render {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s, "
                     f"target_AE={ev_targets[-1]:+.2f}EV",
                     flush=True,
                 )
 
-        # Pass 2: Causal 1st-order lagged auto-exposure across the full clip + optical/sensor camera pipeline
         dt_step = step / float(FPS)
         ev_lagged = compute_lagged_ae_sequence(ev_targets, dt=dt_step, tau_sec=0.68)
         t_post0 = time.time()
@@ -273,7 +295,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
             save_rgb_png(rgb_u8, os.path.join(tmp_dir, f"{idx:05d}.png"))
             os.remove(exr_path)
         print(
-            f"Camera post-processed {len(frames_list)} preview frames in {time.time() - t_post0:.1f}s "
+            f"Camera post-processed {len(frames_list)} preview frames (clip {clip}) in {time.time() - t_post0:.1f}s "
             f"(AE range {min(ev_lagged):+.2f}..{max(ev_lagged):+.2f} EV)",
             flush=True,
         )
@@ -283,7 +305,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
             out_path = os.path.join(tmp_dir, f"{idx:05d}.png")
             dt = _render_raw_frame(state, f, out_path, motion_blur=not args.no_motion_blur)
             if idx % 15 == 0 or idx == len(frames_list) - 1:
-                print(f"preview {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
+                print(f"preview clip {clip} {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
 
     in_fps = FPS / float(step)
     ffmpeg_cmd = [
@@ -296,12 +318,12 @@ def cmd_preview(args: argparse.Namespace) -> None:
         "-pix_fmt", "yuv420p",
         "-crf", "21",
         "-movflags", "+faststart",
-        args.out,
+        out_mp4,
     ]
     subprocess.run(ffmpeg_cmd, check=True)
     if not args.keep_frames:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-    print(f"Preview clip ({len(frames_list)} rendered frames, {time.time() - t_start:.1f}s) -> {args.out}", flush=True)
+    print(f"Preview clip {clip} ({len(frames_list)} rendered frames, {time.time() - t_start:.1f}s) -> {out_mp4}", flush=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -309,6 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_common(sp: argparse.ArgumentParser, default_samples: int, default_scale: int):
+        sp.add_argument("--clip", default=_env_str("CLIP", DEFAULT_CLIP), choices=["A", "B", "C", "a", "b", "c"], help="Walk clip: A (Bank/Poultry), B (Cheapside/St Mary-le-Bow), C (St Paul's)")
         sp.add_argument("--samples", type=int, default=_env_int("SAMPLES", default_samples))
         sp.add_argument("--scale", type=int, default=_env_int("SCALE", default_scale))
         sp.add_argument("--gpu", default=_env_str("GPU", "AUTO"), help="AUTO|OPTIX|CUDA|METAL|CPU")
@@ -318,8 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_still = sub.add_parser("still", help="Render one or more stills at chosen moments")
     sp_still.add_argument("times", nargs="*", help="Timestamps in seconds or preset/extra names")
-    sp_still.add_argument("--presets", action="store_true", help="Render all 4 key trajectory preset stills")
-    sp_still.add_argument("--extras", action="store_true", help="Render extra architectural & street detail stills")
+    sp_still.add_argument("--presets", action="store_true", help="Render all key trajectory preset stills for the clip")
+    sp_still.add_argument("--extras", action="store_true", help="Render extra architectural & street detail stills for the clip")
     sp_still.add_argument("--out", default=RENDERS_DIR)
     add_common(sp_still, default_samples=48, default_scale=75)
     sp_still.set_defaults(func=cmd_still)
@@ -333,15 +356,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp_frames.add_argument("--worker", type=int, default=_env_int("WORKER", 0))
     sp_frames.add_argument("--workers", type=int, default=_env_int("WORKERS", 1))
     sp_frames.add_argument("--resume", action="store_true", help="Skip already-rendered PNG frames")
-    sp_frames.add_argument("--out", default=os.path.join(FRAMES_DIR, "cut1"))
+    sp_frames.add_argument("--out", default=None)
     add_common(sp_frames, default_samples=96, default_scale=100)
     sp_frames.set_defaults(func=cmd_frames)
 
     sp_prev = sub.add_parser("preview", help="Render a low-res local preview clip as H.264 MP4")
     sp_prev.add_argument("--t0", type=float, default=0.0)
-    sp_prev.add_argument("--t1", type=float, default=CLIP_DURATION)
+    sp_prev.add_argument("--t1", type=float, default=None)
     sp_prev.add_argument("--step", type=int, default=_env_int("STEP", 3))
-    sp_prev.add_argument("--out", default=os.path.join(RENDERS_DIR, "preview_chunk4.mp4"))
+    sp_prev.add_argument("--out", default=None)
     sp_prev.add_argument("--keep-frames", action="store_true")
     add_common(sp_prev, default_samples=6, default_scale=30)
     sp_prev.set_defaults(func=cmd_preview)

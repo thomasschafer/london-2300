@@ -20,27 +20,52 @@ from mathutils import Euler, Vector
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
 
-from .config import CLIP_DURATION, FPS
+from .config import CLIP_DURATION, CLIP_DURATIONS, FPS
 
 EYE_HEIGHT = 1.65  # metres (DESIGN.md)
 LENS_MM = 24.0     # 24 mm full-frame equivalent
 SENSOR_W_MM = 36.0
 
-# Key timestamps for the 4 core trajectory stills
-KEY_MOMENTS = {
-    "bank_of_england": 1.2,
-    "royal_exchange": 6.4,
-    "mansion_house": 11.6,
-    "poultry": 27.2,
+# Key timestamps per clip (Clip A preserved verbatim as KEY_MOMENTS for backward compatibility)
+KEY_MOMENTS_BY_CLIP: dict[str, dict[str, float]] = {
+    "A": {
+        "bank_of_england": 1.2,
+        "royal_exchange": 6.4,
+        "mansion_house": 11.6,
+        "poultry": 27.2,
+    },
+    "B": {
+        "cheapside_approach": 1.2,
+        "st_mary_le_bow_steeple": 8.8,
+        "st_mary_le_bow_pass": 14.5,
+        "cheapside_west": 24.0,
+    },
+    "C": {
+        "cheapside_west_end": 1.2,
+        "new_change_crossing": 11.5,
+        "st_pauls_approach": 18.5,
+        "st_pauls_climax": 24.2,
+    },
 }
+KEY_MOMENTS = KEY_MOMENTS_BY_CLIP["A"]
 
-# Extra static inspection viewpoints (x, y, z, yaw_deg, pitch_deg) to showcase architectural & street detail
-EXTRA_VIEWS = {
-    "midland_bank_poultry": (-50.0, 6.2, 1.65, 292.0, 10.5),
-    "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
-    "walbrook_detail": (-14.5, 2.2, 1.65, 224.0, -7.5),
-    "poultry_canopies": (-52.0, 6.8, 1.65, 286.0, 6.5),
+# Extra static inspection viewpoints per clip: (x, y, z, yaw_deg, pitch_deg)
+EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float]]] = {
+    "A": {
+        "midland_bank_poultry": (-50.0, 6.2, 1.65, 292.0, 10.5),
+        "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
+        "walbrook_detail": (-14.5, 2.2, 1.65, 224.0, -7.5),
+        "poultry_canopies": (-52.0, 6.8, 1.65, 286.0, 6.5),
+    },
+    "B": {
+        "st_mary_le_bow_detail": (-290.0, 73.0, 1.65, 244.0, 44.0),
+    },
+    "C": {
+        "st_pauls_close": (-578.0, 114.0, 1.65, 238.0, 24.0),
+        "st_pauls_west_front": (-795.0, 35.0, 1.65, 84.0, 18.0),
+    },
 }
+EXTRA_VIEWS = EXTRA_VIEWS_BY_CLIP["A"]
 
 
 def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
@@ -135,30 +160,21 @@ class WalkingTrajectory:
         return Vector((float(p[0]), float(p[1]), float(p[2]))), rot_mat.to_euler("XYZ")
 
 
-def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) -> WalkingTrajectory:
-    """Build the 26s first-cut walking route through Bank junction into Poultry."""
+def _synthesize_headcam_trajectory(
+    waypoints: np.ndarray,
+    t: np.ndarray,
+    speed: np.ndarray,
+    yaw_keys: list[tuple[float, float]],
+    pitch_keys: list[tuple[float, float]],
+    duration: float,
+    hz: float = 120.0,
+    seed: int = 2300,
+) -> WalkingTrajectory:
+    """Shared head-cam biomechanical synthesis: cubic-spline path integration, non-sinusoidal
+    step-driven vertical bob & heel-strike jolts, half-frequency lateral sway, independent
+    head-gaze turns with subtle overshoot, organic idle drift, and light EIS damping."""
     rng = np.random.default_rng(seed)
-    hz = 120.0
     dt = 1.0 / hz
-    n = int(round(duration * hz)) + 1
-    t = np.linspace(0.0, duration, n)
-
-    # 1. Spatial path spline (real local metres around Bank junction -> Mansion House St -> Poultry mouth)
-    # Verified clear of all OSM building footprints and monuments (~36m total length):
-    #   (9.5, 13.0)   : broad Threadneedle St approach facing Bank of England south front & Baker upper block
-    #   (5.5, 11.8)   : open view east across Bank junction to Wellington, War Memorial, Royal Exchange & skyline
-    #   (-3.0, 8.2)   : crossing Bank junction, Mansion House portico prominent to SSW
-    #   (-14.5, 4.6)  : entering Mansion House Street between Mansion House & 1 Princes St
-    #   (-26.5, 4.2)  : looking straight west into Poultry with No 1 Poultry prow & clock tower dead ahead
-    #   (-36.0, 5.2)  : advancing into the mouth of Poultry
-    waypoints = np.array([
-        [9.5, 13.0],
-        [5.5, 11.8],
-        [-3.0, 8.2],
-        [-14.5, 4.6],
-        [-26.5, 4.2],
-        [-36.0, 5.2],
-    ], dtype=np.float64)
 
     seg_lens = np.linalg.norm(np.diff(waypoints, axis=0), axis=1)
     cum_s = np.concatenate([[0.0], np.cumsum(seg_lens)])
@@ -166,20 +182,6 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
     spline_x = CubicSpline(cum_s, waypoints[:, 0], bc_type="natural")
     spline_y = CubicSpline(cum_s, waypoints[:, 1], bc_type="natural")
 
-    # 2. Natural human walking speed profile (1.35-1.40 m/s steady pace, with opening stand & east-look pause):
-    #   0.0 - 2.0s : standing in front of Bank of England south front (~0.0 m/s)
-    #   2.0 - 4.8s : easy stroll (~1.05 m/s) moving slightly out into the junction
-    #   4.8 - 7.5s : slowing to a natural pause (~0.0 m/s) to take in the Royal Exchange & eastern skyline
-    #   7.5 - 9.8s : accelerating smoothly to ~1.38 m/s across Bank junction
-    #   9.8 - 26.2s: steady ~1.38 m/s walk across Mansion House St into the mouth of Poultry
-    #   26.2 - 28.0s: easing to a gentle slow stroll (~0.55 m/s) on the closing composition
-    speed = np.zeros_like(t)
-    speed += 1.05 * _smoothstep(1.8, 2.8, t) * (1.0 - _smoothstep(4.5, 5.4, t))
-    speed += 1.38 * _smoothstep(7.3, 9.2, t) * (1.0 - 0.60 * _smoothstep(26.0, duration, t))
-    # Subtle natural walking-speed fluctuation when moving (stays within ~1.32-1.42 m/s)
-    speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.23 * t + 0.7) * (speed > 0.3)
-
-    # Integrate true physical distance along spline (no artificial speed inflation)
     dist = np.clip(np.cumsum(speed) * dt, 0.0, total_len)
 
     base_x = spline_x(dist)
@@ -188,36 +190,26 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
     dy_ds = spline_y(dist, 1)
     norm_t = np.maximum(np.hypot(dx_ds, dy_ds), 1e-6)
     tx, ty = dx_ds / norm_t, dy_ds / norm_t
-    # Right-hand perpendicular vector relative to path direction
     rx, ry = ty, -tx
 
-    # 3. Step-driven biomechanics (step frequency ~1.88-1.95 steps/s at 1.38 m/s)
-    # Step cadence scales with speed^(0.85) so slow steps have shorter strides too
     step_freq = np.where(speed > 0.08, 1.92 * np.power(speed / 1.38, 0.78), 0.0)
-    phi = np.cumsum(step_freq) * dt  # continuous step count
+    phi = np.cumsum(step_freq) * dt
     step_idx = np.floor(phi).astype(np.int64)
-    u = phi - step_idx  # phase within current step [0, 1)
+    u = phi - step_idx
 
     max_steps = int(step_idx[-1]) + 4
     amp_jitter = rng.uniform(0.82, 1.18, size=max_steps)
     jolt_jitter = rng.uniform(0.70, 1.30, size=max_steps)
     lat_jitter = rng.uniform(0.85, 1.15, size=max_steps)
-    # Slight left/right asymmetry (real gait isn't perfectly symmetric)
     lr_asym = np.where(np.arange(max_steps) % 2 == 0, 1.04, 0.96)
 
-    walk_env = _smoothstep(0.15, 0.75, speed)  # bob settles cleanly to 0 during pauses
+    walk_env = _smoothstep(0.15, 0.75, speed)
 
-    # Non-sinusoidal vertical bob:
-    # sharper dip after heel strike (u ~ 0.12), broader vault through mid-stance (u ~ 0.58)
     vault = -np.cos(2.0 * np.pi * u) - 0.24 * np.sin(4.0 * np.pi * u)
-    # Heel-strike impact impulse (damped sharp dip at u ~ 0.08)
     heel_jolt = -0.34 * np.exp(-((u - 0.09) / 0.055) ** 2) * jolt_jitter[step_idx]
     dz_raw = walk_env * (0.023 * vault * amp_jitter[step_idx] * lr_asym[step_idx] + 0.014 * heel_jolt)
-
-    # Lateral sway at HALF the step frequency (shifts weight over stance foot)
     d_lat_raw = walk_env * 0.022 * np.sin(np.pi * phi) * lat_jitter[step_idx]
 
-    # Subtle breathing / standing weight-shift when paused
     idle_z = (1.0 - walk_env) * 0.004 * np.sin(2.0 * np.pi * 0.26 * t)
     idle_lat = (1.0 - walk_env) * 0.008 * np.sin(2.0 * np.pi * 0.14 * t + 1.1)
 
@@ -227,51 +219,13 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
         EYE_HEIGHT + dz_raw + idle_z,
     ])
 
-    # 4. Independent human head turns (compass yaw deg: 0=N, 90=E, 180=S, 270=W)
-    # Check key sightlines from real OSM positions:
-    #   From (9.5, 13.0) to Bank of England south front & Baker portico (46, 48): dx=36.5, dy=35 -> yaw ~ 46 deg,
-    #     looking slightly more squarely NNE (~32 deg) captures Soane curtain wall + Baker pediment + both domes!
-    #   From (6.8, 12.1) to Royal Exchange portico (79, 24): dx=72, dy=12 -> yaw ~ 80.5 deg
-    #   From (1.5, 10.1) to Mansion House portico (-28, -9): dx=-29.5, dy=-19 -> yaw ~ 237 deg
-    #   From (-20.0, 4.2) to No 1 Poultry prow (-78.4, 3.6): dx=-58.4, dy=-0.6 -> yaw ~ 269 deg
-    yaw_keys = _unwrap_deg_schedule([
-        (0.0, 26.0),   # Opening on Bank of England Soane windowless curtain wall & Baker upper block
-        (1.6, 36.0),   # Slow admiring pan along Soane's south front toward the central Corinthian portico
-        (3.6, 48.0),   # Sweeping east along Threadneedle St curtain wall
-        (5.4, 79.0),   # Turn right (east) across Bank junction -> Wellington, War Memorial, Royal Exchange & towers
-        (7.2, 83.0),   # Hold across Royal Exchange portico & eastern 2300 skyline
-        (8.8, 154.0),  # Slower, natural 140-deg turn sweeping past Cornhill / Lombard St
-        (10.5, 226.0), # Settle across the open junction onto Mansion House portico
-        (12.2, 236.0), # Take in Mansion House's 6-column portico & balustraded stairs
-        (14.6, 267.0), # Turn forward (west) down Mansion House Street toward Poultry
-        (17.8, 279.0), # Brief natural glance slightly right toward 1 Princes St / Lutyens' Midland Bank
-        (20.6, 268.0), # Return gaze straight down Poultry toward No 1 Poultry's striped prow
-        (24.5, 270.0), # Walking toward Poultry mouth, framing No 1 Poultry & Cheapside
-        (28.0, 269.0), # Strong closing composition straight into Poultry
-    ])
-    pitch_keys = [
-        (0.0, 12.5),   # Framing both Soane's curtain wall and Baker's upper portico + domes
-        (2.4, 15.0),   # Natural slight upward glance at Baker's pediment & copper cupolas
-        (4.2, 7.0),    # Settling back toward eye level as head turns east
-        (5.6, 5.5),    # Framing Wellington statue, War Memorial, and Royal Exchange 8-column portico
-        (6.8, 11.5),   # Subtle glance up at the slender hazy 2300 eastern lattice towers
-        (9.0, 4.0),    # Eye level sweeping across Lombard St toward Mansion House
-        (11.6, 7.5),   # Looking slightly up at Mansion House's elevated 6-column portico & pediment
-        (14.4, 2.5),   # Natural walking horizon down Mansion House Street
-        (19.0, 4.5),   # Slight lift as No 1 Poultry approaches
-        (24.5, 9.0),   # Taking in No 1 Poultry's full striped clock tower & prow
-        (28.0, 8.0),   # Closing view framing No 1 Poultry cleanly and Poultry stretching west
-    ]
-
-    yaw_deg = _eval_gaze_channel(t, yaw_keys, overshoot=0.048)
+    yaw_deg = _eval_gaze_channel(t, _unwrap_deg_schedule(yaw_keys), overshoot=0.048)
     pitch_deg = _eval_gaze_channel(t, pitch_keys, overshoot=0.03)
 
-    # Organic low-frequency idle head drift (incommensurate smooth harmonics)
     drift_yaw = 0.85 * np.sin(2.0 * np.pi * 0.17 * t + 0.4) + 0.45 * np.sin(2.0 * np.pi * 0.41 * t + 2.1)
     drift_pitch = 0.45 * np.sin(2.0 * np.pi * 0.21 * t + 1.3) + 0.25 * np.sin(2.0 * np.pi * 0.53 * t + 0.2)
     drift_roll = 0.35 * np.sin(2.0 * np.pi * 0.19 * t + 0.8)
 
-    # Step-coupled micro pitch nod and roll tilt
     step_pitch_deg = walk_env * (-0.52 * np.exp(-((u - 0.10) / 0.07) ** 2) * jolt_jitter[step_idx] - 0.22 * np.cos(2.0 * np.pi * u))
     step_roll_deg = walk_env * 0.72 * np.sin(np.pi * phi) * lat_jitter[step_idx]
 
@@ -279,8 +233,6 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
     pitch_raw = np.deg2rad(pitch_deg + drift_pitch + step_pitch_deg)
     roll_raw = np.deg2rad(drift_roll + step_roll_deg)
 
-    # 5. Light Electronic Image Stabilisation (damps harsh jolt spikes while preserving real walking feel)
-    # Blend 45% raw + 55% softly low-pass filtered
     sigma_pos = 0.045 * hz
     sigma_rot = 0.065 * hz
     pos_eis = np.column_stack([
@@ -300,6 +252,140 @@ def build_walking_trajectory(duration: float = CLIP_DURATION, seed: int = 2300) 
         roll_rad=roll_eis,
         speed=speed,
     )
+
+
+def build_walking_trajectory(
+    duration: float | None = None,
+    seed: int = 2300,
+    clip: str = "A",
+) -> WalkingTrajectory:
+    """Build the first-person walking trajectory for Clip A (Bank junction -> Poultry),
+    Clip B (Cheapside past St Mary-le-Bow), or Clip C (west Cheapside -> St Paul's Cathedral)."""
+    clip_u = clip.upper()
+    if duration is None:
+        duration = CLIP_DURATIONS.get(clip_u, CLIP_DURATION)
+
+    hz = 120.0
+    n = int(round(duration * hz)) + 1
+    t = np.linspace(0.0, duration, n)
+
+    if clip_u == "A":
+        waypoints = np.array([
+            [9.5, 13.0],
+            [5.5, 11.8],
+            [-3.0, 8.2],
+            [-14.5, 4.6],
+            [-26.5, 4.2],
+            [-36.0, 5.2],
+        ], dtype=np.float64)
+        speed = np.zeros_like(t)
+        speed += 1.05 * _smoothstep(1.8, 2.8, t) * (1.0 - _smoothstep(4.5, 5.4, t))
+        speed += 1.38 * _smoothstep(7.3, 9.2, t) * (1.0 - 0.60 * _smoothstep(26.0, duration, t))
+        speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.23 * t + 0.7) * (speed > 0.3)
+
+        yaw_keys = [
+            (0.0, 26.0),
+            (1.6, 36.0),
+            (3.6, 48.0),
+            (5.4, 79.0),
+            (7.2, 83.0),
+            (8.8, 154.0),
+            (10.5, 226.0),
+            (12.2, 236.0),
+            (14.6, 267.0),
+            (17.8, 279.0),
+            (20.6, 268.0),
+            (24.5, 270.0),
+            (28.0, 269.0),
+        ]
+        pitch_keys = [
+            (0.0, 12.5),
+            (2.4, 15.0),
+            (4.2, 7.0),
+            (5.6, 5.5),
+            (6.8, 11.5),
+            (9.0, 4.0),
+            (11.6, 7.5),
+            (14.4, 2.5),
+            (19.0, 4.5),
+            (24.5, 9.0),
+            (28.0, 8.0),
+        ]
+        return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed)
+
+    if clip_u == "B":
+        # Clip B (25 s): walking west along Cheapside (~33 m), approaching and passing St Mary-le-Bow
+        # on the left (tower at (-320.6, 61.0), steeple top z = 68.4 m), glancing up at Wren's full steeple.
+        waypoints = np.array([
+            [-284.0, 70.0],
+            [-296.0, 73.3],
+            [-309.0, 77.0],
+            [-322.0, 80.6],
+        ], dtype=np.float64)
+        # Already walking smoothly as recording restarts, slowing gently while looking up at the steeple
+        speed = np.full_like(t, 1.38)
+        speed *= 1.0 - 0.30 * _smoothstep(6.2, 8.2, t) * (1.0 - _smoothstep(10.8, 13.0, t))
+        speed *= 1.0 - 0.14 * _smoothstep(23.0, duration, t)
+        speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.25 * t + 0.4)
+
+        yaw_keys = [
+            (0.0, 276.0),   # Walking west down Cheapside, St Mary-le-Bow tower & Bow Clock rising ahead-left
+            (3.2, 270.0),   # Taking in Cheapside's 2300 street life & approaching Bow tower
+            (5.8, 254.0),   # Turning left toward St Mary-le-Bow & projecting Bow Clock
+            (8.6, 244.0),   # Glancing UP at Wren's full Baroque steeple, peristyle, scrolls & gilded dragon!
+            (11.0, 236.0),  # Holding admire on the steeple as we draw closer
+            (14.5, 224.0),  # Lowering gaze past the arched Renaissance doorway & Bow Churchyard
+            (18.0, 274.0),  # Turning forward again along Cheapside past Bow Churchyard
+            (21.8, 285.0),  # Looking straight down west Cheapside under shade sails
+            (25.0, 283.0),  # Clean composed closing view west down Cheapside
+        ]
+        pitch_keys = [
+            (0.0, 9.5),     # Natural walking horizon framing street + upper tower
+            (3.4, 12.0),    # Slight lift as St Mary-le-Bow approaches
+            (6.2, 38.0),    # Looking up past Bow Clock & belfry pilasters
+            (8.6, 48.0),    # Full upward glance capturing peristyle, scrolls, obelisk & gilded dragon!
+            (11.0, 44.0),   # Lingering on upper steeple
+            (14.5, 9.5),    # Returning to street level past doorway & Bow Churchyard
+            (18.0, 6.0),    # Natural walking horizon down Cheapside
+            (21.8, 7.5),    # Balanced closing framing of streetscape, trees & sails
+            (25.0, 7.0),
+        ]
+        return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 101)
+
+    if clip_u == "C":
+        # Clip C (25 s): west end of Cheapside (~33 m) emerging past One New Change & Cheapside's final
+        # shade sail across New Change into St Paul's Churchyard, ending with the dome filling the end of the street.
+        waypoints = np.array([
+            [-508.0, 128.8],
+            [-521.0, 130.8],
+            [-534.5, 126.8],
+            [-546.0, 120.2],
+        ], dtype=np.float64)
+        # Steady walk out of Cheapside across New Change, then slowing to a natural stop to look up at St Paul's
+        speed = np.full_like(t, 1.40)
+        speed *= 1.0 - _smoothstep(19.6, 22.6, t)
+        speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.22 * t + 1.2) * (speed > 0.3)
+
+        yaw_keys = [
+            (0.0, 245.0),   # Inside west end of Cheapside under final sail, St Paul's framed between corners
+            (4.5, 240.5),   # Emerging past One New Change into sunlit New Change plaza
+            (8.8, 248.5),   # Natural glance slightly right taking in West Towers & Paternoster plaza
+            (12.2, 239.0),  # Returning solidly onto St Paul's Dome, Drum Colonnade & East Apse
+            (17.8, 236.0),  # Entering St Paul's Churchyard mouth as the cathedral looms huge
+            (21.8, 235.0),  # Slowing to a halt, centring the dome & lantern
+            (25.0, 234.5),  # Steady climactic hold
+        ]
+        pitch_keys = [
+            (0.0, 13.5),    # Framing west Cheapside street life + FULL St Paul's dome & Golden Cross unclipped!
+            (5.0, 14.5),    # Emerging from shade sail into open New Change plaza
+            (11.5, 16.0),   # Crossing New Change with East Apse, North Transept, Drum & Cross all in frame
+            (18.0, 17.5),   # Approaching St Paul's Churchyard as the dome fills the end of the street
+            (22.4, 22.2),   # Final awe-struck upward tilt keeping churchyard & full Dome + Golden Cross with sky!
+            (25.0, 22.0),   # Peaceful climactic hold on St Paul's
+        ]
+        return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 202)
+
+    raise ValueError(f"Unknown clip '{clip}' (expected 'A', 'B', or 'C')")
 
 
 def create_walking_camera(scene: bpy.types.Scene) -> bpy.types.Object:

@@ -906,6 +906,9 @@ class MaterialPalette:
     drainage_stone: bpy.types.Material
     roof_slate: bpy.types.Material
     roof_copper: bpy.types.Material
+    lead_dome: bpy.types.Material
+    gilded_gold: bpy.types.Material
+    churchyard_lawn: bpy.types.Material
     bronze_patina: bpy.types.Material
     bronze_satin: bpy.types.Material
     dark_iron: bpy.types.Material
@@ -1675,6 +1678,12 @@ def build_materials() -> MaterialPalette:
         streak_strength=0.15,
     )
     roof_copper = make_simple_weathered_metal("roof_copper_patina", (0.17, 0.34, 0.28), (0.28, 0.46, 0.38), rough=0.54, metal=0.52)
+    # St Paul's iconic weathered silvery blue-grey lead dome & Baroque cupola sheeting
+    lead_dome = make_simple_weathered_metal("stpauls_lead_dome", (0.21, 0.24, 0.27), (0.34, 0.37, 0.40), rough=0.56, metal=0.26)
+    # Weathered gilded bronze/gold leaf (St Paul's Ball & Cross, Golden Gallery, Bow dragon vane)
+    gilded_gold = make_simple_weathered_metal("gilded_gold", (0.82, 0.62, 0.19), (0.64, 0.46, 0.14), rough=0.28, metal=0.92)
+    # Warm sun-baked summer London churchyard lawn (St Paul's Churchyard & Bow Churchyard)
+    churchyard_lawn = make_foliage_mat("churchyard_lawn", (0.10, 0.19, 0.065), (0.18, 0.25, 0.095))
     bronze_patina = make_simple_weathered_metal("bronze_patina", (0.10, 0.14, 0.11), (0.18, 0.28, 0.22), rough=0.42, metal=0.76)
     bronze_satin = make_simple_weathered_metal("bronze_satin", (0.14, 0.12, 0.09), (0.18, 0.16, 0.12), rough=0.38, metal=0.82)
     dark_iron = make_simple_weathered_metal("dark_iron", (0.07, 0.075, 0.08), (0.14, 0.13, 0.12), rough=0.48, metal=0.78)
@@ -1912,6 +1921,9 @@ def build_materials() -> MaterialPalette:
         drainage_stone=drainage_stone,
         roof_slate=roof_slate,
         roof_copper=roof_copper,
+        lead_dome=lead_dome,
+        gilded_gold=gilded_gold,
+        churchyard_lawn=churchyard_lawn,
         bronze_patina=bronze_patina,
         bronze_satin=bronze_satin,
         dark_iron=dark_iron,
