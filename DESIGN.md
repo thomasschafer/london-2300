@@ -6,11 +6,15 @@ the "what"; how it's built is up to the implementer.
 
 ## The bar
 
-Someone scrolling past should think, for a second, that it's real footage. Two things make it fail:
+It must be indistinguishable from real footage: someone who knows what head-cam video looks like should not be able
+to tell it was rendered, even watching closely. That means hunting down every giveaway, not just the big ones:
+people, trees, materials, edges, glass, light, clutter, motion and the camera itself.
 
-1. **CG cleanliness:** perfect surfaces, empty streets, a camera gliding on rails, uniform lighting, no haze.
-2. **Sci-fi cliché:** flying cars, holograms, neon and chrome. 2300 London is mostly an old city that has kept
-   adapting. Change shows up in climate adaptation, materials, absent cars, and the skyline, not in spectacle.
+At the same time it must feel like 2300: a city that has changed as much in the next 300 years as it did in the last
+300 (from Wren's steeples, horses and sailing ships to glass towers, the Tube and the internet). The test for each
+idea is "would a thoughtful futurist find this plausible?", not "is this cautious?". What it must avoid is the
+cheap version of sci-fi: neon, chrome, holograms for their own sake, everything glowing, or technology that ignores
+physics, economics or people.
 
 ## Where we walk
 
@@ -28,10 +32,10 @@ real footprints (OpenStreetMap is fine) and model the landmarks in detail:
   listed, so it survives, with 300 years of weathering.
 - Bank station entrances: stairwells at the corners, still in use.
 
-The route: take in the Bank of England, turn and look across the junction (Royal Exchange, Mansion House, the
-eastern towers above), then cross west into Poultry and walk down Cheapside, past St Mary-le-Bow's Wren steeple on
-the left, until St Paul's dome fills the end of the street. The video is built up in stages, so the first cut may
-only cover the junction. Every stage should end on a good shot.
+The route is three continuous clips joined by jump cuts, as if the wearer stopped and restarted recording: (A) take
+in the Bank of England, turn and look across the junction (Royal Exchange, Mansion House, the towers to the east),
+then cross west into Poultry; (B) walk down Cheapside past St Mary-le-Bow's Wren steeple on the left; (C) enter St
+Paul's Churchyard and end looking up at the dome. Every clip should start and end on a good shot.
 
 Walking speed is about 1.3-1.4 m/s, with natural pauses to look at things.
 
@@ -39,58 +43,64 @@ Walking speed is about 1.3-1.4 m/s, with natural pauses to look at things.
 
 The reasoning matters as much as the look, so here it is in full. Stay consistent with it when filling in detail.
 
-**Heritage survives, weathered.** Listed buildings already last centuries here: St Paul's is over 300 years old
-today. The Bank, Royal Exchange, Mansion House, St Mary-le-Bow, St Paul's and No 1 Poultry are all still standing,
-and repaired many times. Portland stone shows its signature weathering: dark sooty streaks where rain doesn't
-wash it, and bleached, sugary-white surfaces where it does. Some stones are replaced and visibly newer. There are
-lichens, a few bronze-green copper details, and worn step edges.
+**The shape of the city: a preserved heritage core inside a vertical city.** London has protected St Paul's views
+since 1938, and its heritage protections have only grown, so the core around Bank, Cheapside and St Paul's is kept as
+a low historic precinct, the way old centres such as Venice's or Kyoto's are kept today. Everywhere outside the
+protected view corridors, the city has gone up enormously. Structural materials of 2300 (carbon composites,
+engineered timber hybrids, self-healing concretes, robotic assembly) make towers of 600 m to 1.5 km routine; the
+first 1 km tower is already being built in the 2020s. So the defining image of this walk is the contrast: weathered
+Portland stone and 18th-century streets at eye level, and beyond and above them, a mountain range of supertall towers
+filling the sky to the east and north, and closing many of the street vistas. It should take the breath away when the
+camera looks up, but it stays architecture: calm, enormous, well made.
 
-**The streets belong to people.** Private cars are long gone from the City, a trend already under way (the 2017
-Bank junction scheme and the City's pedestrian-priority plans). Kerbs have been removed and the streets resurfaced as
-level, shared spaces of granite setts and big worn York-stone-like slabs, with permeable joints and drainage
-channels. The only traffic is bicycles, cargo bikes, and small, low autonomous delivery robots moving at walking
-pace. There are bollards, benches and drinking fountains.
+**The towers are a different kind of building.** Not glass boxes: slender, tapering forms with exposed structural
+lattices, deep sky gardens and whole forests planted at height, vast openings that let wind through, PV skins that
+read as dark, faintly iridescent tiling, adaptive shading that shifts across the facades, and occasional wind
+turbines in the voids. They are linked by sky bridges and elevated parks at several levels (around 150-400 m), so the
+city is three-dimensional: there is a second "ground" up there. Haze and scale should make the farthest ones fade
+into the sky.
 
-**The climate is hotter.** London summers in 2300 are probably like southern France's today: plausibly +3-4C over
-pre-industrial temperatures. The City has adapted:
-- far more trees: big London planes that are centuries old, plus Mediterranean species such as holm oak, stone
-  pine, olive and cork oak, in large planting beds and rain gardens;
-- tensioned fabric shade sails and lightweight canopies strung high across narrower streets such as Poultry and
-  Cheapside;
-- pale, high-albedo paving, and water: drinking fountains and some misting.
+**The air is in use.** Quiet electric air taxis and cargo drones fly in organised corridors high above the streets,
+along the line of the old roads and the river, and dock at ports on the towers. From the street they are small moving
+shapes and lights catching the sun, with a faint hum, never swooping low over the heritage core. Small drones are
+also visible tending the tower gardens.
 
-**The Walbrook is daylit.** The Walbrook, the buried Roman-era river, runs under this exact spot (beneath the Bank
-and down past Mansion House). In 2300 it's open again as a narrow stone channel or rill with running water, as part
-of the drainage system, crossing the junction's south side near Mansion House. This is a grounded detail that
-rewards people who know the area; keep it modest, maybe a metre wide.
+**Robots are ordinary.** General-purpose robots have been part of daily life for generations, the way cars were for
+the 20th century, so nobody looks at them. Several kinds share the street with people:
+- humanoid service robots carrying things, sweeping, tending planting and serving at cafés: soft-covered, muted
+  ceramic or fabric finishes, moving with calm efficiency, not menace or chrome;
+- heritage maintenance robots: one or two working on the Portland stone on cable rigs or small lifts, cleaning and
+  repairing carvings, because preserving the old core is a permanent job;
+- quadruped porters and low delivery bots moving goods on the street;
+- a few people using powered exoskeleton assists for walking or carrying.
+Roughly one robot to every five to ten people.
 
-**The sea is higher but the City is dry.** Sea level rise by 2300 is plausibly 1-3 m or more, but Bank sits on a
-hill about 12-15 m above sea level, so we don't see it. (The Thames is out of view on this route.)
+**The streets belong to people.** There are no private vehicles. The surface is level, shared stone (granite setts
+and big worn slabs) with drainage channels; besides walkers there are cyclists, small autonomous passenger pods
+moving at walking pace on guided lanes, and the robots above. There are benches, drinking fountains, cafés with
+tables outside, and dense planting.
 
-**New buildings look different, but not alien.** Most 20th- and 21st-century office blocks have been replaced two
-or three times. Typical infill in 2300 is mid-rise, because the St Paul's Heights protected views still apply
-along Cheapside. Expect:
-- facades of stone, terracotta, reclaimed brick and engineered timber, with less glass than today's offices (glass
-  boxes cook in this climate), deep window reveals, external fins and shutters for shading, and operable windows;
-- green roofs and balcony planting, photovoltaic surfaces that read as dark glazed tiles rather than bolted-on
-  panels;
-- active ground floors: cafés, shops and workshops with awnings, and people sitting outside.
+**The climate is hotter.** London in 2300 is plausibly 3-4C warmer than pre-industrial, with summers like southern
+France's today. The City has adapted with far more trees (centuries-old London planes, plus holm oak, stone pine,
+olive and cork oak), tensioned shade canopies high across the narrower streets, pale high-albedo paving, misting and
+water. The Walbrook, the buried Roman-era river under Bank, is open again as a narrow stone channel near Mansion House.
+Bank sits on a hill about 12-15 m up, so the higher sea is out of sight.
 
-**The skyline to the east is taller.** The eastern cluster (Bishopsgate, Leadenhall, St Mary Axe) is visible over
-the Royal Exchange when looking east. By 2300 it holds a few slender super-tall towers, 300-500 m, with visible sky
-gardens and structural lattices, softened by haze. They are not glowing or futuristic; they look like enormous,
-calm, well-built objects.
+**Heritage survives, cared for.** The Bank of England (probably a public building or museum now), the Royal Exchange,
+Mansion House, No 1 Poultry, St Mary-le-Bow and St Paul's all stand, 300 years more weathered: rain-streaked and
+sooty Portland stone, newer replacement stones, worn steps, copper and bronze patina, lichen. Within the precinct,
+newer infill is mid-rise and respectful in scale, but clearly of 2300 in its materials and detail.
 
-**The technology is mostly invisible.** People most likely use eyewear or other personal devices, so physical
-signage and screens are sparse, and there are no billboards. Street lighting hangs on catenary wires. Shopfront
-names are short and plausible; avoid real brands.
+**Information lives on surfaces and in eyewear.** Most information is personal (eyewear, implants), so there are
+almost no billboards. What exists in public is subtle: wayfinding glowing faintly in the paving, programmable glass
+that shows slow, low-contrast content, small status lights on robots and pods. No floating holograms.
 
-**There are people.** An empty street is the strongest giveaway of CG. Even a modest crowd helps: people walking
-in different directions, some sitting, dressed for heat (light clothes, hats, the odd parasol). They should be
-realistic rather than stylised; where they can't be, keep them further away and let motion blur and haze help.
+**People are of their time.** A busy summer morning: people walking, sitting and talking, dressed in light, technical
+fabrics cut differently from ours, with hats and parasols; many wearing slim eyewear; some with visible wearables.
+Diverse in every way.
 
 **The day:** a June morning around 10-11 am, warm, with a hazy sun and a bright sky with some cloud. The air has a
-little aerial haze, so distant things wash out.
+little aerial haze, so distant things wash out, which also gives the towers their scale.
 
 ## The camera
 
@@ -108,10 +118,8 @@ This is footage from a head-mounted camera (smart glasses or a chest/head cam), 
 - Imperfect exposure: auto-exposure that lags slightly when the view moves between shade and bright sky, mild
   highlight clipping in the sky, sensor noise and grain, and mild compression softness.
 
-## Deliverables and staging
+## Deliverables
 
-1. Stills of the key views, rendered locally, to establish the look.
-2. A short first cut (about 20-30 s around the junction) at full quality, rendered on a rented GPU.
-3. Then extend the walk along Poultry and Cheapside towards St Paul's as budget allows.
-
-Output 1920x1080 at 30 fps as H.264 mp4, plus a small 720p copy for phones.
+Three clips (about 81 s in total) joined into one video, 1920x1080 at 30 fps as H.264 mp4, plus a small 720p copy for
+phones, and later a soundtrack (footsteps, the city, the air traffic). Work is judged on local stills and low-res
+previews; full-quality frames are rendered on a rented GPU once the look is settled.
