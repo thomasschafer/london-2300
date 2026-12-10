@@ -134,11 +134,11 @@ def setup_daylight(
     scene.view_settings.exposure = -0.58
 
     # Configure Mist pass for realistic humid June morning aerial perspective (zero volumetric raymarch cost!)
-    # Foreground Bank junction (<42m) stays crisp; Royal Exchange (~75m) gets a faint breath of warm air;
-    # Poultry/Cheapside (120-260m) softens gently; eastern 520-660m super-talls sit far back in pale summer haze.
+    # Foreground Bank junction (<55m) stays crisp; Poultry (140-260m) softens gently;
+    # eastern 530-660m super-talls sit cleanly back in ~34-43% warm summer haze while keeping 3D form.
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 42.0
-    world.mist_settings.depth = 520.0
+    world.mist_settings.start = 55.0
+    world.mist_settings.depth = 880.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -146,10 +146,14 @@ def setup_daylight(
 
 
 def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 0.62) -> None:
-    """Apply distance-based warm aerial perspective haze (preserving sky clouds) + subtle optical bloom."""
+    """Apply exact multi-sampled, anti-aliased aerial perspective haze (using transparent film +
+    Environment pass + Mist pass — zero binary Z-depth aliasing on distant towers, trees, or cornices!)
+    plus subtle optical bloom."""
     scene.render.use_compositing = True
+    scene.render.film_transparent = True
+    scene.cycles.film_transparent_glass = False
     scene.view_layers[0].use_pass_mist = True
-    scene.view_layers[0].use_pass_z = True
+    scene.view_layers[0].use_pass_environment = True
 
     if hasattr(scene, "compositing_node_group"):
         if scene.compositing_node_group is None:
@@ -167,31 +171,100 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
         nt.nodes.clear()
 
     rl = nt.nodes.new("CompositorNodeRLayers")
+    alpha_out = rl.outputs["Alpha"]
+    mist_out = rl.outputs["Mist"]
+    img_out = rl.outputs["Image"]
+    env_out = rl.outputs["Environment"]
 
-    # Mask out the sky background (Depth > 1800m) so real HDRI clouds stay crisp & untouched!
-    is_geo = nt.nodes.new("ShaderNodeMath")
-    is_geo.operation = "LESS_THAN"
-    is_geo.inputs[1].default_value = 1800.0
-    nt.links.new(rl.outputs["Depth"], is_geo.inputs[0])
+    # Exact analytically anti-aliased aerial haze in premultiplied alpha space:
+    #   Cycles outputs Mist = (1 - A) * 1.0 + A * mist_geo  and  Image = A * C_geo.
+    #   Therefore:
+    #     mist_premult = clamp(Mist - (1 - A), 0, 1)  ==  A * mist_geo
+    #     mist_geo     = clamp(mist_premult / max(A, 1e-4), 0, 1)
+    #     h_geo        = haze_strength * mist_geo
+    #     h_premult    = haze_strength * mist_premult  ==  A * h_geo
+    #     geo_hazed    = Image * (1 - h_geo) + h_premult * C_haze
+    #     final        = geo_hazed + (1 - A) * Environment
+    one_minus_a = nt.nodes.new("ShaderNodeMath")
+    one_minus_a.operation = "SUBTRACT"
+    one_minus_a.use_clamp = True
+    one_minus_a.inputs[0].default_value = 1.0
+    nt.links.new(alpha_out, one_minus_a.inputs[1])
 
-    # Scale Mist pass by haze_strength and geometry mask
-    haze_scaled = nt.nodes.new("ShaderNodeMath")
-    haze_scaled.operation = "MULTIPLY"
-    haze_scaled.inputs[1].default_value = haze_strength
-    nt.links.new(rl.outputs["Mist"], haze_scaled.inputs[0])
+    mist_premult = nt.nodes.new("ShaderNodeMath")
+    mist_premult.operation = "SUBTRACT"
+    mist_premult.use_clamp = True
+    nt.links.new(mist_out, mist_premult.inputs[0])
+    nt.links.new(one_minus_a.outputs["Value"], mist_premult.inputs[1])
 
-    haze_fac = nt.nodes.new("ShaderNodeMath")
-    haze_fac.operation = "MULTIPLY"
-    haze_fac.use_clamp = True
-    nt.links.new(haze_scaled.outputs["Value"], haze_fac.inputs[0])
-    nt.links.new(is_geo.outputs["Value"], haze_fac.inputs[1])
+    safe_a = nt.nodes.new("ShaderNodeMath")
+    safe_a.operation = "MAXIMUM"
+    safe_a.inputs[1].default_value = 1e-4
+    nt.links.new(alpha_out, safe_a.inputs[0])
 
-    # Scene-referred pale warm hazy London summer horizon radiance (blends far towers cleanly into pale hazy sky)
-    mix_haze = nt.nodes.new("ShaderNodeMix")
-    mix_haze.data_type = "RGBA"
-    mix_haze.inputs["B"].default_value = (1.58, 1.64, 1.72, 1.0)
-    nt.links.new(haze_fac.outputs["Value"], mix_haze.inputs["Factor"])
-    nt.links.new(rl.outputs["Image"], mix_haze.inputs["A"])
+    mist_geo = nt.nodes.new("ShaderNodeMath")
+    mist_geo.operation = "DIVIDE"
+    mist_geo.use_clamp = True
+    nt.links.new(mist_premult.outputs["Value"], mist_geo.inputs[0])
+    nt.links.new(safe_a.outputs["Value"], mist_geo.inputs[1])
+
+    h_geo = nt.nodes.new("ShaderNodeMath")
+    h_geo.operation = "MULTIPLY"
+    h_geo.use_clamp = True
+    h_geo.inputs[1].default_value = haze_strength
+    nt.links.new(mist_geo.outputs["Value"], h_geo.inputs[0])
+
+    one_minus_h = nt.nodes.new("ShaderNodeMath")
+    one_minus_h.operation = "SUBTRACT"
+    one_minus_h.use_clamp = True
+    one_minus_h.inputs[0].default_value = 1.0
+    nt.links.new(h_geo.outputs["Value"], one_minus_h.inputs[1])
+
+    h_premult = nt.nodes.new("ShaderNodeMath")
+    h_premult.operation = "MULTIPLY"
+    h_premult.use_clamp = True
+    h_premult.inputs[1].default_value = haze_strength
+    nt.links.new(mist_premult.outputs["Value"], h_premult.inputs[0])
+
+    # Term 1: Image * (1 - h_geo)
+    geo_atten = nt.nodes.new("ShaderNodeMix")
+    geo_atten.data_type = "RGBA"
+    geo_atten.blend_type = "MULTIPLY"
+    geo_atten.inputs["Factor"].default_value = 1.0
+    nt.links.new(img_out, geo_atten.inputs["A"])
+    nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
+
+    # Term 2: h_premult * C_haze (warm pale summer horizon radiance matched to sky, never glowing white)
+    haze_col = nt.nodes.new("ShaderNodeMix")
+    haze_col.data_type = "RGBA"
+    haze_col.blend_type = "MULTIPLY"
+    haze_col.inputs["Factor"].default_value = 1.0
+    haze_col.inputs["A"].default_value = (1.16, 1.22, 1.30, 1.0)
+    nt.links.new(h_premult.outputs["Value"], haze_col.inputs["B"])
+
+    # Premultiplied hazed geometry: Term 1 + Term 2
+    geo_hazed = nt.nodes.new("ShaderNodeMix")
+    geo_hazed.data_type = "RGBA"
+    geo_hazed.blend_type = "ADD"
+    geo_hazed.inputs["Factor"].default_value = 1.0
+    nt.links.new(geo_atten.outputs["Result"], geo_hazed.inputs["A"])
+    nt.links.new(haze_col.outputs["Result"], geo_hazed.inputs["B"])
+
+    # Term 3: (1 - A) * Environment (exact anti-aliased sky background!)
+    sky_masked = nt.nodes.new("ShaderNodeMix")
+    sky_masked.data_type = "RGBA"
+    sky_masked.blend_type = "MULTIPLY"
+    sky_masked.inputs["Factor"].default_value = 1.0
+    nt.links.new(env_out, sky_masked.inputs["A"])
+    nt.links.new(one_minus_a.outputs["Value"], sky_masked.inputs["B"])
+
+    # Final composite: geo_hazed + sky_masked
+    comp_rgb = nt.nodes.new("ShaderNodeMix")
+    comp_rgb.data_type = "RGBA"
+    comp_rgb.blend_type = "ADD"
+    comp_rgb.inputs["Factor"].default_value = 1.0
+    nt.links.new(geo_hazed.outputs["Result"], comp_rgb.inputs["A"])
+    nt.links.new(sky_masked.outputs["Result"], comp_rgb.inputs["B"])
 
     # Subtle clamped optical haze glow / lens veiling flare around bright sky edges
     glare = nt.nodes.new("CompositorNodeGlare")
@@ -201,16 +274,16 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
         glare.inputs["Threshold"].default_value = 1.65
         glare.inputs["Clamp"].default_value = True
         glare.inputs["Maximum"].default_value = 4.0
-        glare.inputs["Strength"].default_value = 0.12
+        glare.inputs["Strength"].default_value = 0.11
         glare.inputs["Size"].default_value = 0.65
     else:
         glare.glare_type = "FOG_GLOW"
         glare.quality = "MEDIUM"
         glare.threshold = 1.65
-        glare.mix = -0.86
+        glare.mix = -0.88
         glare.size = 7
 
-    nt.links.new(mix_haze.outputs["Result"], glare.inputs["Image"])
+    nt.links.new(comp_rgb.outputs["Result"], glare.inputs["Image"])
 
     if hasattr(scene, "compositing_node_group"):
         out = nt.nodes.new("NodeGroupOutput")

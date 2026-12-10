@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import math
 
+import bmesh
 import bpy
+from mathutils import Vector
 from shapely.geometry import Polygon
 
+from .. import humans
 from ..geo import OsmData, find_buildings_by_name
 from ..materials import MaterialPalette
 from ..scene_utils import (
@@ -23,6 +26,7 @@ from ..scene_utils import (
     add_uv_quad,
     extrude_polygon,
     get_collection,
+    link_obj,
 )
 
 
@@ -128,6 +132,121 @@ def _build_war_memorial(
         add_cylinder(f"WarMemorial_SoldierHelm_{side}", 0.24, 0.16, 0.12, (sx, sy, 4.30), mats.bronze_patina, segments=12, collection=coll)
 
 
+def _bake_pediment_figure(
+    name: str,
+    sex: str,
+    loc: tuple[float, float, float],
+    heading: float,
+    scale_xyz: tuple[float, float, float],
+    rotations: dict,
+    hips: tuple[float, float, float],
+    feet: dict,
+    sculpt_mat: bpy.types.Material,
+    coll: bpy.types.Collection,
+    use_skirt: bool = True,
+    recline_roll: float = 0.0,
+) -> bpy.types.Object:
+    """Create an anatomically posed, classically draped high-relief stone figure using the CC0
+    anatomical rig, bake its posed body + carved classical toga/chiton drapery into a single static
+    Portland-stone sculpture mesh, and clean up the temporary rig."""
+    lib = humans._load_sex(sex)
+    temp_coll = get_collection("_TempSculptBake")
+
+    arm = lib["arm"].copy()
+    arm.name = f"{name}_tmp_rig"
+    arm.data = lib["arm"].data
+    link_obj(arm, temp_coll)
+
+    L = humans._landmarks(lib)
+    parts: list[bpy.types.Object] = []
+
+    # 1. Anatomical body + carved hair mass (all assigned weathered Portland sculpture stone)
+    parts.append(humans._skinned(f"{name}_body", lib["body"], arm, temp_coll, material=sculpt_mat))
+    hair_style = "Hair_Buns" if sex == "f" else "Hair_SimpleParted"
+    parts.append(humans._skinned(f"{name}_hair", humans._load_hair(hair_style), arm, temp_coll, material=sculpt_mat))
+
+    # 2. Carved classical drapery: draped chiton/tunic torso + flowing robe (skirt for standing, fitted
+    #    draped mantle shell for seated/kneeling/reclining so drapery hugs bent knees cleanly!)
+    parts.append(
+        humans._shell(
+            f"{name}_tunic",
+            lib,
+            arm,
+            temp_coll,
+            keep=lambda c: L["waist"] - 0.14 < c.z < L["neck"] - 0.01 and abs(c.x) < L["shoulder"] + 0.16,
+            offset=0.028,
+            material=sculpt_mat,
+            smooth=0.60,
+            iterations=4,
+            hull=False,
+        )
+    )
+    if use_skirt:
+        parts.append(
+            humans._skirt(
+                f"{name}_drapery",
+                lib,
+                arm,
+                temp_coll,
+                top=L["waist"] + 0.04,
+                hem=L["ankle"] + 0.04,
+                flare=0.038,
+                material=sculpt_mat,
+            )
+        )
+    else:
+        parts.append(
+            humans._shell(
+                f"{name}_robe_legs",
+                lib,
+                arm,
+                temp_coll,
+                keep=lambda c: L["ankle"] + 0.04 < c.z < L["waist"] + 0.08 and abs(c.x) < 0.34,
+                offset=0.032,
+                material=sculpt_mat,
+                smooth=0.72,
+                iterations=5,
+                hull=False,
+            )
+        )
+
+    # 3. Pose the figure in classical allegorical attitude
+    h_proxy = {"arm": arm, "lib": lib}
+    humans.pose(h_proxy, rotations, hips=hips, feet=feet)
+
+    # Evaluate depsgraph and merge all posed parts into one clean static sculpture BMesh
+    deps = bpy.context.evaluated_depsgraph_get()
+    bm_merged = bmesh.new()
+    for p_obj in parts:
+        eval_o = p_obj.evaluated_get(deps)
+        tmp_me = bpy.data.meshes.new_from_object(eval_o, depsgraph=deps)
+        bm_merged.from_mesh(tmp_me)
+        bpy.data.meshes.remove(tmp_me)
+
+    # Clean up temporary rig & helper objects immediately
+    for p_obj in parts:
+        me = p_obj.data
+        bpy.data.objects.remove(p_obj, do_unlink=True)
+        if me.users == 0 and me not in (lib["body"].data, humans._load_hair(hair_style).data):
+            bpy.data.meshes.remove(me)
+    bpy.data.objects.remove(arm, do_unlink=True)
+
+    # Bake local scale + optional reclining roll into final high-relief stone object
+    bmesh.ops.recalc_face_normals(bm_merged, faces=bm_merged.faces)
+    final_me = bpy.data.meshes.new(name)
+    bm_merged.to_mesh(final_me)
+    bm_merged.free()
+    final_me.shade_smooth()
+    final_me.materials.append(sculpt_mat)
+
+    obj = bpy.data.objects.new(name, final_me)
+    obj.location = loc
+    obj.rotation_euler = (0.0, recline_roll, heading)
+    obj.scale = scale_xyz
+    link_obj(obj, coll)
+    return obj
+
+
 def _add_royal_exchange_pediment_sculpture(
     pcx: float,
     pcy: float,
@@ -143,56 +262,202 @@ def _add_royal_exchange_pediment_sculpture(
     mats: MaterialPalette,
     coll: bpy.types.Collection,
 ) -> None:
-    """Classical multi-figure sculpted pediment relief (Westmacott's 'Commerce' flanked by merchants & bales).
+    """Westmacott's Royal Exchange allegorical pediment relief ('Commerce' flanked by standing,
+    seated, kneeling, and reclining draped figures with carved merchant bales, rudder, and anchors).
 
-    Uses organic tapered drapery silhouettes, seated/reclining outer poses leaning along the gable
-    slope, and overlapping relief depth rather than uniform vertical blocks.
+    Built as real anatomically posed, classically draped high-relief Portland stone figures
+    (baked static meshes, zero live armatures) with deep soot darkening in the carved recesses.
     """
-    tymp_x = pcx + nx * (portico_depth * 0.5 - 0.08)
-    tymp_y = pcy + ny * (portico_depth * 0.5 - 0.08)
+    # Recessed tympanum face sits at portico_depth*0.5 - 0.15 along outward normal (nx, ny)
+    tymp_x = pcx + nx * (portico_depth * 0.5 - 0.10)
+    tymp_y = pcy + ny * (portico_depth * 0.5 - 0.10)
+    # Local human faces -Y -> outward normal (nx, ny) corresponds to heading = atan2(nx, -ny)
+    base_hdg = math.atan2(nx, -ny)
+    sculpt = mats.portland_sculpture
 
-    # Central stepped allegorical pedestal & draped standing figure of Commerce
-    add_box("RoyalExchange_TympPed", (2.2, 0.65, 1.1), (tymp_x + nx * 0.24, tymp_y + ny * 0.24, z0 + 0.55), mats.portland_column, rot_z=rot_z, collection=coll)
-    add_cylinder("RoyalExchange_TympCommerce", 0.58, 0.36, 3.3, (tymp_x + nx * 0.34, tymp_y + ny * 0.34, z0 + 1.05), mats.portland_column, segments=14, collection=coll)
-    add_cylinder("RoyalExchange_TympCommerceHead", 0.24, 0.22, 0.45, (tymp_x + nx * 0.36, tymp_y + ny * 0.36, z0 + 4.35), mats.portland_column, segments=12, collection=coll)
+    # Helper to place a point (s along portico width, d protruding forward along nx/ny, z above z0)
+    def _pt(s_m: float, d_m: float, z_off: float) -> tuple[float, float, float]:
+        return (tymp_x + tx * s_m + nx * d_m, tymp_y + ty * s_m + ny * d_m, z0 + z_off)
 
-    # Flanking draped figures, seated merchants & reclining maritime motifs leaning gracefully INWARD toward Commerce
-    # (u, height, radius_bot, radius_top, tilt_rad, z_lift)
-    specs = [
-        (-0.13, 3.0, 0.56, 0.34, 0.12, 0.12),
-        (0.13, 3.0, 0.56, 0.34, -0.12, 0.12),
-        (-0.24, 2.45, 0.56, 0.32, 0.16, 0.10),
-        (0.24, 2.45, 0.56, 0.32, -0.16, 0.10),
-        (-0.36, 1.85, 0.62, 0.34, 0.24, 0.08),
-        (0.36, 1.85, 0.62, 0.34, -0.24, 0.08),
-        (-0.49, 1.35, 0.64, 0.36, 0.38, 0.05),
-        (0.49, 1.35, 0.64, 0.36, -0.38, 0.05),
-        (-0.63, 0.88, 0.72, 0.44, 0.55, 0.05),
-        (0.63, 0.88, 0.72, 0.44, -0.55, 0.05),
-    ]
-    # Continuous sculpted frieze plinth/drapery linking the base of the allegorical group
-    add_box("RoyalExchange_TympBaseDrapery", (portico_w * 0.72, 0.52, 0.55), (tymp_x + nx * 0.24, tymp_y + ny * 0.24, z0 + 0.28), mats.portland_column, rot_z=rot_z, bevel=0.10, collection=coll)
-    for i, (u, fh, rb, rt, tilt, zlift) in enumerate(specs):
-        fx = tymp_x + tx * (u * portico_w * 0.43) + nx * (0.28 + 0.08 * (i % 2))
-        fy = tymp_y + ty * (u * portico_w * 0.43) + ny * (0.28 + 0.08 * (i % 2))
-        fig = add_cylinder(
-            f"RoyalExchange_TympFig_{i}",
-            rb, rt, fh,
-            (fx, fy, z0 + zlift),
-            mats.portland_column,
-            segments=12,
-            collection=coll,
+    # Darkened soot-recessed tympanum shadow backing panel just behind the relief group
+    # (amplifies light-and-shadow legibility of the carved allegorical group from 30-60 m!)
+    add_box(
+        "RoyalExchange_TympBasePlinth",
+        (portico_w * 0.80, 0.65, 0.36),
+        _pt(0.0, 0.34, 0.18),
+        mats.portland_dark,
+        rot_z=rot_z,
+        collection=coll,
+    )
+
+    # 1. CENTRAL HERO FIGURE: Standing draped allegory of 'Commerce' on a stepped classical pedestal
+    add_box("RoyalExchange_CommercePed", (2.15, 0.78, 0.92), _pt(0.0, 0.40, 0.64), mats.portland_weathered, rot_z=rot_z, bevel=0.06, collection=coll)
+    add_box("RoyalExchange_CommercePedCap", (2.35, 0.88, 0.18), _pt(0.0, 0.42, 1.15), mats.portland_clean, rot_z=rot_z, collection=coll)
+
+    r_comm = {
+        "pelvis": humans.rot(Y=0.04),
+        "spine_02": humans.rot(X=-0.03),
+        "Head": humans.rot(X=-0.06, Z=0.06),
+    }
+    # Left arm raised holding civic banner/staff, right arm extended out holding classical wreath/rudder
+    r_comm.update(humans.arm("l", lift=1.55, plane=0.55, elbow=0.52, curl=0.9, fist=True))
+    r_comm.update(humans.arm("r", lift=0.88, plane=0.35, elbow=0.62, curl=0.6))
+    _bake_pediment_figure(
+        "RoyalExchange_Sculpt_Commerce",
+        sex="f",
+        loc=_pt(0.0, 0.56, 1.22),
+        heading=base_hdg,
+        scale_xyz=(1.95, 1.38, 1.98),
+        rotations=r_comm,
+        hips=(0.02, 0.0, -0.02),
+        feet={"l": ((0.08, -0.04, 0.0), 0.18), "r": ((-0.08, 0.04, 0.0), -0.15)},
+        sculpt_mat=sculpt,
+        coll=coll,
+    )
+    # Carved stone staff/caduceus & civic shield beside Commerce
+    add_cylinder("RoyalExchange_CommerceStaff", 0.055, 0.045, 3.65, _pt(0.95, 0.66, 1.18), sculpt, segments=10, collection=coll)
+    add_cylinder("RoyalExchange_CommerceShield", 0.56, 0.54, 0.16, _pt(-0.88, 0.58, 1.78), sculpt, segments=16, collection=coll)
+    sh_obj = bpy.data.objects.get("RoyalExchange_CommerceShield")
+    if sh_obj:
+        sh_obj.rotation_euler = (math.radians(90.0), 0.0, rot_z)
+
+    # 2. INNER STANDING DRAPED ATTENDANTS (left & right, grouped tightly beside Commerce)
+    for side, s_pos, sex, turn_deg in ((-1, -1.95, "m", -28.0), (1, 1.95, "f", 28.0)):
+        rots = {
+            "pelvis": humans.rot(Y=-0.04 * side, Z=0.08 * side),
+            "spine_02": humans.rot(X=0.04, Z=-0.08 * side),
+            "Head": humans.rot(X=-0.10, Z=-0.34 * side),
+        }
+        inner_side = "l" if side < 0 else "r"
+        outer_side = "r" if side < 0 else "l"
+        rots.update(humans.arm(inner_side, lift=1.05, plane=0.95, elbow=0.68, curl=0.5))
+        rots.update(humans.arm(outer_side, lift=0.38, plane=1.10, elbow=1.05, curl=0.6))
+        _bake_pediment_figure(
+            f"RoyalExchange_Sculpt_InnerStand_{'L' if side < 0 else 'R'}",
+            sex=sex,
+            loc=_pt(s_pos, 0.54, 0.34),
+            heading=base_hdg + math.radians(turn_deg),
+            scale_xyz=(1.86, 1.30, 1.92),
+            rotations=rots,
+            hips=(-0.03 * side, 0.0, -0.03),
+            feet={"l": ((0.06, -0.06, 0.0), 0.14), "r": ((-0.06, 0.06, 0.0), -0.14)},
+            sculpt_mat=sculpt,
+            coll=coll,
+            use_skirt=True,
         )
-        fig.rotation_euler = (0.0, tilt, rot_z)
-        if abs(u) < 0.55:
-            add_cylinder(
-                f"RoyalExchange_TympHead_{i}",
-                0.20, 0.18, 0.34,
-                (fx + tx * (tilt * 0.5) + nx * 0.06, fy + ty * (tilt * 0.5) + ny * 0.06, z0 + zlift + fh * 0.94),
-                mats.portland_column,
-                segments=10,
-                collection=coll,
-            )
+
+    # 3. MID-INNER STANDING / LEANING MERCHANTS (s = +/- 3.65 m, cohesive overlapping sculptural rhythm)
+    for side, s_pos, sex, turn_deg in ((-1, -3.65, "m", -36.0), (1, 3.65, "m", 36.0)):
+        rots = {
+            "pelvis": humans.rot(X=0.08, Z=0.10 * side),
+            "spine_01": humans.rot(X=0.08),
+            "spine_02": humans.rot(X=0.06, Z=-0.08 * side),
+            "Head": humans.rot(X=-0.12, Z=-0.38 * side),
+        }
+        inner_side = "l" if side < 0 else "r"
+        outer_side = "r" if side < 0 else "l"
+        rots.update(humans.arm(inner_side, lift=0.72, plane=1.15, elbow=0.85, curl=0.5))
+        rots.update(humans.arm(outer_side, lift=0.28, plane=0.80, elbow=0.75, curl=0.7))
+        _bake_pediment_figure(
+            f"RoyalExchange_Sculpt_MidMerchant_{'L' if side < 0 else 'R'}",
+            sex=sex,
+            loc=_pt(s_pos, 0.50, 0.32),
+            heading=base_hdg + math.radians(turn_deg),
+            scale_xyz=(1.68, 1.22, 1.68),
+            rotations=rots,
+            hips=(0.0, -0.03, -0.08),
+            feet={"l": ((0.08, -0.10, 0.0), 0.18), "r": ((-0.08, 0.08, 0.0), -0.18)},
+            sculpt_mat=sculpt,
+            coll=coll,
+            use_skirt=True,
+        )
+        # Carved merchant bale & drapery stone bridging standing & seated groups
+        add_box(f"RoyalExchange_MidBale_{'L' if side < 0 else 'R'}", (0.92, 0.60, 0.72), _pt(s_pos + side * 0.92, 0.46, 0.62), sculpt, rot_z=rot_z, bevel=0.14, collection=coll)
+
+    # 4. MID-OUTER SEATED FIGURES ON CARVED STONE BALES (s = +/- 5.55 m, draped robes hugging seated knees!)
+    for side, s_pos, sex, turn_deg in ((-1, -5.55, "f", -44.0), (1, 5.55, "m", 44.0)):
+        add_box(f"RoyalExchange_BaleSeat_{'L' if side < 0 else 'R'}", (1.35, 0.78, 0.84), _pt(s_pos - side * 0.16, 0.44, 0.68), sculpt, rot_z=rot_z, bevel=0.14, collection=coll)
+        rots = {
+            "pelvis": humans.rot(X=-0.08),
+            "spine_01": humans.rot(X=0.10),
+            "spine_02": humans.rot(X=0.08, Z=-0.10 * side),
+            "Head": humans.rot(X=-0.06, Z=-0.35 * side),
+        }
+        inner_side = "l" if side < 0 else "r"
+        outer_side = "r" if side < 0 else "l"
+        rots.update(humans.arm(inner_side, lift=0.78, plane=1.18, elbow=0.88, curl=0.45))
+        rots.update(humans.arm(outer_side, lift=0.42, plane=1.22, elbow=1.02, curl=0.55))
+        _bake_pediment_figure(
+            f"RoyalExchange_Sculpt_Seated_{'L' if side < 0 else 'R'}",
+            sex=sex,
+            loc=_pt(s_pos, 0.56, 0.34),
+            heading=base_hdg + math.radians(turn_deg),
+            scale_xyz=(1.78, 1.24, 1.76),
+            rotations=rots,
+            hips=(0.0, 0.10, -0.40),
+            feet={"l": ((0.06, -0.34, 0.0), 0.14), "r": ((-0.06, -0.28, 0.0), -0.16)},
+            sculpt_mat=sculpt,
+            coll=coll,
+            use_skirt=False,
+        )
+
+    # 5. OUTER LOW SEATED / KNEELING FIGURES + CARVED CARGO BALES (s = +/- 7.55 m)
+    for side, s_pos, sex, turn_deg in ((-1, -7.55, "m", -56.0), (1, 7.55, "f", 56.0)):
+        add_box(f"RoyalExchange_CargoCrate_{'L' if side < 0 else 'R'}", (1.25, 0.72, 0.66), _pt(s_pos - side * 0.22, 0.44, 0.58), sculpt, rot_z=rot_z, bevel=0.12, collection=coll)
+        rots = {
+            "pelvis": humans.rot(X=0.16),
+            "spine_01": humans.rot(X=0.16),
+            "spine_02": humans.rot(X=0.14),
+            "Head": humans.rot(X=-0.18, Z=-0.28 * side),
+        }
+        inner_side = "l" if side < 0 else "r"
+        outer_side = "r" if side < 0 else "l"
+        rots.update(humans.arm(inner_side, lift=0.62, plane=1.25, elbow=0.92, curl=0.55))
+        rots.update(humans.arm(outer_side, lift=0.35, plane=1.15, elbow=1.08, curl=0.6))
+        _bake_pediment_figure(
+            f"RoyalExchange_Sculpt_Kneel_{'L' if side < 0 else 'R'}",
+            sex=sex,
+            loc=_pt(s_pos, 0.54, 0.28),
+            heading=base_hdg + math.radians(turn_deg),
+            scale_xyz=(1.46, 1.16, 1.44),
+            rotations=rots,
+            hips=(0.0, 0.12, -0.44),
+            feet={"l": ((0.05, -0.30, 0.0), 0.12), "r": ((-0.05, -0.22, 0.0), -0.14)},
+            sculpt_mat=sculpt,
+            coll=coll,
+            use_skirt=False,
+        )
+
+    # 6. FAR PEDIMENT CORNER RECLINING MARITIME MOTIFS (tucked arms, draped legs & carved bales/amphorae)
+    for side in (-1, 1):
+        rots = {
+            "pelvis": humans.rot(X=-0.05),
+            "spine_02": humans.rot(X=0.12, Y=0.18 * side),
+            "Head": humans.rot(X=-0.10, Y=-0.20 * side, Z=-0.30 * side),
+        }
+        rots.update(humans.arm("l", lift=0.28, plane=1.25, elbow=1.15, curl=0.5))
+        rots.update(humans.arm("r", lift=0.28, plane=1.25, elbow=1.15, curl=0.5))
+        _bake_pediment_figure(
+            f"RoyalExchange_Sculpt_Recline_{'L' if side < 0 else 'R'}",
+            sex="m" if side < 0 else "f",
+            loc=_pt(side * 10.15, 0.52, 0.50),
+            heading=base_hdg + math.radians(-side * 12.0),
+            scale_xyz=(1.36, 1.05, 1.36),
+            rotations=rots,
+            hips=(0.0, 0.0, -0.12),
+            feet={"l": ((0.06, -0.10, 0.0), 0.15), "r": ((-0.06, 0.08, 0.0), -0.15)},
+            sculpt_mat=sculpt,
+            coll=coll,
+            use_skirt=False,
+            recline_roll=side * math.radians(66.0),
+        )
+        add_box(f"RoyalExchange_CornerBale_{side}", (1.15, 0.64, 0.54), _pt(side * 10.9, 0.45, 0.54), sculpt, rot_z=rot_z, bevel=0.18, collection=coll)
+        add_cylinder(f"RoyalExchange_CornerAmphora_{side}", 0.28, 0.22, 0.72, _pt(side * 8.95, 0.56, 0.34), sculpt, segments=12, collection=coll)
+
+    # Remove empty temporary helper collection
+    tmp = bpy.data.collections.get("_TempSculptBake")
+    if tmp is not None:
+        bpy.data.collections.remove(tmp)
 
 
 def build_royal_exchange(osm: OsmData, mats: MaterialPalette) -> tuple[set[int], list[Polygon]]:
@@ -330,7 +595,7 @@ def build_royal_exchange(osm: OsmData, mats: MaterialPalette) -> tuple[set[int],
         collection=coll,
     )
 
-    # Deeply recessed triangular pediment with raking cornice + 11-figure allegorical relief sculpture!
+    # Deeply recessed triangular pediment with darkened soot tympanum + Westmacott allegorical relief!
     ped_z0 = ent_z0 + ent_h  # 19.8m
     ped_peak = 6.3
     add_pediment(
@@ -340,7 +605,7 @@ def build_royal_exchange(osm: OsmData, mats: MaterialPalette) -> tuple[set[int],
         peak_height=ped_peak,
         loc=(pcx, pcy, ped_z0),
         rot_z=rot_z,
-        material=mats.portland_weathered,
+        material=mats.portland_dark,
         trim_material=mats.portland_clean,
         collection=coll,
         recess_tympanum=True,

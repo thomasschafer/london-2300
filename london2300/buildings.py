@@ -539,13 +539,15 @@ def _build_single_lattice_supertall(
 
 
 def _build_eastern_skyline_2300(mats: MaterialPalette, coll: bpy.types.Collection) -> None:
-    """Build four varied, substantial, calm 2300 super-tall towers (275-405m) in the eastern cluster."""
+    """Build four varied, substantial, calm 2300 super-tall towers (275-405m) in the eastern cluster.
+    Angles are oriented so each tower presents both a sunlit SE face and a deeper shaded W/NW face
+    from Bank junction, giving clear 3D architectural volume through the summer haze."""
     towers = [
         # (name, x, y, base_w, base_d, height, rot_deg, sky_gardens)
-        ("Tower2300_BishopsgateCrown", 535.0, 128.0, 58.0, 48.0, 405.0, 16.0, [(0.34, 0.42), (0.68, 0.76)]),
-        ("Tower2300_LeadenhallLattice", 595.0, 56.0, 52.0, 44.0, 340.0, -12.0, [(0.42, 0.51), (0.74, 0.82)]),
-        ("Tower2300_StMaryAxeTower", 660.0, 152.0, 48.0, 42.0, 295.0, 24.0, [(0.48, 0.58)]),
-        ("Tower2300_CornhillSpire", 520.0, -28.0, 46.0, 40.0, 275.0, 8.0, [(0.44, 0.53)]),
+        ("Tower2300_BishopsgateCrown", 535.0, 128.0, 58.0, 48.0, 405.0, 32.0, [(0.34, 0.42), (0.68, 0.76)]),
+        ("Tower2300_LeadenhallLattice", 595.0, 56.0, 52.0, 44.0, 340.0, -34.0, [(0.42, 0.51), (0.74, 0.82)]),
+        ("Tower2300_StMaryAxeTower", 660.0, 152.0, 48.0, 42.0, 295.0, 38.0, [(0.48, 0.58)]),
+        ("Tower2300_CornhillSpire", 520.0, -28.0, 46.0, 40.0, 275.0, 26.0, [(0.44, 0.53)]),
     ]
     for name, cx, cy, bw, bd, total_h, rot_deg, gardens in towers:
         _build_single_lattice_supertall(name, cx, cy, bw, bd, total_h, rot_deg, gardens, mats, coll)

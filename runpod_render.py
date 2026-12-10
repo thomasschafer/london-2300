@@ -34,8 +34,7 @@ def run(cmd, **kw):
 def delete_strays(name):
     """Delete leftover pods named `name`, i.e. made by this run (a failed --wait keeps the pod, and it would keep
     billing). Each run has its own name, so parallel runs never delete each other's pods."""
-    pods = json.loads(subprocess.run(['runpodctl', 'pod', 'list'], text=True, capture_output=True, check=True).stdout)
-    for p in pods:
+    for p in list_pods():
         if p.get('name') == name:
             run(['runpodctl', 'pod', 'delete', p['id']], capture_output=True)
             print(f'deleted stray pod {p["id"]}', flush=True)
@@ -70,24 +69,69 @@ def main():
     print(f'bundle {os.path.getsize(tgz) / 1e6:.0f} MB; {len(have)} frames already local', flush=True)
 
     pod_name = f'l2300-render-{os.getpid()}'
-    pod, errors = None, []
+    pod_id, errors = None, []
     for gpu in a.gpus.split(','):
         out = subprocess.run(['runpodctl', 'pod', 'create', '--name', pod_name, '--image', IMAGE, '--gpu-id', gpu,
                               '--container-disk-in-gb', '30', '--ports', '22/tcp', '--wait', '--wait-timeout', '10m'],
                              text=True, capture_output=True)
-        text = out.stdout[out.stdout.index('{'):] if '{' in out.stdout else ''
-        if not out.returncode and text and 'error' not in json.loads(text):
-            pod = json.loads(text)
+        pods = [p for p in list_pods() if p.get('name') == pod_name]
+        if not out.returncode and pods:
+            pod_id = pods[0]['id']
             break
         errors.append(f'{gpu}: {(out.stdout + out.stderr).strip()[-200:]}')
         delete_strays(pod_name)
-    if not pod:
+    if not pod_id:
         raise SystemExit('no GPU available:\n' + '\n'.join(errors))
-    pod_id, ip, port = pod['id'], pod['ssh']['ip'], str(pod['ssh']['port'])
-    print(f'pod {pod_id} ({pod["machine"]["gpuId"]}, ${pod["costPerHr"]}/h) at {ip}:{port}', flush=True)
+    started = time.time()
+    try:
+        render_on_pod(a, pod_id, pod_name, tgz, dest, started)
+    finally:
+        run(['runpodctl', 'pod', 'delete', pod_id], capture_output=True)
+        delete_strays(pod_name)
+        mins = (time.time() - started) / 60
+        n = len([f for f in os.listdir(dest) if f.endswith('.png')])
+        print(f'pod {pod_id} deleted after {mins:.1f} min (about ${COST[0] * mins / 60:.2f}); '
+              f'{n} frames in {os.path.relpath(dest, ROOT)}', flush=True)
+
+
+COST = [0.0]
+
+
+def list_pods():
+    return json.loads(subprocess.run(['runpodctl', 'pod', 'list'], text=True, capture_output=True, check=True).stdout)
+
+
+def wait_for_ssh(pod_id, timeout=900):
+    """Return (ip, port) once the pod's SSH endpoint is up. `pod create --wait` can return while the container is
+    still starting, before SSH details exist."""
+    deadline = time.time() + timeout
+    last = ''
+    while time.time() < deadline:
+        r = subprocess.run(['runpodctl', 'ssh', 'info', pod_id], text=True, capture_output=True)
+        last = (r.stdout + r.stderr).strip()
+        try:
+            info = json.loads(r.stdout)
+        except ValueError:
+            info = {}
+        info = info.get('ssh', info) if isinstance(info, dict) else {}
+        ip, port = info.get('ip'), info.get('port')
+        if ip and port:
+            probe = subprocess.run(['ssh', '-i', KEY, '-p', str(port), '-o', 'StrictHostKeyChecking=accept-new',
+                                    '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', f'root@{ip}', 'true'],
+                                   capture_output=True)
+            if not probe.returncode:
+                return ip, str(port)
+        time.sleep(10)
+    raise SystemExit(f'pod {pod_id} never became reachable over SSH; last ssh info: {last[-400:]}')
+
+
+def render_on_pod(a, pod_id, pod_name, tgz, dest, started):
+    pod = next(p for p in list_pods() if p['id'] == pod_id)
+    COST[0] = float(pod.get('costPerHr') or 0)
+    ip, port = wait_for_ssh(pod_id)
+    print(f'pod {pod_id} ({pod.get("gpuId")}, ${COST[0]}/h) at {ip}:{port}', flush=True)
     ssh = ['ssh', '-i', KEY, '-p', port, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30',
            f'root@{ip}']
-    started = time.time()
     try:
         run(['scp', '-i', KEY, '-P', port, '-o', 'StrictHostKeyChecking=accept-new', '-q', tgz,
              f'root@{ip}:/root/bundle.tgz'])
@@ -102,16 +146,9 @@ def main():
         if r.returncode:
             print(f'render exited with {r.returncode} (124 means the time cap was hit)', flush=True)
     finally:
-        try:
-            with subprocess.Popen(ssh + ['cd /root/l2300/out 2>/dev/null && find . -name "*.png" -size +0 '
-                                         '| tar cf - -T -'], stdout=subprocess.PIPE) as p:
-                run(['tar', 'xf', '-', '-C', dest], stdin=p.stdout)
-        finally:
-            run(['runpodctl', 'pod', 'delete', pod_id], capture_output=True)
-            mins = (time.time() - started) / 60
-            n = len([f for f in os.listdir(dest) if f.endswith('.png')])
-            print(f'pod {pod_id} deleted after {mins:.1f} min (about ${pod["costPerHr"] * mins / 60:.2f}); '
-                  f'{n} frames in {os.path.relpath(dest, ROOT)}', flush=True)
+        with subprocess.Popen(ssh + ['cd /root/l2300/out 2>/dev/null && find . -name "*.png" -size +0 '
+                                     '| tar cf - -T -'], stdout=subprocess.PIPE) as p:
+            subprocess.run(['tar', 'xf', '-', '-C', dest], stdin=p.stdout)
 
 
 if __name__ == '__main__':

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import bpy
 
+from . import humans
 from .buildings import build_context_buildings
 from .camera import WalkingTrajectory, build_walking_trajectory, create_walking_camera
 from .config import CLIP_DURATION, FPS, RES_X, RES_Y
@@ -51,6 +52,7 @@ def build_scene(
         gpu_mode=gpu_mode,
         motion_blur=motion_blur,
     )
+    humans.reset_library()
 
     osm = load_osm_data()
     mats = build_materials()

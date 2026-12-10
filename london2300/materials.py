@@ -894,6 +894,7 @@ class MaterialPalette:
     portland_weathered: bpy.types.Material
     portland_dark: bpy.types.Material
     portland_column: bpy.types.Material
+    portland_sculpture: bpy.types.Material
     royal_exchange_inscription: bpy.types.Material
     poultry_clock: bpy.types.Material
     royal_exchange_clock: bpy.types.Material
@@ -1216,8 +1217,8 @@ def make_sky_tower_facade(name: str = "sky_tower_facade") -> bpy.types.Material:
     # Solid warm architectural stone/terracotta spandrels & piers vs deep dark shaded interior window bays
     mix_col = nt.nodes.new("ShaderNodeMix")
     mix_col.data_type = "RGBA"
-    mix_col.inputs["A"].default_value = (0.34, 0.31, 0.27, 1.0)  # substantial solid warm stone floor plates
-    mix_col.inputs["B"].default_value = (0.03, 0.04, 0.05, 1.0)  # deep shaded interior floor glazing
+    mix_col.inputs["A"].default_value = (0.30, 0.275, 0.24, 1.0)  # substantial solid warm stone floor plates
+    mix_col.inputs["B"].default_value = (0.02, 0.028, 0.038, 1.0)  # deep shaded interior floor glazing
     nt.links.new(is_win.outputs["Value"], mix_col.inputs["Factor"])
     nt.links.new(mix_col.outputs["Result"], bsdf.inputs["Base Color"])
 
@@ -1605,7 +1606,7 @@ def build_materials() -> MaterialPalette:
         ashlar_mortar_strength=0.22,
         block_scale=0.88,
     )
-    # Smooth carved creamy Portland stone for fluted columns, capitals & sculptures
+    # Smooth carved creamy Portland stone for fluted columns & capitals
     portland_column = make_portland_ashlar_pbr(
         "portland_column",
         base_rgb=(0.65, 0.62, 0.55),
@@ -1615,6 +1616,19 @@ def build_materials() -> MaterialPalette:
         base_grime_height=1.45,
         base_grime_strength=0.32,
         streak_strength=0.36,
+        replaced_block_strength=0.0,
+        ashlar_mortar_strength=0.0,
+    )
+    # High-relief carved Portland pediment sculpture: pale bleached ridges + deep dark soot in carved recesses
+    portland_sculpture = make_portland_ashlar_pbr(
+        "portland_sculpture",
+        base_rgb=(0.66, 0.63, 0.56),
+        ao_distance=1.45,
+        ao_soot_strength=0.78,
+        bleach_strength=0.32,
+        base_grime_height=0.0,
+        base_grime_strength=0.0,
+        streak_strength=0.44,
         replaced_block_strength=0.0,
         ashlar_mortar_strength=0.0,
     )
@@ -1841,8 +1855,8 @@ def build_materials() -> MaterialPalette:
 
     # Calm 2300 eastern super-tall materials: solid stone-clad facade + darker bronze-stone exoskeleton
     sky_tower_facade = make_sky_tower_facade("sky_tower_facade")
-    sky_tower_frame = make_simple_mat("sky_tower_frame", (0.24, 0.225, 0.205), rough=0.76)
-    sky_tower_core = make_simple_mat("sky_tower_core", (0.06, 0.065, 0.07), rough=0.88)
+    sky_tower_frame = make_simple_mat("sky_tower_frame", (0.19, 0.18, 0.165), rough=0.78)
+    sky_tower_core = make_simple_mat("sky_tower_core", (0.045, 0.05, 0.055), rough=0.88)
 
     # Solid wall pool for 3D-detailed nearby context buildings
     infill_solid_walls = [
@@ -1886,6 +1900,7 @@ def build_materials() -> MaterialPalette:
         portland_weathered=portland_weathered,
         portland_dark=portland_dark,
         portland_column=portland_column,
+        portland_sculpture=portland_sculpture,
         royal_exchange_inscription=royal_exchange_inscription,
         poultry_clock=poultry_clock,
         royal_exchange_clock=royal_exchange_clock,

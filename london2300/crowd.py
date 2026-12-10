@@ -275,7 +275,6 @@ def build_crowd_and_vehicles(
     All pedestrian paths are curated to stay >= 7-9 m from the camera when in view, avoiding
     any close-up CG giveaways while filling the streetscape with natural human scale and life.
     """
-    humans.reset_library()
     coll = get_collection("Crowd")
     rng = random.Random(23007)
 
