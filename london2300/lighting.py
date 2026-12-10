@@ -133,12 +133,14 @@ def setup_daylight(
     # Exposure calibrated for linear HDR handoff (or AgX preview); postprocess.py handles camera AE & tone curve
     scene.view_settings.exposure = -0.58
 
-    # Configure Mist pass for realistic humid June morning aerial perspective (zero volumetric raymarch cost!)
-    # Foreground Bank junction (<55m) stays crisp; Poultry (140-260m) softens gently;
-    # eastern 530-660m super-talls sit cleanly back in ~34-43% warm summer haze while keeping 3D form.
+    # Configure Mist pass for realistic humid June morning aerial perspective across 55 m..3,855 m
+    # (zero volumetric raymarch cost!). Linear Mist is converted in the compositor into a smooth
+    # Beer-Lambert exponential haze curve so foreground heritage (<55 m) stays crisp, near 650 m
+    # supertalls sit in ~30% haze, mid 1.3 km clusters in ~52%, and farthest 3+ km peaks dissolve
+    # softly (~80-86%) into the summer morning sky.
     world.mist_settings.use_mist = True
     world.mist_settings.start = 55.0
-    world.mist_settings.depth = 880.0
+    world.mist_settings.depth = 3800.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -146,9 +148,9 @@ def setup_daylight(
 
 
 def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 0.62) -> None:
-    """Apply exact multi-sampled, anti-aliased aerial perspective haze (using transparent film +
-    Environment pass + Mist pass — zero binary Z-depth aliasing on distant towers, trees, or cornices!)
-    plus subtle optical bloom."""
+    """Apply exact multi-sampled, anti-aliased Beer-Lambert aerial perspective haze (using transparent
+    film + Environment pass + Mist pass — zero binary Z-depth aliasing on distant towers, trees, or
+    cornices!) plus subtle optical bloom."""
     scene.render.use_compositing = True
     scene.render.film_transparent = True
     scene.cycles.film_transparent_glass = False
@@ -176,13 +178,13 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     img_out = rl.outputs["Image"]
     env_out = rl.outputs["Environment"]
 
-    # Exact analytically anti-aliased aerial haze in premultiplied alpha space:
-    #   Cycles outputs Mist = (1 - A) * 1.0 + A * mist_geo  and  Image = A * C_geo.
+    # Exact analytically anti-aliased Beer-Lambert aerial haze in premultiplied alpha space:
+    #   Cycles outputs Mist = (1 - A) * 1.0 + A * m_geo  and  Image = A * C_geo.
     #   Therefore:
-    #     mist_premult = clamp(Mist - (1 - A), 0, 1)  ==  A * mist_geo
-    #     mist_geo     = clamp(mist_premult / max(A, 1e-4), 0, 1)
-    #     h_geo        = haze_strength * mist_geo
-    #     h_premult    = haze_strength * mist_premult  ==  A * h_geo
+    #     m_geo        = clamp((Mist - (1 - A)) / max(A, 1e-4), 0, 1)
+    #     h_geo        = max_haze * (1 - exp(-k * m_geo))
+    #     h_premult    = A * h_geo
+    #     C_haze       = mix(warm_horizon_radiance, Environment, 0.35)
     #     geo_hazed    = Image * (1 - h_geo) + h_premult * C_haze
     #     final        = geo_hazed + (1 - A) * Environment
     one_minus_a = nt.nodes.new("ShaderNodeMath")
@@ -208,11 +210,29 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(mist_premult.outputs["Value"], mist_geo.inputs[0])
     nt.links.new(safe_a.outputs["Value"], mist_geo.inputs[1])
 
+    # Beer-Lambert optical depth: exp(-k * mist_geo) with k = 2.75
+    neg_k_m = nt.nodes.new("ShaderNodeMath")
+    neg_k_m.operation = "MULTIPLY"
+    neg_k_m.inputs[1].default_value = -2.75
+    nt.links.new(mist_geo.outputs["Value"], neg_k_m.inputs[0])
+
+    transmittance = nt.nodes.new("ShaderNodeMath")
+    transmittance.operation = "EXPONENT"
+    nt.links.new(neg_k_m.outputs["Value"], transmittance.inputs[0])
+
+    one_minus_t = nt.nodes.new("ShaderNodeMath")
+    one_minus_t.operation = "SUBTRACT"
+    one_minus_t.use_clamp = True
+    one_minus_t.inputs[0].default_value = 1.0
+    nt.links.new(transmittance.outputs["Value"], one_minus_t.inputs[1])
+
+    # Scale asymptotic maximum haze (~0.88 for default haze_strength=0.62)
+    max_haze = min(0.92, haze_strength * 1.42)
     h_geo = nt.nodes.new("ShaderNodeMath")
     h_geo.operation = "MULTIPLY"
     h_geo.use_clamp = True
-    h_geo.inputs[1].default_value = haze_strength
-    nt.links.new(mist_geo.outputs["Value"], h_geo.inputs[0])
+    h_geo.inputs[1].default_value = max_haze
+    nt.links.new(one_minus_t.outputs["Value"], h_geo.inputs[0])
 
     one_minus_h = nt.nodes.new("ShaderNodeMath")
     one_minus_h.operation = "SUBTRACT"
@@ -223,8 +243,8 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     h_premult = nt.nodes.new("ShaderNodeMath")
     h_premult.operation = "MULTIPLY"
     h_premult.use_clamp = True
-    h_premult.inputs[1].default_value = haze_strength
-    nt.links.new(mist_premult.outputs["Value"], h_premult.inputs[0])
+    nt.links.new(alpha_out, h_premult.inputs[0])
+    nt.links.new(h_geo.outputs["Value"], h_premult.inputs[1])
 
     # Term 1: Image * (1 - h_geo)
     geo_atten = nt.nodes.new("ShaderNodeMix")
@@ -234,12 +254,20 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(img_out, geo_atten.inputs["A"])
     nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
 
-    # Term 2: h_premult * C_haze (warm pale summer horizon radiance matched to sky, never glowing white)
+    # Inscatter radiance: warm milky summer horizon colour blended 32% with actual sky behind the tower
+    # so 2-3 km supertalls dissolve organically into both sunlit cloud and pale blue sky without cutouts.
+    haze_sky_blend = nt.nodes.new("ShaderNodeMix")
+    haze_sky_blend.data_type = "RGBA"
+    haze_sky_blend.inputs["Factor"].default_value = 0.32
+    haze_sky_blend.inputs["A"].default_value = (1.16, 1.23, 1.32, 1.0)
+    nt.links.new(env_out, haze_sky_blend.inputs["B"])
+
+    # Term 2: h_premult * C_haze
     haze_col = nt.nodes.new("ShaderNodeMix")
     haze_col.data_type = "RGBA"
     haze_col.blend_type = "MULTIPLY"
     haze_col.inputs["Factor"].default_value = 1.0
-    haze_col.inputs["A"].default_value = (1.16, 1.22, 1.30, 1.0)
+    nt.links.new(haze_sky_blend.outputs["Result"], haze_col.inputs["A"])
     nt.links.new(h_premult.outputs["Value"], haze_col.inputs["B"])
 
     # Premultiplied hazed geometry: Term 1 + Term 2

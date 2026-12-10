@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import bpy
 
 from . import humans
+from .air_traffic import AirTrafficState, build_air_traffic
 from .buildings import build_context_buildings
 from .camera import WalkingTrajectory, build_walking_trajectory, create_walking_camera
 from .config import CLIP_DURATION, CLIP_DURATIONS, DEFAULT_CLIP, FPS, RES_X, RES_Y
@@ -19,6 +20,7 @@ from .materials import MaterialPalette, build_materials
 from .scene_utils import reset_scene
 from .street_furniture import build_street_furniture
 from .streets import build_streets
+from .vertical_city import VerticalCityState, build_vertical_city
 
 
 @dataclass
@@ -29,6 +31,8 @@ class SceneState:
     osm: OsmData
     materials: MaterialPalette
     street_life: StreetLife
+    vertical_city: VerticalCityState | None = None
+    air_traffic: AirTrafficState | None = None
     clip: str = DEFAULT_CLIP
 
 
@@ -68,10 +72,12 @@ def build_scene(
     excluded_ids, landmark_polys = build_landmarks(osm, mats, clip=clip_u)
     _, walbrook_line = build_streets(osm, mats, landmark_footprints=landmark_polys, clip=clip_u)
     build_context_buildings(osm, mats, exclude_ids=excluded_ids, exclude_footprints=landmark_polys, clip=clip_u)
+    vertical_city = build_vertical_city(mats, clip=clip_u)
 
     build_foliage(mats, walbrook_line=walbrook_line, clip=clip_u)
     _, _, seating_spots = build_street_furniture(mats, clip=clip_u)
     _, street_life = build_crowd_and_vehicles(mats, seating_spots=seating_spots, clip=clip_u)
+    air_traffic = build_air_traffic(mats, vertical_city, clip=clip_u)
 
     cam_obj = create_walking_camera(scene)
     traj = build_walking_trajectory(duration=duration, clip=clip_u)
@@ -86,5 +92,7 @@ def build_scene(
         osm=osm,
         materials=mats,
         street_life=street_life,
+        vertical_city=vertical_city,
+        air_traffic=air_traffic,
         clip=clip_u,
     )

@@ -25,6 +25,7 @@ import time
 
 import bpy
 
+from london2300.air_traffic import animate_air_traffic
 from london2300.build import build_scene
 from london2300.camera import (
     EXTRA_VIEWS_BY_CLIP,
@@ -44,6 +45,7 @@ from london2300.postprocess import (
     save_rgb_png,
 )
 from london2300.streets import animate_walbrook
+from london2300.vertical_city import animate_vertical_city
 
 
 def _env_int(name: str, default: int) -> int:
@@ -70,6 +72,8 @@ def _set_output_format(scene: bpy.types.Scene, use_exr: bool) -> None:
 
 def _render_raw_frame(state, frame: int, filepath: str, motion_blur: bool = True) -> float:
     animate_street_life(state.street_life, state.scene, frame, fps=FPS, motion_blur=motion_blur)
+    animate_vertical_city(state.vertical_city, state.scene, frame, fps=FPS, motion_blur=motion_blur)
+    animate_air_traffic(state.air_traffic, state.scene, frame, fps=FPS, motion_blur=motion_blur)
     animate_walbrook(state.materials, frame / float(FPS))
     pose_camera_at_frame(state.scene, state.camera, state.trajectory, frame, fps=FPS, keyframe_motion_blur=motion_blur)
     state.scene.render.filepath = filepath
@@ -148,6 +152,8 @@ def cmd_still(args: argparse.Namespace) -> None:
         out_path = os.path.join(args.out, filename)
         if isinstance(target, tuple):
             animate_street_life(state.street_life, state.scene, int(round(12.0 * FPS)), fps=FPS, motion_blur=False)
+            animate_vertical_city(state.vertical_city, state.scene, int(round(12.0 * FPS)), fps=FPS, motion_blur=False)
+            animate_air_traffic(state.air_traffic, state.scene, int(round(12.0 * FPS)), fps=FPS, motion_blur=False)
             animate_walbrook(state.materials, 12.0)
             pose_camera_static(state.scene, state.camera, *target)
             if apply_post:

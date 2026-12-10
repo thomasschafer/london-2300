@@ -655,11 +655,8 @@ def build_context_buildings(
             if obj is not None:
                 distant_count += 1
 
-    if include_eastern:
-        _build_eastern_skyline_2300(mats, coll)
     print(
-        f"Built {detailed_count} detailed 3D 2300 buildings, {distant_count} distant blocks"
-        + (", and 4 eastern lattice towers" if include_eastern else f" (clip {clip_u})"),
+        f"Built {detailed_count} detailed 3D 2300 buildings and {distant_count} distant blocks (clip {clip_u})",
         flush=True,
     )
     return coll

@@ -1053,6 +1053,26 @@ class MaterialPalette:
     sky_tower_facade: bpy.types.Material
     sky_tower_frame: bpy.types.Material
     sky_tower_core: bpy.types.Material
+    # 2300 Vertical City (supertall mountain range, sky bridges, elevated parks, wind turbines)
+    supertall_pv_skin: bpy.types.Material
+    supertall_adaptive_warm: bpy.types.Material
+    supertall_adaptive_cool: bpy.types.Material
+    supertall_adaptive_timber: bpy.types.Material
+    supertall_composite_dark: bpy.types.Material
+    supertall_mineral_pale: bpy.types.Material
+    supertall_timber_hybrid: bpy.types.Material
+    supertall_bronze_alloy: bpy.types.Material
+    supertall_forest_foliage: bpy.types.Material
+    supertall_turbine_white: bpy.types.Material
+    vertiport_deck: bpy.types.Material
+    # 2300 Air Traffic (eVTOL air taxis, cargo drones, garden-tending drones)
+    aircraft_hull_light: bpy.types.Material
+    aircraft_hull_cargo: bpy.types.Material
+    aircraft_hull_garden: bpy.types.Material
+    aircraft_canopy: bpy.types.Material
+    aircraft_carbon: bpy.types.Material
+    aircraft_nav_white: bpy.types.Material
+    aircraft_nav_amber: bpy.types.Material
     infill_solid_walls: list[bpy.types.Material]
     infill_facades: list[bpy.types.Material]
 
@@ -1337,6 +1357,347 @@ def make_sky_tower_facade(name: str = "sky_tower_facade") -> bpy.types.Material:
     mix_r.inputs["B"].default_value = 0.34
     nt.links.new(is_win.outputs["Value"], mix_r.inputs["Factor"])
     nt.links.new(mix_r.outputs["Result"], bsdf.inputs["Roughness"])
+    return m
+
+
+def make_supertall_pv_skin(name: str = "supertall_pv_skin") -> bpy.types.Material:
+    """Dark, faintly iridescent photovoltaic architectural tiling for 2300 supertalls.
+    Reads as calm dark slate-indigo tiling with subtle grazing-angle petrol/bronze sheen, never neon."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep.inputs["Vector"])
+    sum_xy = nt.nodes.new("ShaderNodeMath")
+    sum_xy.operation = "ADD"
+    nt.links.new(sep.outputs["X"], sum_xy.inputs[0])
+    nt.links.new(sep.outputs["Y"], sum_xy.inputs[1])
+
+    uv_tile = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(sum_xy.outputs["Value"], uv_tile.inputs["X"])
+    nt.links.new(sep.outputs["Z"], uv_tile.inputs["Y"])
+
+    # Photovoltaic tile modules (~3.6 m x 4.2 m) with subtle tile-to-tile tonal shift
+    tiles = nt.nodes.new("ShaderNodeTexBrick")
+    tiles.offset = 0.5
+    tiles.inputs["Scale"].default_value = 0.28
+    tiles.inputs["Mortar Size"].default_value = 0.022
+    tiles.inputs["Mortar Smooth"].default_value = 0.25
+    tiles.inputs["Brick Width"].default_value = 1.0
+    tiles.inputs["Row Height"].default_value = 1.15
+    tiles.inputs["Color1"].default_value = (0.026, 0.034, 0.048, 1.0)
+    tiles.inputs["Color2"].default_value = (0.044, 0.054, 0.072, 1.0)
+    tiles.inputs["Mortar"].default_value = (0.014, 0.016, 0.020, 1.0)
+    nt.links.new(uv_tile.outputs["Vector"], tiles.inputs["Vector"])
+
+    # Faint grazing-angle thin-film iridescence (subtle petrol-teal / muted bronze-violet shift)
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.24
+
+    macro = nt.nodes.new("ShaderNodeTexNoise")
+    macro.inputs["Scale"].default_value = 0.018
+    macro.inputs["Detail"].default_value = 3.0
+    nt.links.new(pos, macro.inputs["Vector"])
+
+    irid_col = nt.nodes.new("ShaderNodeMix")
+    irid_col.data_type = "RGBA"
+    irid_col.inputs["A"].default_value = (0.040, 0.072, 0.090, 1.0)  # muted petrol-blue
+    irid_col.inputs["B"].default_value = (0.072, 0.060, 0.082, 1.0)  # subtle dusky violet-bronze
+    nt.links.new(macro.outputs["Fac"], irid_col.inputs["Factor"])
+
+    irid_fac = nt.nodes.new("ShaderNodeMath")
+    irid_fac.operation = "MULTIPLY"
+    irid_fac.use_clamp = True
+    irid_fac.inputs[1].default_value = 0.38
+    nt.links.new(lw.outputs["Facing"], irid_fac.inputs[0])
+
+    col_mix = nt.nodes.new("ShaderNodeMix")
+    col_mix.data_type = "RGBA"
+    nt.links.new(irid_fac.outputs["Value"], col_mix.inputs["Factor"])
+    nt.links.new(tiles.outputs["Color"], col_mix.inputs["A"])
+    nt.links.new(irid_col.outputs["Result"], col_mix.inputs["B"])
+    nt.links.new(col_mix.outputs["Result"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Metallic"].default_value = 0.22
+    rough_map = nt.nodes.new("ShaderNodeMapRange")
+    rough_map.clamp = True
+    rough_map.inputs["From Min"].default_value = 0.0
+    rough_map.inputs["From Max"].default_value = 1.0
+    rough_map.inputs["To Min"].default_value = 0.34
+    rough_map.inputs["To Max"].default_value = 0.52
+    nt.links.new(tiles.outputs["Fac"], rough_map.inputs["Value"])
+    nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
+    bsdf.inputs["Coat Weight"].default_value = 0.16
+    bsdf.inputs["Coat Roughness"].default_value = 0.34
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.38
+    bump.inputs["Distance"].default_value = 0.12
+    bump.invert = True
+    nt.links.new(tiles.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_supertall_adaptive_facade(
+    name: str,
+    spandrel_rgb: tuple[float, float, float],
+    shade_rgb: tuple[float, float, float],
+    glass_rgb: tuple[float, float, float] = (0.022, 0.032, 0.044),
+    floor_h: float = 4.2,
+    bay_w: float = 3.4,
+) -> bpy.types.Material:
+    """Inhabited 2300 supertall facade with floor plates, deep window bays, and patchy sun-tracking
+    adaptive shading zones (louvre screens shifting density across multi-storey zones)."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep.inputs["Vector"])
+
+    # Horizontal floor-plate rhythm
+    mod_z = nt.nodes.new("ShaderNodeMath")
+    mod_z.operation = "WRAP"
+    mod_z.inputs[1].default_value = 0.0
+    mod_z.inputs[2].default_value = floor_h
+    nt.links.new(sep.outputs["Z"], mod_z.inputs[0])
+    norm_z = nt.nodes.new("ShaderNodeMath")
+    norm_z.operation = "DIVIDE"
+    norm_z.inputs[1].default_value = floor_h
+    nt.links.new(mod_z.outputs["Value"], norm_z.inputs[0])
+
+    # Vertical bay rhythm
+    sum_xy = nt.nodes.new("ShaderNodeMath")
+    sum_xy.operation = "ADD"
+    nt.links.new(sep.outputs["X"], sum_xy.inputs[0])
+    nt.links.new(sep.outputs["Y"], sum_xy.inputs[1])
+    mod_x = nt.nodes.new("ShaderNodeMath")
+    mod_x.operation = "WRAP"
+    mod_x.inputs[1].default_value = 0.0
+    mod_x.inputs[2].default_value = bay_w
+    nt.links.new(sum_xy.outputs["Value"], mod_x.inputs[0])
+    norm_x = nt.nodes.new("ShaderNodeMath")
+    norm_x.operation = "DIVIDE"
+    norm_x.inputs[1].default_value = bay_w
+    nt.links.new(mod_x.outputs["Value"], norm_x.inputs[0])
+
+    gt_z = nt.nodes.new("ShaderNodeMath"); gt_z.operation = "GREATER_THAN"; gt_z.inputs[1].default_value = 0.42
+    lt_z = nt.nodes.new("ShaderNodeMath"); lt_z.operation = "LESS_THAN"; lt_z.inputs[1].default_value = 0.90
+    nt.links.new(norm_z.outputs["Value"], gt_z.inputs[0]); nt.links.new(norm_z.outputs["Value"], lt_z.inputs[0])
+    in_z = nt.nodes.new("ShaderNodeMath"); in_z.operation = "MULTIPLY"
+    nt.links.new(gt_z.outputs["Value"], in_z.inputs[0]); nt.links.new(lt_z.outputs["Value"], in_z.inputs[1])
+
+    gt_x = nt.nodes.new("ShaderNodeMath"); gt_x.operation = "GREATER_THAN"; gt_x.inputs[1].default_value = 0.18
+    lt_x = nt.nodes.new("ShaderNodeMath"); lt_x.operation = "LESS_THAN"; lt_x.inputs[1].default_value = 0.82
+    nt.links.new(norm_x.outputs["Value"], gt_x.inputs[0]); nt.links.new(norm_x.outputs["Value"], lt_x.inputs[0])
+    in_x = nt.nodes.new("ShaderNodeMath"); in_x.operation = "MULTIPLY"
+    nt.links.new(gt_x.outputs["Value"], in_x.inputs[0]); nt.links.new(lt_x.outputs["Value"], in_x.inputs[1])
+
+    is_win = nt.nodes.new("ShaderNodeMath"); is_win.operation = "MULTIPLY"
+    nt.links.new(in_z.outputs["Value"], is_win.inputs[0]); nt.links.new(in_x.outputs["Value"], is_win.inputs[1])
+
+    # Adaptive shading zone mask: architectural block cells (~20-35 m zones) varying shutter openness
+    zone_uv = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(sum_xy.outputs["Value"], zone_uv.inputs["X"])
+    nt.links.new(sep.outputs["Z"], zone_uv.inputs["Y"])
+
+    zone_brick = nt.nodes.new("ShaderNodeTexBrick")
+    zone_brick.offset = 0.35
+    zone_brick.inputs["Scale"].default_value = 0.045
+    zone_brick.inputs["Mortar Size"].default_value = 0.0
+    zone_brick.inputs["Brick Width"].default_value = 1.4
+    zone_brick.inputs["Row Height"].default_value = 0.65
+    zone_brick.inputs["Color1"].default_value = (0.0, 0.0, 0.0, 1.0)
+    zone_brick.inputs["Color2"].default_value = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(zone_uv.outputs["Vector"], zone_brick.inputs["Vector"])
+
+    # Modulate with broad sun-response wave so adaptive shading drifts organically across height
+    macro = nt.nodes.new("ShaderNodeTexNoise")
+    macro.inputs["Scale"].default_value = 0.0085
+    macro.inputs["Detail"].default_value = 3.0
+    nt.links.new(pos, macro.inputs["Vector"])
+
+    shade_lvl = nt.nodes.new("ShaderNodeMix")
+    shade_lvl.data_type = "FLOAT"
+    shade_lvl.inputs["Factor"].default_value = 0.45
+    nt.links.new(zone_brick.outputs["Color"], shade_lvl.inputs["A"])
+    nt.links.new(macro.outputs["Fac"], shade_lvl.inputs["B"])
+
+    shade_ramp = nt.nodes.new("ShaderNodeMapRange")
+    shade_ramp.clamp = True
+    shade_ramp.inputs["From Min"].default_value = 0.32
+    shade_ramp.inputs["From Max"].default_value = 0.74
+    shade_ramp.inputs["To Min"].default_value = 0.08
+    shade_ramp.inputs["To Max"].default_value = 0.88
+    nt.links.new(shade_lvl.outputs["Result"], shade_ramp.inputs["Value"])
+
+    # Window bay colour: deep shaded glass blended with adaptive louvre screen
+    win_col = nt.nodes.new("ShaderNodeMix")
+    win_col.data_type = "RGBA"
+    win_col.inputs["A"].default_value = (*glass_rgb, 1.0)
+    win_col.inputs["B"].default_value = (*shade_rgb, 1.0)
+    nt.links.new(shade_ramp.outputs["Result"], win_col.inputs["Factor"])
+
+    # Subtle macro stone/mineral variation on spandrels so giant facades never look flat CG
+    span_col = nt.nodes.new("ShaderNodeMix")
+    span_col.data_type = "RGBA"
+    span_col.inputs["A"].default_value = (*spandrel_rgb, 1.0)
+    span_col.inputs["B"].default_value = (*(c * 0.82 for c in spandrel_rgb), 1.0)
+    nt.links.new(macro.outputs["Fac"], span_col.inputs["Factor"])
+
+    final_col = nt.nodes.new("ShaderNodeMix")
+    final_col.data_type = "RGBA"
+    nt.links.new(is_win.outputs["Value"], final_col.inputs["Factor"])
+    nt.links.new(span_col.outputs["Result"], final_col.inputs["A"])
+    nt.links.new(win_col.outputs["Result"], final_col.inputs["B"])
+    nt.links.new(final_col.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Roughness: matte spandrels (0.82), recessed glass vs adaptive louvres (0.30..0.72) — zero flat mirror glare
+    win_rough = nt.nodes.new("ShaderNodeMix")
+    win_rough.data_type = "FLOAT"
+    win_rough.inputs["A"].default_value = 0.30
+    win_rough.inputs["B"].default_value = 0.72
+    nt.links.new(shade_ramp.outputs["Result"], win_rough.inputs["Factor"])
+
+    final_rough = nt.nodes.new("ShaderNodeMix")
+    final_rough.data_type = "FLOAT"
+    final_rough.inputs["A"].default_value = 0.82
+    nt.links.new(is_win.outputs["Value"], final_rough.inputs["Factor"])
+    nt.links.new(win_rough.outputs["Result"], final_rough.inputs["B"])
+    nt.links.new(final_rough.outputs["Result"], bsdf.inputs["Roughness"])
+
+    # Subtle recessed window bump so sun catches horizontal spandrel edges at distance
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.38
+    bump.inputs["Distance"].default_value = 0.28
+    bump.invert = True
+    nt.links.new(is_win.outputs["Value"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_supertall_structure_mat(
+    name: str,
+    rgb_a: tuple[float, float, float],
+    rgb_b: tuple[float, float, float],
+    rough: float = 0.62,
+    metal: float = 0.18,
+) -> bpy.types.Material:
+    """Architectural structural exoskeleton material (carbon composite, self-healing mineral concrete,
+    or engineered timber-hybrid) with subtle macro variation and joint weathering."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Broad architectural variation + slight vertical rain-wash tone
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (0.04, 0.04, 0.012)
+    nt.links.new(pos, mp.inputs["Vector"])
+    n = nt.nodes.new("ShaderNodeTexNoise")
+    n.inputs["Scale"].default_value = 1.6
+    n.inputs["Detail"].default_value = 5.0
+    n.inputs["Roughness"].default_value = 0.62
+    nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (*rgb_a, 1.0)
+    mix.inputs["B"].default_value = (*rgb_b, 1.0)
+    nt.links.new(n.outputs["Fac"], mix.inputs["Factor"])
+    nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Roughness"].default_value = rough
+    bsdf.inputs["Metallic"].default_value = metal
+    return m
+
+
+def make_supertall_forest_mat(name: str = "supertall_forest_foliage") -> bpy.types.Material:
+    """Photorealistic deep multi-species woodland canopy shader for sky gardens and elevated parks.
+    Uses dark pine/holm-oak shadow greens, muted olive/plane sunlit crowns, high-frequency leaf-clump
+    dappled shadow breakup, and AO crevice darkening so forests at 400-1000 m never look pastel."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Tree-to-tree species variation (~6-9 m cells)
+    vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 0.18
+    nt.links.new(pos, vor.inputs["Vector"])
+
+    # Fine branch/leaf-clump shadow dappling (~1.2 m)
+    fine = nt.nodes.new("ShaderNodeTexNoise")
+    fine.inputs["Scale"].default_value = 0.95
+    fine.inputs["Detail"].default_value = 8.0
+    fine.inputs["Roughness"].default_value = 0.78
+    nt.links.new(pos, fine.inputs["Vector"])
+
+    # Micro foliage speckling (~0.35 m) for deep botanical texture
+    micro = nt.nodes.new("ShaderNodeTexNoise")
+    micro.inputs["Scale"].default_value = 2.8
+    micro.inputs["Detail"].default_value = 6.0
+    micro.inputs["Roughness"].default_value = 0.80
+    nt.links.new(pos, micro.inputs["Vector"])
+
+    fac = nt.nodes.new("ShaderNodeMix")
+    fac.data_type = "FLOAT"
+    fac.inputs["Factor"].default_value = 0.55
+    nt.links.new(vor.outputs["Color"], fac.inputs["A"])
+    nt.links.new(fine.outputs["Fac"], fac.inputs["B"])
+
+    col = nt.nodes.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    col.inputs["A"].default_value = (0.018, 0.042, 0.016, 1.0)  # deep evergreen / canopy shadow
+    col.inputs["B"].default_value = (0.072, 0.118, 0.038, 1.0)  # muted sunlit summer olive/plane
+    nt.links.new(fac.outputs["Result"], col.inputs["Factor"])
+
+    # Darken deep inner canopy crevices with AO + micro dappled shadows
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 6.5
+    ao_dark = nt.nodes.new("ShaderNodeMix")
+    ao_dark.data_type = "RGBA"
+    ao_dark.blend_type = "MULTIPLY"
+    ao_dark.inputs["Factor"].default_value = 0.72
+    nt.links.new(col.outputs["Result"], ao_dark.inputs["A"])
+    nt.links.new(ao.outputs["Color"], ao_dark.inputs["B"])
+
+    # Micro shadow speckle
+    sp_map = nt.nodes.new("ShaderNodeMapRange")
+    sp_map.clamp = True
+    sp_map.inputs["From Min"].default_value = 0.28
+    sp_map.inputs["From Max"].default_value = 0.72
+    sp_map.inputs["To Min"].default_value = 0.52
+    sp_map.inputs["To Max"].default_value = 1.15
+    nt.links.new(micro.outputs["Fac"], sp_map.inputs["Value"])
+
+    final_c = nt.nodes.new("ShaderNodeMix")
+    final_c.data_type = "RGBA"
+    final_c.blend_type = "MULTIPLY"
+    final_c.inputs["Factor"].default_value = 1.0
+    nt.links.new(ao_dark.outputs["Result"], final_c.inputs["A"])
+    nt.links.new(sp_map.outputs["Result"], final_c.inputs["B"])
+    nt.links.new(final_c.outputs["Result"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Roughness"].default_value = 0.86
+    if "Subsurface Weight" in bsdf.inputs:
+        bsdf.inputs["Subsurface Weight"].default_value = 0.06
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.82
+    bump.inputs["Distance"].default_value = 0.45
+    nt.links.new(fine.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_emissive_nav_mat(name: str, rgb: tuple[float, float, float], strength: float = 14.0) -> bpy.types.Material:
+    """Small subtle aviation position / docking / beacon light (physical, non-neon)."""
+    m, nt, bsdf = _new_principled(name)
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.25
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (*rgb, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = strength
     return m
 
 
@@ -2013,6 +2374,56 @@ def build_materials() -> MaterialPalette:
     sky_tower_frame = make_simple_mat("sky_tower_frame", (0.19, 0.18, 0.165), rough=0.78)
     sky_tower_core = make_simple_mat("sky_tower_core", (0.045, 0.05, 0.055), rough=0.88)
 
+    # 2300 Vertical City material suite (supertalls, PV skins, adaptive facades, sky parks, wind turbines)
+    supertall_pv_skin = make_supertall_pv_skin("supertall_pv_skin")
+    supertall_adaptive_warm = make_supertall_adaptive_facade(
+        "supertall_adaptive_warm",
+        spandrel_rgb=(0.34, 0.315, 0.275),
+        shade_rgb=(0.24, 0.20, 0.155),
+        floor_h=4.2,
+        bay_w=3.2,
+    )
+    supertall_adaptive_cool = make_supertall_adaptive_facade(
+        "supertall_adaptive_cool",
+        spandrel_rgb=(0.28, 0.30, 0.32),
+        shade_rgb=(0.15, 0.18, 0.21),
+        floor_h=4.0,
+        bay_w=3.0,
+    )
+    supertall_adaptive_timber = make_supertall_adaptive_facade(
+        "supertall_adaptive_timber",
+        spandrel_rgb=(0.33, 0.26, 0.195),
+        shade_rgb=(0.22, 0.17, 0.12),
+        floor_h=4.1,
+        bay_w=3.1,
+    )
+    supertall_composite_dark = make_supertall_structure_mat(
+        "supertall_composite_dark", (0.10, 0.105, 0.115), (0.15, 0.155, 0.165), rough=0.52, metal=0.34
+    )
+    supertall_mineral_pale = make_supertall_structure_mat(
+        "supertall_mineral_pale", (0.37, 0.355, 0.325), (0.45, 0.435, 0.40), rough=0.78, metal=0.04
+    )
+    supertall_timber_hybrid = make_supertall_structure_mat(
+        "supertall_timber_hybrid", (0.28, 0.21, 0.15), (0.36, 0.28, 0.20), rough=0.68, metal=0.06
+    )
+    supertall_bronze_alloy = make_supertall_structure_mat(
+        "supertall_bronze_alloy", (0.18, 0.16, 0.13), (0.25, 0.22, 0.18), rough=0.46, metal=0.52
+    )
+    supertall_forest_foliage = make_supertall_forest_mat("supertall_forest_foliage")
+    supertall_turbine_white = make_simple_mat("supertall_turbine_white", (0.22, 0.23, 0.25), rough=0.44, metal=0.28)
+    vertiport_deck = make_supertall_structure_mat(
+        "vertiport_deck", (0.18, 0.19, 0.20), (0.24, 0.25, 0.26), rough=0.68, metal=0.14
+    )
+
+    # 2300 Air Traffic materials (quiet electric air taxis, cargo drones, garden-tending drones)
+    aircraft_hull_light = make_simple_mat("aircraft_hull_light", (0.76, 0.75, 0.72), rough=0.26, metal=0.12)
+    aircraft_hull_cargo = make_simple_mat("aircraft_hull_cargo", (0.30, 0.33, 0.36), rough=0.40, metal=0.32)
+    aircraft_hull_garden = make_simple_mat("aircraft_hull_garden", (0.58, 0.60, 0.52), rough=0.36, metal=0.12)
+    aircraft_canopy = make_architectural_glass("aircraft_canopy", (0.018, 0.028, 0.042), rough=0.04)
+    aircraft_carbon = make_simple_mat("aircraft_carbon", (0.075, 0.08, 0.088), rough=0.42, metal=0.28)
+    aircraft_nav_white = make_emissive_nav_mat("aircraft_nav_white", (1.0, 0.94, 0.82), strength=18.0)
+    aircraft_nav_amber = make_emissive_nav_mat("aircraft_nav_amber", (1.0, 0.64, 0.22), strength=12.0)
+
     # Solid wall pool for 3D-detailed nearby context buildings
     infill_solid_walls = [
         warm_limestone,
@@ -2112,6 +2523,24 @@ def build_materials() -> MaterialPalette:
         sky_tower_facade=sky_tower_facade,
         sky_tower_frame=sky_tower_frame,
         sky_tower_core=sky_tower_core,
+        supertall_pv_skin=supertall_pv_skin,
+        supertall_adaptive_warm=supertall_adaptive_warm,
+        supertall_adaptive_cool=supertall_adaptive_cool,
+        supertall_adaptive_timber=supertall_adaptive_timber,
+        supertall_composite_dark=supertall_composite_dark,
+        supertall_mineral_pale=supertall_mineral_pale,
+        supertall_timber_hybrid=supertall_timber_hybrid,
+        supertall_bronze_alloy=supertall_bronze_alloy,
+        supertall_forest_foliage=supertall_forest_foliage,
+        supertall_turbine_white=supertall_turbine_white,
+        vertiport_deck=vertiport_deck,
+        aircraft_hull_light=aircraft_hull_light,
+        aircraft_hull_cargo=aircraft_hull_cargo,
+        aircraft_hull_garden=aircraft_hull_garden,
+        aircraft_canopy=aircraft_canopy,
+        aircraft_carbon=aircraft_carbon,
+        aircraft_nav_white=aircraft_nav_white,
+        aircraft_nav_amber=aircraft_nav_amber,
         infill_solid_walls=infill_solid_walls,
         infill_facades=infill_facades,
     )

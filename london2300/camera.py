@@ -30,20 +30,23 @@ SENSOR_W_MM = 36.0
 KEY_MOMENTS_BY_CLIP: dict[str, dict[str, float]] = {
     "A": {
         "bank_of_england": 1.2,
-        "royal_exchange": 6.4,
-        "mansion_house": 11.6,
+        "royal_exchange": 5.5,
+        "eastern_skyline_lookup": 7.9,
+        "mansion_house": 12.8,
         "poultry": 27.2,
     },
     "B": {
         "cheapside_approach": 1.2,
         "st_mary_le_bow_steeple": 8.8,
-        "st_mary_le_bow_pass": 14.5,
-        "cheapside_west": 24.0,
+        "st_mary_le_bow_pass": 14.4,
+        "cheapside_skyline_lookup": 19.4,
+        "cheapside_west": 24.2,
     },
     "C": {
         "churchyard_gate": 1.0,
-        "churchyard_gardens": 12.0,
-        "st_pauls_close_approach": 20.5,
+        "vertical_city_lookup": 8.8,
+        "churchyard_gardens": 15.8,
+        "st_pauls_close_approach": 21.5,
         "st_pauls_climax": 27.2,
     },
 }
@@ -280,84 +283,93 @@ def build_walking_trajectory(
         ], dtype=np.float64)
         speed = np.zeros_like(t)
         speed += 1.05 * _smoothstep(1.8, 2.8, t) * (1.0 - _smoothstep(4.5, 5.4, t))
-        speed += 1.38 * _smoothstep(7.3, 9.2, t) * (1.0 - 0.60 * _smoothstep(26.0, duration, t))
+        # Pause slightly longer at Bank junction while looking up at the 1.5 km eastern vertical city,
+        # then walk at ~1.50 m/s into Poultry so the ending arrival spot matches cleanly.
+        speed += 1.50 * _smoothstep(9.0, 10.6, t) * (1.0 - 0.60 * _smoothstep(26.0, duration, t))
         speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.23 * t + 0.7) * (speed > 0.3)
 
         yaw_keys = [
             (0.0, 26.0),
             (1.6, 36.0),
             (3.6, 48.0),
-            (5.4, 79.0),
-            (7.2, 83.0),
-            (8.8, 154.0),
-            (10.5, 226.0),
-            (12.2, 236.0),
-            (14.6, 267.0),
-            (17.8, 279.0),
-            (20.6, 268.0),
-            (24.5, 270.0),
-            (28.0, 269.0),
+            (5.4, 79.0),    # Royal Exchange portico across Bank junction
+            (6.8, 75.0),    # Sweeping slightly NE as gaze tilts up across Bishopsgate / Moorgate range
+            (8.6, 82.0),    # Taking in the full eastern mountain range, sky bridges & air traffic
+            (10.2, 152.0),  # Turning past Cornhill / Mansion House
+            (11.8, 226.0),
+            (13.4, 236.0),
+            (15.6, 267.0),
+            (18.6, 279.0),
+            (21.4, 269.0),
+            (24.8, 273.0),
+            (28.0, 272.0),
         ]
         pitch_keys = [
             (0.0, 12.5),
-            (2.4, 15.0),
-            (4.2, 7.0),
-            (5.6, 5.5),
-            (6.8, 11.5),
-            (9.0, 4.0),
-            (11.6, 7.5),
-            (14.4, 2.5),
-            (19.0, 4.5),
-            (24.5, 9.0),
-            (28.0, 8.0),
+            (2.2, 16.5),    # Catching Soane wall + Moorgate supertalls rising behind Bank of England
+            (4.0, 7.5),
+            (5.5, 7.0),     # Street-level Royal Exchange portico & Wellington statue
+            (7.4, 34.0),    # Unhurried awe-struck tilt UP at the 600 m - 1.5 km eastern vertical city!
+            (8.6, 33.5),    # Holding high across sky bridges, wind portals & docking air taxis
+            (10.2, 8.0),    # Returning to eye level as we turn southwest
+            (12.8, 7.5),    # Mansion House portico
+            (15.4, 3.0),
+            (19.6, 5.5),
+            (24.5, 10.5),   # Poultry & No 1 Poultry with distant northern vertical city closing vista
+            (28.0, 9.5),
         ]
         return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed)
 
     if clip_u == "B":
         # Clip B (25 s): walking west along Cheapside (~33 m), approaching and passing St Mary-le-Bow
-        # on the left (tower at (-320.6, 61.0), steeple top z = 68.4 m), glancing up at Wren's full steeple.
+        # on the left (tower at (-320.6, 61.0), steeple top z = 68.4 m), glancing up at Wren's full steeple,
+        # then looking up along the Cheapside canyon at the northern/north-western vertical city & air corridors.
         waypoints = np.array([
             [-284.0, 70.0],
             [-296.0, 73.3],
             [-309.0, 77.0],
             [-322.0, 80.6],
         ], dtype=np.float64)
-        # Already walking smoothly as recording restarts, slowing gently while looking up at the steeple
-        speed = np.full_like(t, 1.38)
+        # Already walking smoothly as recording restarts, slowing gently while looking up at steeple & vertical city
+        speed = np.full_like(t, 1.40)
         speed *= 1.0 - 0.30 * _smoothstep(6.2, 8.2, t) * (1.0 - _smoothstep(10.8, 13.0, t))
+        speed *= 1.0 - 0.22 * _smoothstep(17.5, 19.0, t) * (1.0 - _smoothstep(20.6, 22.4, t))
         speed *= 1.0 - 0.14 * _smoothstep(23.0, duration, t)
         speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.25 * t + 0.4)
 
         yaw_keys = [
-            (0.0, 276.0),   # Walking west down Cheapside, St Mary-le-Bow tower & Bow Clock rising ahead-left
-            (3.2, 270.0),   # Taking in Cheapside's 2300 street life & approaching Bow tower
+            (0.0, 279.0),   # Walking west down Cheapside, Bow Clock ahead-left & vertical city closing vista
+            (3.2, 272.0),   # Taking in Cheapside's 2300 street life & approaching Bow tower
             (5.8, 254.0),   # Turning left toward St Mary-le-Bow & projecting Bow Clock
-            (8.6, 244.0),   # Glancing UP at Wren's full Baroque steeple, peristyle, scrolls & gilded dragon!
+            (8.6, 244.0),   # Glancing UP at Wren's full Baroque steeple, peristyle, scrolls & gilded dragon
             (11.0, 236.0),  # Holding admire on the steeple as we draw closer
-            (14.5, 224.0),  # Lowering gaze past the arched Renaissance doorway & Bow Churchyard
-            (18.0, 274.0),  # Turning forward again along Cheapside past Bow Churchyard
-            (21.8, 285.0),  # Looking straight down west Cheapside under shade sails
-            (25.0, 283.0),  # Clean composed closing view west down Cheapside
+            (14.4, 225.0),  # Lowering gaze past the arched Renaissance doorway & Bow Churchyard
+            (17.2, 278.0),  # Turning forward again along Cheapside past Bow Churchyard
+            (19.0, 287.5),  # Looking up down the Cheapside sky canyon at Farringdon/Clerkenwell supertalls
+            (20.8, 286.0),  # Holding on sky bridges & air taxis gliding across the narrow Cheapside sky gap
+            (23.2, 284.5),  # Settling back toward street level under shade sails
+            (25.0, 283.5),  # Clean composed closing view west down Cheapside
         ]
         pitch_keys = [
-            (0.0, 9.5),     # Natural walking horizon framing street + upper tower
-            (3.4, 12.0),    # Slight lift as St Mary-le-Bow approaches
+            (0.0, 10.5),    # Natural walking horizon framing street, upper tower & distant supertalls
+            (3.4, 12.5),    # Slight lift as St Mary-le-Bow approaches
             (6.2, 38.0),    # Looking up past Bow Clock & belfry pilasters
-            (8.6, 48.0),    # Full upward glance capturing peristyle, scrolls, obelisk & gilded dragon!
+            (8.6, 48.0),    # Full upward glance capturing peristyle, scrolls, obelisk & gilded dragon
             (11.0, 44.0),   # Lingering on upper steeple
-            (14.5, 9.5),    # Returning to street level past doorway & Bow Churchyard
-            (18.0, 6.0),    # Natural walking horizon down Cheapside
-            (21.8, 7.5),    # Balanced closing framing of streetscape, trees & sails
-            (25.0, 7.0),
+            (14.4, 9.5),    # Returning to street level past doorway & Bow Churchyard
+            (17.2, 10.5),   # Transitioning forward down Cheapside
+            (19.2, 27.5),   # Upward look above shade sails at the 1.1-1.4 km vertical city & sky bridges!
+            (20.8, 26.5),   # Brief hold watching air traffic cross the Cheapside corridor
+            (23.2, 10.5),   # Settling back to balanced streetscape & distant skyline
+            (25.0, 10.0),
         ]
         return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 101)
 
     if clip_u == "C":
-        # Clip C (28 s): approaches St Paul's Churchyard from the west end of Cheapside / New Change
-        # outside the NE stone gate piers & heritage wrought-iron railings (way/1373331437), steps
-        # through the open gate onto the real curved churchyard garden path (way/1372512678 -> way/126465543)
-        # between busy sunlit lawns, plane trees & benches, growing steadily from d_dome = 115 m down
-        # to ~78 m and ending with an unhurried slow look up to the Drum Colonnade, Dome & Lantern.
+        # Clip C (28 s): approaches St Paul's Churchyard from west Cheapside / New Change outside the NE gate
+        # piers, pauses briefly by the open threshold to glance right & UP across the sweeping Northern &
+        # Eastern 1.5 km vertical city panorama, then steps along the sunlit churchyard garden walk and ends
+        # on an unhurried slow upward tilt filling the upper frame with Wren's Dome against clean protected sky.
         waypoints = np.array([
             [-557.5, 118.2],
             [-562.2, 116.0],
@@ -367,16 +379,21 @@ def build_walking_trajectory(
             [-583.8, 105.2],
             [-594.8, 104.7],
         ], dtype=np.float64)
-        # Brisk natural London walk (~1.62 m/s), slowing smoothly to a peaceful stop at t=24.4..26.8s
-        speed = np.full_like(t, 1.62)
+        # Natural walk (~1.72 m/s), slowing smoothly during the NE vertical-city look-up (t=5.6..10.2s)
+        # and coming to a peaceful stop at t=24.4..26.8s right in front of St Paul's Dome.
+        speed = np.full_like(t, 1.78)
+        speed *= 1.0 - 0.68 * _smoothstep(4.8, 6.4, t) * (1.0 - _smoothstep(9.6, 11.4, t))
         speed *= 1.0 - _smoothstep(24.4, 26.8, t)
         speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.22 * t + 1.2) * (speed > 0.3)
 
         yaw_keys = [
             (0.0, 233.0),   # Approaching the NE Churchyard Gate & railings from west Cheapside / New Change
-            (5.5, 232.0),   # Passing between the rusticated stone gate piers & open wrought-iron gates
-            (10.0, 235.0),  # Stepping onto the warm curved garden path, taking in the sunlit east lawn
-            (14.5, 232.0),  # Walking west along the garden walk between lawns, flowerbeds & plane trees
+            (3.8, 235.0),   # Framing the rusticated gate piers & St Paul's Dome ahead
+            (5.8, 322.0),   # Turning right past Paternoster Square as the open sky reveals the northern towers
+            (7.8, 38.0),    # Looking NNE/NE across low heritage roofs toward the Moorgate/Bishopsgate mountain range
+            (9.8, 52.0),    # Sweeping slightly east across the 1.5 km skyline, sky bridges & air corridors
+            (12.2, 326.0),  # Turning smoothly back toward the churchyard gardens
+            (14.6, 234.0),  # Walking west along the garden walk between sunlit lawns, flowerbeds & plane trees
             (19.5, 228.5),  # St Paul's growing monumental ahead between the arching canopies
             (23.5, 225.5),  # Drawing close to the carved Choir/Bastion walls with St Paul's Cross right
             (26.5, 224.5),  # Coming to a gentle halt centred squarely on the massive Drum & Dome
@@ -384,12 +401,15 @@ def build_walking_trajectory(
         ]
         pitch_keys = [
             (0.0, 21.8),    # Framing New Change threshold, railings, NE gate piers & full Dome to Golden Cross
-            (5.5, 19.5),    # Stepping through the gate piers under the plane tree canopies
-            (11.5, 15.8),   # Natural casual dip enjoying the busy summer lawns, benches & carved cathedral walls
-            (16.5, 18.8),   # Lifting as St Paul's fills more of the street/garden frame ahead
+            (3.8, 19.5),    # Stepping toward the gate piers
+            (6.0, 23.0),    # Lifting gaze as we turn toward the northern skyline
+            (8.2, 29.5),    # Sweeping upward look across the Northern & Eastern vertical city mountain range!
+            (9.8, 28.5),    # Holding across the layered hazy towers, sky bridges & air traffic
+            (12.4, 17.5),   # Lowering back toward the sunlit churchyard lawns as we turn back left
+            (15.8, 16.5),   # Enjoying the busy summer lawns, benches & carved cathedral walls
             (21.0, 23.0),   # Close carved Portland masonry, aedicules & huge 32-column Drum looming above
             (24.8, 31.5),   # Beginning slow, unhurried awe-struck tilt up the Drum & Ribbed Lead Dome
-            (27.2, 35.8),   # Final slow look up: Drum, Dome, Golden Gallery & Lantern filling the upper frame!
+            (27.2, 35.8),   # Final slow look up: Drum, Dome, Golden Gallery & Lantern filling the upper frame
             (28.0, 35.8),   # Steady climactic hold
         ]
         return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 202)
@@ -403,7 +423,7 @@ def create_walking_camera(scene: bpy.types.Scene) -> bpy.types.Object:
     cam_data.lens = LENS_MM
     cam_data.sensor_width = SENSOR_W_MM
     cam_data.clip_start = 0.1
-    cam_data.clip_end = 2500.0
+    cam_data.clip_end = 8500.0
     # Deep focus (smart glasses / wide-angle small sensor feel)
     cam_data.dof.use_dof = False
 
