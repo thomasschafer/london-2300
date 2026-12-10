@@ -6,3 +6,4 @@ frames/
 __pycache__/
 .agy/
 __pycache__/
+logs/
