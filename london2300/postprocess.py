@@ -37,8 +37,8 @@ class CameraPostConfig:
     # Subtle natural optical corner falloff
     vignette_k1: float = 0.18
     vignette_k2: float = 0.07
-    # Base linear exposure calibration before AE offset (calibrated for our June morning HDRI+Sun)
-    base_ev: float = -0.45
+    # Base linear exposure calibration before AE offset (calibrated for bright June London sky + 5:1 sun/sky daylight)
+    base_ev: float = -0.88
     # Sensor noise (linear HDR photon shot + shadow read noise)
     shot_noise: float = 0.0046
     read_noise_luma: float = 0.0019
@@ -51,7 +51,7 @@ class CameraPostConfig:
     isp_sharpen_sigma: float = 1.05
     chroma_soft_sigma: float = 0.72
     # Small-sensor highlight clipping knee (higher = more headroom; lower = earlier mild sky clip)
-    white_point: float = 2.15
+    white_point: float = 2.45
 
 
 DEFAULT_POST_CONFIG = CameraPostConfig()
@@ -172,45 +172,45 @@ def compute_trajectory_ae_ev(t_sec: float, clip: str = "A") -> float:
             (28.0, 0.24),
         ]
     elif clip_u == "B":
-        # Calibrated directly against the measured 25 s Clip B linear HDR preview pass (with Cheapside look-up)
+        # Calibrated against Clip B linear HDR sun/shade balance (prevents sunlit Cheapside pavement overexposure)
         keys = [
-            (0.0, 0.58),
-            (1.5, 0.58),
-            (3.0, 0.58),
-            (4.5, 0.58),
-            (6.0, 0.19),
-            (7.5, 0.01),
-            (9.0, -0.01),
-            (10.5, 0.36),
-            (12.0, 0.58),
-            (15.0, 0.58),
-            (18.0, 0.58),
-            (19.5, 0.41),
-            (21.0, 0.50),
-            (22.5, 0.58),
-            (25.0, 0.58),
+            (0.0, 0.32),
+            (1.5, 0.32),
+            (3.0, 0.30),
+            (4.5, 0.28),
+            (6.0, 0.08),
+            (7.5, -0.08),
+            (9.0, -0.10),
+            (10.5, 0.16),
+            (12.0, 0.32),
+            (15.0, 0.34),
+            (18.0, 0.32),
+            (19.5, 0.24),
+            (21.0, 0.28),
+            (22.5, 0.34),
+            (25.0, 0.34),
         ]
     elif clip_u == "C":
-        # Calibrated directly against the measured 28 s Clip C linear HDR preview pass (with NE vertical-city look-up)
+        # Calibrated against Clip C linear HDR sun/shade balance (NE vertical-city look-up + St Paul's dome)
         keys = [
-            (0.0, 0.58),
-            (1.5, 0.58),
-            (3.0, 0.58),
-            (4.5, 0.58),
-            (6.0, 0.58),
-            (7.5, 0.05),
-            (9.0, 0.10),
-            (10.5, 0.15),
-            (12.0, 0.58),
-            (13.5, 0.46),
-            (15.0, 0.49),
-            (16.5, 0.55),
-            (18.0, 0.54),
-            (19.5, 0.46),
-            (21.0, 0.46),
-            (22.5, 0.43),
-            (24.0, -0.07),
-            (25.5, -0.06),
+            (0.0, 0.32),
+            (1.5, 0.32),
+            (3.0, 0.30),
+            (4.5, 0.30),
+            (6.0, 0.28),
+            (7.5, -0.05),
+            (9.0, -0.02),
+            (10.5, 0.04),
+            (12.0, 0.30),
+            (13.5, 0.26),
+            (15.0, 0.28),
+            (16.5, 0.30),
+            (18.0, 0.28),
+            (19.5, 0.24),
+            (21.0, 0.24),
+            (22.5, 0.20),
+            (24.0, -0.12),
+            (25.5, -0.14),
             (27.0, -0.26),
             (28.0, -0.26),
         ]
@@ -263,8 +263,8 @@ def _small_sensor_tonemap(linear_rgb: np.ndarray, white_point: float) -> np.ndar
     desat = desat * desat * 0.78
     rgb = rgb * (1.0 - desat[:, :, None]) + lum[:, :, None] * desat[:, :, None]
 
-    # 3. Mild computational small-sensor shadow lift (keeps shaded porticoes & foliage airy)
-    rgb = rgb + 0.0045
+    # 3. Preserve true deep shadow blacks (avoid washed-out grey shadow lift)
+    rgb = rgb + 0.0008
 
     # 4. Extended Reinhard / consumer camera tone curve with real mild clipping at `white_point`
     #    f(x) = (x * (1 + x / W^2)) / (1 + x) -> reaches 1.0 at x = W, softly clipping peaks above W!

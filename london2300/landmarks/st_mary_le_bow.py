@@ -460,7 +460,7 @@ def build_st_mary_le_bow(osm: OsmData, mats: MaterialPalette) -> tuple[set[int],
         mats.portland_weathered,
         mats.portland_clean,
         mats.portland_dark,
-        mats.dark_glass,
+        mats.cathedral_glass,
         mats.dark_iron,
         mats.gilded_gold,
     ):

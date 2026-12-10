@@ -273,22 +273,22 @@ def _bm_add_forest_terrace(
     # Grounded dark undergrowth / soil planter bed so trees never sit directly on bare concrete
     _bm_box(bm, w * 0.90, d * 0.90, 2.8, cx, cy, z_slab + 1.2, rot_z=rot_z, mat_idx=mat_soil)
 
-    # Cap individual tree radii to realistic mature London-plane / stone-pine sizes (3.5 - 7.2 m radius!)
-    max_r = min(7.2, max(3.6, min(w, d) * 0.115))
-    min_r = max(2.8, max_r * 0.56)
-    max_th = min(canopy_h * 0.92, 22.0)
-    min_th = max(6.5, max_th * 0.45)
+    # Cap individual tree radii to realistic mature London-plane / stone-pine sizes (4.0 - 8.2 m radius!)
+    max_r = min(8.2, max(4.2, min(w, d) * 0.135))
+    min_r = max(3.2, max_r * 0.58)
+    max_th = min(canopy_h * 1.08, 28.0)
+    min_th = max(8.5, max_th * 0.48)
 
     for i in range(n_trees):
         if ring_only:
-            # Dense staggered woodland ring around the outer terrace perimeter (2 concentric tiers!)
+            # Dense staggered woodland ring spilling right to the sunlit outer terrace rim!
             ang = (2.0 * math.pi * i / max(n_trees, 1)) + rng.uniform(-0.18, 0.18)
-            rad_f = rng.uniform(0.31, 0.47) if (i % 2 == 0) else rng.uniform(0.24, 0.37)
+            rad_f = rng.uniform(0.38, 0.54) if (i % 2 == 0) else rng.uniform(0.28, 0.43)
             lx = math.cos(ang) * w * rad_f
             ly = math.sin(ang) * d * rad_f
         else:
-            lx = rng.uniform(-0.43, 0.43) * w
-            ly = rng.uniform(-0.43, 0.43) * d
+            lx = rng.uniform(-0.46, 0.46) * w
+            ly = rng.uniform(-0.46, 0.46) * d
         wx = cx + lx * cr - ly * sr
         wy = cy + lx * sr + ly * cr
         tr = rng.uniform(min_r, max_r)
@@ -511,12 +511,12 @@ def _build_diagrid_forest_tower(
                 )
                 state.turbines.append(WindTurbineRotor(rotor, rot_z, rng.uniform(0.55, 0.85), rng.uniform(0.0, 6.28)))
         elif in_garden:
-            # Deep carved sky forest: recessed dark core + thick terrace deck + dense 36-tree woodland!
-            _bm_tapered_prism(bm, spec.x, spec.y, z0, z1, w0 * 0.44, d0 * 0.44, w1 * 0.44, d1 * 0.44, rot_z, 0.14, 3, 3)
-            _bm_tapered_prism(bm, spec.x, spec.y, z0, z0 + 3.4, w0 * 1.03, d0 * 1.03, w0 * 1.03, d0 * 1.03, rot_z, 0.16, 0, 0)
-            n_trees = 38 if lod == "hero" else (22 if lod == "mid" else 10)
+            # Deep carved sky forest with cantilevered sunlit garden terrace slab so direct sun hits the trees!
+            _bm_tapered_prism(bm, spec.x, spec.y, z0, z1, w0 * 0.42, d0 * 0.42, w1 * 0.42, d1 * 0.42, rot_z, 0.14, 3, 3)
+            _bm_tapered_prism(bm, spec.x, spec.y, z0, z0 + 3.6, w0 * 1.10, d0 * 1.10, w0 * 1.10, d0 * 1.10, rot_z, 0.16, 0, 0)
+            n_trees = 44 if lod == "hero" else (26 if lod == "mid" else 12)
             _bm_add_forest_terrace(
-                bm, spec.x, spec.y, z0 + 3.2, wm * 0.96, dm * 0.96, tier_h * 0.68, rot_z, rng,
+                bm, spec.x, spec.y, z0 + 3.4, wm * 1.06, dm * 1.06, tier_h * 0.85, rot_z, rng,
                 mat_foliage=4, n_trees=n_trees, subdiv=subdiv, ring_only=True, mat_soil=3,
             )
             if lod == "hero":
@@ -1136,18 +1136,18 @@ def _get_tower_masterplan() -> list[TowerSpec]:
         TowerSpec("VC_ClerkenwellPeak", -540.0, 960.0, 108.0, 96.0, 1260.0, 30.0, "stepped_buttress", 0, has_port=True, port_z=305.0, port_side_deg=180.0),
         TowerSpec("VC_GoswellTwin", -280.0, 1040.0, 96.0, 80.0, 1080.0, -24.0, "twin_portal", 3),
         TowerSpec("VC_SmithfieldNorthArch", -920.0, 560.0, 92.0, 76.0, 880.0, 16.0, "sky_arch", 4, has_port=True, port_z=230.0, port_side_deg=140.0),
-        TowerSpec("VC_FarringdonApex", -1240.0, 520.0, 98.0, 86.0, 1120.0, 28.0, "diagrid_forest", 0, has_port=True, port_z=260.0, port_side_deg=112.0),
-        TowerSpec("VC_HattonGardenPortal", -1510.0, 500.0, 104.0, 86.0, 1240.0, -22.0, "twin_portal", 1),
+        TowerSpec("VC_FarringdonApex", -1240.0, 520.0, 98.0, 86.0, 1120.0, 28.0, "diagrid_forest", 2, has_port=True, port_z=260.0, port_side_deg=112.0),
+        TowerSpec("VC_HattonGardenPortal", -1510.0, 500.0, 104.0, 86.0, 1240.0, -22.0, "twin_portal", 4),
         TowerSpec("VC_ClerkenwellWestTimber", -1140.0, 840.0, 92.0, 80.0, 1020.0, 34.0, "terraced_timber", 2),
         TowerSpec("VC_FarringdonNorthSummit", -1420.0, 940.0, 114.0, 100.0, 1360.0, 20.0, "stepped_buttress", 3),
         TowerSpec("VC_HolbornNorthSpire", -1860.0, 595.0, 112.0, 96.0, 1320.0, 26.0, "diagrid_forest", 4),
         TowerSpec("VC_KingsCrossEastPeak", -1780.0, 1180.0, 122.0, 108.0, 1440.0, -18.0, "stepped_buttress", 0),
         TowerSpec("VC_BloomsburyNorthHorizon", -2320.0, 760.0, 120.0, 104.0, 1360.0, 16.0, "diagrid_forest", 1),
         # Far-WNW Holborn / Bloomsbury / Euston towers closing the Cheapside canyon (cleanly north of St Paul's view!)
-        TowerSpec("VC_HolbornWestArch", -1780.0, 355.0, 102.0, 86.0, 1180.0, 22.0, "sky_arch", 3),
-        TowerSpec("VC_BloomsburyCrown", -2160.0, 415.0, 116.0, 100.0, 1340.0, -24.0, "stepped_buttress", 0),
-        TowerSpec("VC_EustonSouthPeak", -2540.0, 465.0, 124.0, 108.0, 1420.0, 18.0, "diagrid_forest", 4),
-        TowerSpec("VC_RussellSqPortal", -2020.0, 680.0, 106.0, 88.0, 1240.0, -14.0, "twin_portal", 2),
+        TowerSpec("VC_HolbornWestArch", -1780.0, 355.0, 102.0, 86.0, 1180.0, 22.0, "sky_arch", 2),
+        TowerSpec("VC_BloomsburyCrown", -2160.0, 415.0, 116.0, 100.0, 1340.0, -24.0, "stepped_buttress", 4),
+        TowerSpec("VC_EustonSouthPeak", -2540.0, 465.0, 124.0, 108.0, 1420.0, 18.0, "diagrid_forest", 0),
+        TowerSpec("VC_RussellSqPortal", -2020.0, 680.0, 106.0, 88.0, 1240.0, -14.0, "twin_portal", 3),
     ]
 
 
@@ -1211,12 +1211,13 @@ def build_vertical_city(mats: MaterialPalette, clip: str = "A") -> VerticalCityS
         "sky_arch": _build_sky_arch_tower,
     }
 
+    hero_r = 1650.0 if clip_u == "B" else 1380.0
     lod_counts = {"hero": 0, "mid": 0, "far": 0}
     for spec in specs:
         d = math.hypot(spec.x - focus_xy[0], spec.y - focus_xy[1])
-        if d < 1280.0:
+        if d < hero_r:
             lod = "hero"
-        elif d < 2250.0:
+        elif d < 2350.0:
             lod = "mid"
         else:
             lod = "far"

@@ -382,6 +382,53 @@ def _build_detailed_2300_building(
                     # Heritage window stone hood / lintel block
                     _bm_add_box(bm, bay_w - pier_w + 0.24, 0.36, 0.26, bx + nx * 0.08, by + ny * 0.08, win_z + win_h * 0.5 + 0.16, rot_z=rot_z, mat_idx=1)
 
+                # Working-building variation per window: drawn blinds at random heights & occasional ajar casement!
+                bay_seed = (b.osm_id * 17 + ei * 31 + bi * 13 + fi * 7) % 19
+                win_w_clear = max(0.7, bay_w - pier_w - 0.12)
+                if bay_seed in (1, 4, 8, 12, 16):
+                    # Partially drawn interior roller blind right behind glass
+                    drop_f = 0.28 + 0.11 * (bay_seed % 5)
+                    bh = win_h * drop_f
+                    bz = win_z + win_h * 0.5 - bh * 0.5
+                    _bm_add_box(bm, win_w_clear * 0.92, 0.04, bh, bx - nx * 0.44, by - ny * 0.44, bz, rot_z=rot_z, mat_idx=1)
+                elif bay_seed in (3, 14):
+                    # Slightly open/tilted casement pane catching a distinct reflection angle!
+                    _bm_add_box(
+                        bm, win_w_clear * 0.44, 0.05, win_h * 0.84,
+                        bx + tx * (win_w_clear * 0.22) - nx * 0.34,
+                        by + ty * (win_w_clear * 0.22) - ny * 0.34,
+                        win_z, rot_z=rot_z + math.radians(14.0), mat_idx=4,
+                    )
+
+        # Working-building facade clutter (breaks CG bay repetition!):
+        # rainwater downpipes with hopper heads & wall clips, ventilation grilles, plaques, conduit & sensor domes.
+        if elen >= 7.5:
+            # Cast-iron rainwater downpipe tucked beside the last pier
+            dp_s = max(0.6, elen - 0.55)
+            dpx = p0[0] + tx * dp_s + nx * 0.16
+            dpy = p0[1] + ty * dp_s + ny * 0.16
+            _bm_add_box(bm, 0.13, 0.13, height - 0.4, dpx, dpy, (height - 0.4) * 0.5, rot_z=rot_z, mat_idx=6)
+            # Moulded rainwater hopper head right below top cornice
+            _bm_add_box(bm, 0.36, 0.24, 0.34, dpx, dpy, height - 0.65, rot_z=rot_z, mat_idx=6)
+            # Pipe mounting brackets every ~3.6 m
+            for hz in range(3, int(height - 1), 4):
+                _bm_add_box(bm, 0.24, 0.18, 0.07, dpx - nx * 0.06, dpy - ny * 0.06, float(hz), rot_z=rot_z, mat_idx=6)
+
+            # Wall-mounted civic/name plaque + small CCTV/environmental sensor dome + horizontal conduit run
+            if (b.osm_id + ei) % 2 == 0:
+                pl_s = min(elen * 0.18, 2.2)
+                plx = p0[0] + tx * pl_s + nx * 0.14
+                ply = p0[1] + ty * pl_s + ny * 0.14
+                _bm_add_box(bm, 0.68, 0.06, 0.44, plx, ply, 2.55, rot_z=rot_z, mat_idx=6)
+                # Recessed ventilation grille low down near ground plinth
+                _bm_add_box(bm, 0.85, 0.10, 0.42, p0[0] + tx * (elen * 0.52) + nx * 0.12, p0[1] + ty * (elen * 0.52) + ny * 0.12, 0.55, rot_z=rot_z, mat_idx=6)
+            if (b.osm_id + ei) % 3 == 0:
+                # Slim horizontal dark conduit + small corner sensor/camera bracket at first-floor cornice
+                _bm_add_box(bm, min(elen * 0.45, 5.5), 0.06, 0.06, p0[0] + tx * (elen * 0.35) + nx * 0.16, p0[1] + ty * (elen * 0.35) + ny * 0.16, gnd_h - 0.48, rot_z=rot_z, mat_idx=6)
+                cx_s = p0[0] + tx * 0.85 + nx * 0.28
+                cy_s = p0[1] + ty * 0.85 + ny * 0.28
+                _bm_add_box(bm, 0.16, 0.26, 0.16, cx_s, cy_s, gnd_h - 0.55, rot_z=rot_z, mat_idx=6)
+
     # 3. Roofline variety: stepped setback penthouse / mansard attic / lush green roof terrace!
     setback = poly.buffer(-2.6, join_style=2)
     if setback.geom_type == "Polygon" and setback.area > 75.0:

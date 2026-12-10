@@ -46,10 +46,10 @@ def _build_wellington_statue(
     # Moulded granite pedestal with bronze inscription tablets
     add_box("Wellington_Step1", (4.8, 3.0, 0.38), (cx, cy, 0.19), mats.portland_dark, rot_z=rot_z, collection=coll)
     add_box("Wellington_Step2", (4.1, 2.4, 0.40), (cx, cy, 0.58), mats.portland_dark, rot_z=rot_z, collection=coll)
-    add_box("Wellington_PlinthFoot", (3.5, 1.9, 0.45), (cx, cy, 1.00), mats.portland_weathered, rot_z=rot_z, collection=coll)
-    add_box("Wellington_Pedestal", (3.0, 1.55, 2.35), (cx, cy, 2.35), mats.portland_weathered, rot_z=rot_z, collection=coll)
-    add_box("Wellington_CorniceLow", (3.35, 1.85, 0.22), (cx, cy, 3.60), mats.portland_clean, rot_z=rot_z, collection=coll)
-    add_box("Wellington_CorniceTop", (3.55, 2.05, 0.24), (cx, cy, 3.82), mats.portland_clean, rot_z=rot_z, collection=coll)
+    add_box("Wellington_PlinthFoot", (3.5, 1.9, 0.45), (cx, cy, 1.00), mats.portland_verdigris_plinth, rot_z=rot_z, collection=coll)
+    add_box("Wellington_Pedestal", (3.0, 1.55, 2.35), (cx, cy, 2.35), mats.portland_verdigris_plinth, rot_z=rot_z, collection=coll)
+    add_box("Wellington_CorniceLow", (3.35, 1.85, 0.22), (cx, cy, 3.60), mats.portland_verdigris_plinth, rot_z=rot_z, collection=coll)
+    add_box("Wellington_CorniceTop", (3.55, 2.05, 0.24), (cx, cy, 3.82), mats.portland_verdigris_plinth, rot_z=rot_z, collection=coll)
     # Bronze inscription plaques on sides
     for sy in (-0.80, 0.80):
         px, py = _w(0.0, sy)

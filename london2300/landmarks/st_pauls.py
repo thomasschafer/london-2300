@@ -678,7 +678,7 @@ def _build_cathedral_body_mesh(mats: MaterialPalette, coll: bpy.types.Collection
     mesh = bpy.data.meshes.new("StPauls_CathedralBody")
     bm.to_mesh(mesh)
     bm.free()
-    for m in (mats.stpauls_portland_wall, mats.stpauls_portland_trim, mats.portland_dark, mats.dark_glass, mats.lead_dome, mats.roof_slate):
+    for m in (mats.stpauls_portland_wall, mats.stpauls_portland_trim, mats.portland_dark, mats.cathedral_glass, mats.lead_dome, mats.roof_slate):
         mesh.materials.append(m)
     obj = bpy.data.objects.new("StPauls_CathedralBody", mesh)
     obj.location = (STPAULS_DOME_XY[0], STPAULS_DOME_XY[1], 0.0)
@@ -868,7 +868,7 @@ def _build_dome_and_lantern_mesh(mats: MaterialPalette, coll: bpy.types.Collecti
     mesh = bpy.data.meshes.new("StPauls_DomeLantern")
     bm.to_mesh(mesh)
     bm.free()
-    for m in (mats.stpauls_portland_wall, mats.stpauls_portland_trim, mats.portland_dark, mats.dark_glass, mats.lead_dome, mats.gilded_gold):
+    for m in (mats.stpauls_portland_wall, mats.stpauls_portland_trim, mats.portland_dark, mats.cathedral_glass, mats.lead_dome, mats.gilded_gold):
         mesh.materials.append(m)
     obj = bpy.data.objects.new("StPauls_DomeLantern", mesh)
     obj.location = (STPAULS_DOME_XY[0], STPAULS_DOME_XY[1], 0.0)
@@ -960,8 +960,8 @@ def _build_st_pauls_cross_monument(mats: MaterialPalette, coll: bpy.types.Collec
     on its exact OSM site (-607.3, 99.3) in the NE churchyard lawn: octagonal stepped podium &
     balustrade, carved stone pedestal with bronze plaques, tall fluted Doric column & gilded St Paul statue."""
     bm = bmesh.new()
-    # Slots: 0=stpauls_portland_trim, 1=stpauls_portland_wall, 2=bronze_patina, 3=gilded_gold
-    C, W, B, AU = 0, 1, 2, 3
+    # Slots: 0=stpauls_portland_trim, 1=stpauls_portland_wall, 2=bronze_patina, 3=gilded_gold, 4=portland_verdigris_plinth
+    C, W, B, AU, VP = 0, 1, 2, 3, 4
 
     # 3-step octagonal stone podium (z = 0..0.95 m) + low stone octagonal balustrade (z = 0.95..1.85 m)
     _bm_lathe(bm, 0.0, 0.0, [(0.0, 3.45), (0.32, 3.45), (0.32, 3.05), (0.64, 3.05), (0.64, 2.65), (0.96, 2.65)], segs=8, mat_idx=W, smooth=False)
@@ -971,8 +971,8 @@ def _build_st_pauls_cross_monument(mats: MaterialPalette, coll: bpy.types.Collec
         _bm_box(bm, 0.42, 0.42, 0.95, 2.45 * ca, 2.45 * sa, 1.42, rot_z=ang, mat_idx=C)
         _bm_box(bm, 0.24, 1.65, 0.20, 2.38 * math.cos(ang + math.pi / 8.0), 2.38 * math.sin(ang + math.pi / 8.0), 1.80, rot_z=ang + math.pi / 8.0, mat_idx=C)
 
-    # Carved octagonal main pedestal (z = 0.96..4.4 m) with bronze relief plaques
-    _bm_lathe(bm, 0.0, 0.0, [(0.96, 1.62), (1.45, 1.48), (3.85, 1.38), (4.15, 1.65), (4.45, 1.45)], segs=8, mat_idx=W, smooth=False)
+    # Carved octagonal main pedestal (z = 0.96..4.4 m) with bronze relief plaques & verdigris copper-runoff staining
+    _bm_lathe(bm, 0.0, 0.0, [(0.96, 1.62), (1.45, 1.48), (3.85, 1.38), (4.15, 1.65), (4.45, 1.45)], segs=8, mat_idx=VP, smooth=False)
     for k in range(4):
         ang = 0.5 * math.pi * k
         _bm_box(bm, 0.14, 0.85, 1.45, 1.42 * math.cos(ang), 1.42 * math.sin(ang), 2.65, rot_z=ang, mat_idx=B)
@@ -1004,7 +1004,7 @@ def _build_st_pauls_cross_monument(mats: MaterialPalette, coll: bpy.types.Collec
     mesh = bpy.data.meshes.new("StPauls_CrossMonument")
     bm.to_mesh(mesh)
     bm.free()
-    for m in (mats.stpauls_portland_trim, mats.stpauls_portland_wall, mats.bronze_patina, mats.gilded_gold):
+    for m in (mats.stpauls_portland_trim, mats.stpauls_portland_wall, mats.bronze_patina, mats.gilded_gold, mats.portland_verdigris_plinth):
         mesh.materials.append(m)
     obj = bpy.data.objects.new("StPauls_CrossMonument", mesh)
     obj.location = (STPAULS_CROSS_XY[0], STPAULS_CROSS_XY[1], 0.0)

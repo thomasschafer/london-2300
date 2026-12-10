@@ -5,10 +5,11 @@ and the daylit Walbrook stone rill with running water and flush footbridges.
 from __future__ import annotations
 
 import math
+import random
 
 import bmesh
 import bpy
-from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
 from .geo import OsmData, is_above_ground
@@ -207,28 +208,144 @@ def animate_walbrook(mats: MaterialPalette, t_sec: float) -> None:
         mp.inputs["Location"].default_value = (t_sec * 0.55, t_sec * 0.22, 0.0)
 
 
+def _build_kerbs_and_channels(
+    roads_geom,
+    focus_pt: Point,
+    walbrook_cutout,
+    mats: MaterialPalette,
+    coll: bpy.types.Collection,
+    detail_radius: float = 135.0,
+) -> None:
+    """Replace flat jagged paving/cobble polygon edges with smooth, dressed 3D granite kerb
+    stones (~0.95 m individual pieces with subtle height/gap variation) and a recessed 3D granite
+    drainage dish channel (-1.8 cm deep) with periodic flush cast-iron gully grates."""
+    bm_kerb = bmesh.new()
+    # Slots on combined kerb/channel mesh: 0=granite_kerb, 1=drainage_stone, 2=cast_iron_grate
+    rng = random.Random(230077)
+
+    def _add_oriented_block(cx, cy, cz, sx, sy, sz, rot_z, mat_idx):
+        ret = bmesh.ops.create_cube(bm_kerb, size=1.0)
+        cr, sr = math.cos(rot_z), math.sin(rot_z)
+        faces = set()
+        for v in ret["verts"]:
+            lx, ly, lz = v.co.x * sx, v.co.y * sy, v.co.z * sz
+            v.co.x = cx + lx * cr - ly * sr
+            v.co.y = cy + lx * sr + ly * cr
+            v.co.z = cz + lz
+            for f in v.link_faces:
+                faces.add(f)
+        for f in faces:
+            f.material_index = mat_idx
+
+    kerb_w = 0.22
+    chan_w = 0.24
+    kerb_count = 0
+
+    for poly in _iter_polys(roads_geom):
+        rings = [poly.exterior] + list(poly.interiors)
+        for ring in rings:
+            line = LineString(ring.coords)
+            if line.distance(focus_pt) > detail_radius:
+                continue
+            L = line.length
+            if L < 2.0:
+                continue
+            # Ensure outward normal points FROM cobble carriageway TOWARD York-stone footway!
+            # Exterior ring in Shapely can be CW or CCW -> check area sign
+            coords = list(ring.coords)
+            area2 = sum(
+                coords[i][0] * coords[(i + 1) % len(coords)][1]
+                - coords[(i + 1) % len(coords)][0] * coords[i][1]
+                for i in range(len(coords) - 1)
+            )
+            # For CCW exterior, outward normal is (ty, -tx); for CW exterior (or CCW hole), (-ty, tx)
+            out_sign = 1.0 if area2 > 0 else -1.0
+            if ring is not poly.exterior:
+                out_sign = -out_sign
+
+            # Walk ring in ~0.95 m real dressed granite kerb-block increments
+            step = 0.95
+            n_seg = max(3, int(round(L / step)))
+            seg_len = L / n_seg
+            for i in range(n_seg):
+                s0 = i * seg_len
+                s1 = (i + 1) * seg_len
+                sm = 0.5 * (s0 + s1)
+                pm = line.interpolate(sm)
+                if pm.distance(focus_pt) > detail_radius:
+                    continue
+                if walbrook_cutout is not None and walbrook_cutout.buffer(0.45).contains(pm):
+                    continue
+                p0 = line.interpolate(s0)
+                p1 = line.interpolate(s1)
+                dx, dy = float(p1.x - p0.x), float(p1.y - p0.y)
+                elen = math.hypot(dx, dy)
+                if elen < 0.25:
+                    continue
+                tx, ty = dx / elen, dy / elen
+                nx, ny = out_sign * ty, -out_sign * tx  # points outward onto York-stone footway
+                rot_z = math.atan2(ty, tx)
+                mx, my = float(pm.x), float(pm.y)
+
+                # Individual dressed granite kerb block (slight +/-3 mm hand-laid variation + 12 mm joint gap!)
+                dz_j = rng.uniform(-0.003, 0.003)
+                kx = mx + nx * (kerb_w * 0.50)
+                ky = my + ny * (kerb_w * 0.50)
+                _add_oriented_block(kx, ky, 0.014 + dz_j, elen - 0.012, kerb_w, 0.044, rot_z, mat_idx=0)
+
+                # Recessed 3D granite drainage dish channel sitting right along the carriageway edge!
+                cx_ch = mx - nx * (chan_w * 0.48)
+                cy_ch = my - ny * (chan_w * 0.48)
+                # Periodic flush cast-iron gully grate every ~14 m along drainage channel
+                if i % 15 == 5:
+                    _add_oriented_block(cx_ch, cy_ch, 0.004, min(0.44, elen - 0.02), chan_w * 0.86, 0.016, rot_z, mat_idx=2)
+                else:
+                    _add_oriented_block(cx_ch, cy_ch, 0.001 + dz_j * 0.5, elen - 0.010, chan_w, 0.016, rot_z, mat_idx=1)
+                kerb_count += 1
+
+    if kerb_count > 0:
+        bmesh.ops.recalc_face_normals(bm_kerb, faces=bm_kerb.faces)
+        mesh = bpy.data.meshes.new("Street_GraniteKerbsAndChannels")
+        bm_kerb.to_mesh(mesh)
+        bm_kerb.free()
+        mesh.materials.append(mats.granite_kerb)
+        mesh.materials.append(mats.drainage_stone)
+        mesh.materials.append(mats.cast_iron_grate)
+        obj = bpy.data.objects.new("Street_GraniteKerbsAndChannels", mesh)
+        link_obj(obj, coll)
+    else:
+        bm_kerb.free()
+
+
 def build_streets(
     osm: OsmData,
     mats: MaterialPalette,
     landmark_footprints: list[Polygon] | None = None,
     clip: str = "A",
 ) -> tuple[bpy.types.Collection, LineString | None]:
-    """Build the kerbless 2300 ground plane, granite-sett ribbons, drainage borders,
-    and (for Clip A) the recessed 3D daylit Walbrook stone channel."""
+    """Build the kerbless 2300 ground plane, granite-sett ribbons, smooth 3D granite kerbs &
+    recessed drainage channels, and (for Clip A) the recessed 3D daylit Walbrook stone channel."""
     coll = get_collection("Streets")
     clip_u = clip.upper()
 
     if clip_u == "A":
         walbrook_line: LineString | None = LineString(WALBROOK_POINTS)
-        # Cut the recessed channel cleanly out of the flat ground & granite setts (no z-fighting!)
         walbrook_cutout = walbrook_line.buffer(0.55, cap_style=2, join_style=2)
         ground_poly = box(-700.0, -420.0, 820.0, 480.0).difference(walbrook_cutout)
         clip_zone = box(-420.0, -260.0, 380.0, 260.0)
+        focus_pt = Point(-8.0, 8.0)
+    elif clip_u == "B":
+        walbrook_line = None
+        walbrook_cutout = None
+        ground_poly = box(-1180.0, -380.0, 120.0, 460.0)
+        clip_zone = box(-960.0, -200.0, -100.0, 340.0)
+        focus_pt = Point(-310.0, 76.0)
     else:
         walbrook_line = None
         walbrook_cutout = None
         ground_poly = box(-1180.0, -380.0, 120.0, 460.0)
         clip_zone = box(-960.0, -200.0, -100.0, 340.0)
+        focus_pt = Point(-575.0, 108.0)
 
     # 1. Broad pale York-stone pedestrian ground covering the scene bbox
     for idx, poly in enumerate(_iter_polys(ground_poly)):
@@ -242,36 +359,40 @@ def build_streets(
         if not st.line.intersects(clip_zone):
             continue
         half_w = max(2.2, min(4.8, st.width * 0.36))
-        road_buffers.append(st.line.buffer(half_w, cap_style=1, join_style=1))
+        road_buffers.append(st.line.buffer(half_w, cap_style=1, join_style=1, quad_segs=10))
 
     if road_buffers:
         roads_union = unary_union(road_buffers).intersection(clip_zone)
 
         # Keep at least 2.0m of clear York-stone footway around all above-ground buildings
         bldg_polys = [
-            b.polygon.buffer(2.0, join_style=2)
+            b.polygon.buffer(2.0, join_style=1, quad_segs=8)
             for b in osm.buildings
             if is_above_ground(b) and b.polygon.intersects(clip_zone)
         ]
         if landmark_footprints:
-            bldg_polys.extend(p.buffer(2.2, join_style=2) for p in landmark_footprints)
+            bldg_polys.extend(p.buffer(2.2, join_style=1, quad_segs=8) for p in landmark_footprints)
 
         # Also keep granite setts comfortably clear of the Walbrook coping in Clip A
         if walbrook_line is not None:
-            bldg_polys.append(walbrook_line.buffer(1.45, cap_style=2, join_style=2))
+            bldg_polys.append(walbrook_line.buffer(1.45, cap_style=2, join_style=1))
 
         bldg_union = unary_union(bldg_polys)
-        roads_clean = roads_union.difference(bldg_union).simplify(0.25, preserve_topology=True)
+        # Smooth morphological opening + closing eliminates jagged polygon spikes & creates real curved street junctions!
+        roads_clean = (
+            roads_union.difference(bldg_union)
+            .buffer(-0.42, join_style=1, quad_segs=8)
+            .buffer(0.42, join_style=1, quad_segs=8)
+            .simplify(0.06, preserve_topology=True)
+        )
 
-        # Subtle dark-stone drainage channel border around the level granite setts
-        drain_border = roads_clean.buffer(0.28, join_style=2).difference(roads_clean)
-        if walbrook_cutout is not None:
-            drain_border = drain_border.difference(walbrook_cutout)
-        for idx, poly in enumerate(_iter_polys(drain_border)):
-            add_polygon_surface(f"Street_DrainChannel_{idx}", poly, z=0.005, material=mats.drainage_stone, collection=coll)
+        # Real 3D dressed granite kerb stones & recessed drainage dish channels along visible street junctions
+        _build_kerbs_and_channels(roads_clean, focus_pt, walbrook_cutout, mats, coll, detail_radius=135.0)
 
-        for idx, poly in enumerate(_iter_polys(roads_clean)):
-            add_polygon_surface(f"Street_GraniteSetts_{idx}", poly, z=0.010, material=mats.granite_setts, collection=coll)
+        # Flush granite-sett carriageway slightly inset inside the 3D drainage channel (zero jagged z-overlap!)
+        roads_inset = roads_clean.buffer(-0.18, join_style=1, quad_segs=8)
+        for idx, poly in enumerate(_iter_polys(roads_inset)):
+            add_polygon_surface(f"Street_GraniteSetts_{idx}", poly, z=0.008, material=mats.granite_setts, collection=coll)
 
     # 3. Recessed 3D daylit Walbrook rill with running water & pedestrian footbridges (Clip A only)
     if walbrook_line is not None:

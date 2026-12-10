@@ -154,7 +154,14 @@ def _add_world_weathering_chain(
         nt.links.new(cur_col, mix_rep.inputs["A"])
         cur_col = mix_rep.outputs["Result"]
 
-    # 2. Rain-bleached sugary patches (exposed surfaces) & macro mottled stone variation
+    # 2. Geometry-driven rain-washed bleaching (strongest on exposed upward/open faces, AO > 0.72)
+    ao_shared = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao_shared.samples = 4
+    ao_shared.inputs["Distance"].default_value = ao_distance
+
+    sep_n = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geom.outputs["Normal"], sep_n.inputs["Vector"])
+
     if bleach_rgb is not None and bleach_strength > 0.0:
         b_noise = nt.nodes.new("ShaderNodeTexNoise")
         b_noise.inputs["Scale"].default_value = 0.14
@@ -162,95 +169,155 @@ def _add_world_weathering_chain(
         b_noise.inputs["Roughness"].default_value = 0.65
         nt.links.new(pos_out, b_noise.inputs["Vector"])
 
+        # Exposure mask: open sky-exposed stone (AO > 0.68) and non-underside normals rain-bleach bright white
+        ao_exp = nt.nodes.new("ShaderNodeMapRange")
+        ao_exp.clamp = True
+        ao_exp.inputs["From Min"].default_value = 0.62
+        ao_exp.inputs["From Max"].default_value = 0.94
+        ao_exp.inputs["To Min"].default_value = 0.0
+        ao_exp.inputs["To Max"].default_value = 1.0
+        nt.links.new(ao_shared.outputs["AO"], ao_exp.inputs["Value"])
+
+        up_exp = nt.nodes.new("ShaderNodeMapRange")
+        up_exp.clamp = True
+        up_exp.inputs["From Min"].default_value = -0.25
+        up_exp.inputs["From Max"].default_value = 0.45
+        up_exp.inputs["To Min"].default_value = 0.0
+        up_exp.inputs["To Max"].default_value = 1.0
+        nt.links.new(sep_n.outputs["Z"], up_exp.inputs["Value"])
+
+        exp_mul = nt.nodes.new("ShaderNodeMath")
+        exp_mul.operation = "MULTIPLY"
+        nt.links.new(ao_exp.outputs["Result"], exp_mul.inputs[0])
+        nt.links.new(up_exp.outputs["Result"], exp_mul.inputs[1])
+
         b_fac = nt.nodes.new("ShaderNodeMapRange")
         b_fac.clamp = True
-        b_fac.inputs["From Min"].default_value = 0.46
-        b_fac.inputs["From Max"].default_value = 0.66
-        b_fac.inputs["To Min"].default_value = 0.0
+        b_fac.inputs["From Min"].default_value = 0.36
+        b_fac.inputs["From Max"].default_value = 0.68
+        b_fac.inputs["To Min"].default_value = 0.25 * bleach_strength
         b_fac.inputs["To Max"].default_value = bleach_strength
         nt.links.new(b_noise.outputs["Fac"], b_fac.inputs["Value"])
+
+        b_geom = nt.nodes.new("ShaderNodeMath")
+        b_geom.operation = "MULTIPLY"
+        b_geom.use_clamp = True
+        nt.links.new(b_fac.outputs["Result"], b_geom.inputs[0])
+        nt.links.new(exp_mul.outputs["Value"], b_geom.inputs[1])
 
         mix_b = nt.nodes.new("ShaderNodeMix")
         mix_b.data_type = "RGBA"
         mix_b.inputs["B"].default_value = (*bleach_rgb, 1.0)
-        nt.links.new(b_fac.outputs["Result"], mix_b.inputs["Factor"])
+        nt.links.new(b_geom.outputs["Value"], mix_b.inputs["Factor"])
         nt.links.new(cur_col, mix_b.inputs["A"])
         cur_col = mix_b.outputs["Result"]
 
-    # 3. Vertical soot/rain-drip streaks (two-scale vertical noise tuned to Blender Perlin [0.35..0.68] range)
+    # 3. Geometry-driven runoff streaks (strongest pouring down from sheltered projections & ledges, NOT flat tiled noise!)
     if streak_strength > 0.0:
-        # Broad rain-wash / soot-drip bands across masonry facades
         s_map = nt.nodes.new("ShaderNodeMapping")
-        s_map.inputs["Scale"].default_value = (0.75, 0.75, 0.075)
+        s_map.inputs["Scale"].default_value = (0.68, 0.68, 0.055)
         nt.links.new(pos_out, s_map.inputs["Vector"])
         s_noise = nt.nodes.new("ShaderNodeTexNoise")
-        s_noise.inputs["Scale"].default_value = 2.4
+        s_noise.inputs["Scale"].default_value = 2.1
         s_noise.inputs["Detail"].default_value = 8.0
-        s_noise.inputs["Roughness"].default_value = 0.68
+        s_noise.inputs["Roughness"].default_value = 0.70
         nt.links.new(s_map.outputs["Vector"], s_noise.inputs["Vector"])
 
-        # Fine sharp runoff streaks (under sills, ledges & rustication channels)
         f_map = nt.nodes.new("ShaderNodeMapping")
-        f_map.inputs["Scale"].default_value = (1.85, 1.85, 0.14)
+        f_map.inputs["Scale"].default_value = (2.2, 2.2, 0.11)
         nt.links.new(pos_out, f_map.inputs["Vector"])
         f_noise = nt.nodes.new("ShaderNodeTexNoise")
-        f_noise.inputs["Scale"].default_value = 3.2
+        f_noise.inputs["Scale"].default_value = 2.8
         f_noise.inputs["Detail"].default_value = 7.0
-        f_noise.inputs["Roughness"].default_value = 0.70
+        f_noise.inputs["Roughness"].default_value = 0.72
         nt.links.new(f_map.outputs["Vector"], f_noise.inputs["Vector"])
 
-        # Combine broad & fine streaks
         s_comb = nt.nodes.new("ShaderNodeMix")
         s_comb.data_type = "FLOAT"
-        s_comb.inputs["Factor"].default_value = 0.42
+        s_comb.inputs["Factor"].default_value = 0.45
         nt.links.new(s_noise.outputs["Fac"], s_comb.inputs["A"])
         nt.links.new(f_noise.outputs["Fac"], s_comb.inputs["B"])
 
+        # Modulate drip streaks by proximity to ledges/recesses (1 - AO) so drips originate under projections
+        ao_drip = nt.nodes.new("ShaderNodeMapRange")
+        ao_drip.clamp = True
+        ao_drip.inputs["From Min"].default_value = 0.30
+        ao_drip.inputs["From Max"].default_value = 0.96
+        ao_drip.inputs["To Min"].default_value = 1.0
+        ao_drip.inputs["To Max"].default_value = 0.22
+        nt.links.new(ao_shared.outputs["AO"], ao_drip.inputs["Value"])
+
         s_fac = nt.nodes.new("ShaderNodeMapRange")
         s_fac.clamp = True
-        s_fac.inputs["From Min"].default_value = 0.45
-        s_fac.inputs["From Max"].default_value = 0.61
+        s_fac.inputs["From Min"].default_value = 0.48
+        s_fac.inputs["From Max"].default_value = 0.64
         s_fac.inputs["To Min"].default_value = 0.0
         s_fac.inputs["To Max"].default_value = streak_strength
         nt.links.new(s_comb.outputs["Result"], s_fac.inputs["Value"])
 
+        s_mod = nt.nodes.new("ShaderNodeMath")
+        s_mod.operation = "MULTIPLY"
+        s_mod.use_clamp = True
+        nt.links.new(s_fac.outputs["Result"], s_mod.inputs[0])
+        nt.links.new(ao_drip.outputs["Result"], s_mod.inputs[1])
+
         mix_s = nt.nodes.new("ShaderNodeMix")
         mix_s.data_type = "RGBA"
         mix_s.inputs["B"].default_value = (*soot_rgb, 1.0)
-        nt.links.new(s_fac.outputs["Result"], mix_s.inputs["Factor"])
+        nt.links.new(s_mod.outputs["Value"], mix_s.inputs["Factor"])
         nt.links.new(cur_col, mix_s.inputs["A"])
         cur_col = mix_s.outputs["Result"]
 
-    # 4. Ambient Occlusion soot in sheltered recesses, under cornices, ledges, capitals & porticoes
+    # 4. Deep sheltered carbon-soot crust under cornices, sills, soffits & recesses (AO + underside normal!)
+    cur_rough = rough_out
     if ao_soot_strength > 0.0:
-        ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-        ao.samples = 8
-        ao.inputs["Distance"].default_value = ao_distance
-
         ao_inv = nt.nodes.new("ShaderNodeMapRange")
         ao_inv.clamp = True
         ao_inv.inputs["From Min"].default_value = 0.22
-        ao_inv.inputs["From Max"].default_value = 0.90
+        ao_inv.inputs["From Max"].default_value = 0.88
         ao_inv.inputs["To Min"].default_value = ao_soot_strength
         ao_inv.inputs["To Max"].default_value = 0.0
-        nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
+        nt.links.new(ao_shared.outputs["AO"], ao_inv.inputs["Value"])
+
+        # Downward-facing sheltered undersides (Normal.Z < -0.15) accumulate thick black London soot crust
+        under_fac = nt.nodes.new("ShaderNodeMapRange")
+        under_fac.clamp = True
+        under_fac.inputs["From Min"].default_value = -0.75
+        under_fac.inputs["From Max"].default_value = -0.10
+        under_fac.inputs["To Min"].default_value = min(0.88, ao_soot_strength * 1.15)
+        under_fac.inputs["To Max"].default_value = 0.0
+        nt.links.new(sep_n.outputs["Z"], under_fac.inputs["Value"])
+
+        soot_tot = nt.nodes.new("ShaderNodeMath")
+        soot_tot.operation = "MAXIMUM"
+        soot_tot.use_clamp = True
+        nt.links.new(ao_inv.outputs["Result"], soot_tot.inputs[0])
+        nt.links.new(under_fac.outputs["Result"], soot_tot.inputs[1])
 
         mix_ao = nt.nodes.new("ShaderNodeMix")
         mix_ao.data_type = "RGBA"
         mix_ao.inputs["B"].default_value = (*soot_rgb, 1.0)
-        nt.links.new(ao_inv.outputs["Result"], mix_ao.inputs["Factor"])
+        nt.links.new(soot_tot.outputs["Value"], mix_ao.inputs["Factor"])
         nt.links.new(cur_col, mix_ao.inputs["A"])
         cur_col = mix_ao.outputs["Result"]
 
-    # 5. Ground-level splash grime (world Z = 0..base_grime_height)
-    cur_rough = rough_out
+        # Soot crust is rougher/chalkier than rain-washed smooth limestone!
+        r_soot = nt.nodes.new("ShaderNodeMath")
+        r_soot.operation = "MULTIPLY_ADD"
+        r_soot.use_clamp = True
+        r_soot.inputs[1].default_value = 0.22
+        nt.links.new(soot_tot.outputs["Value"], r_soot.inputs[0])
+        nt.links.new(cur_rough, r_soot.inputs[2])
+        cur_rough = r_soot.outputs["Value"]
+
+    # 5. Pavement-level splash grime + damp green algae low down (world Z = 0..base_grime_height)
     if base_grime_strength > 0.0:
         sep_z = nt.nodes.new("ShaderNodeSeparateXYZ")
         nt.links.new(pos_out, sep_z.inputs["Vector"])
 
         g_noise = nt.nodes.new("ShaderNodeTexNoise")
-        g_noise.inputs["Scale"].default_value = 1.4
-        g_noise.inputs["Detail"].default_value = 5.0
+        g_noise.inputs["Scale"].default_value = 1.6
+        g_noise.inputs["Detail"].default_value = 6.0
         nt.links.new(pos_out, g_noise.inputs["Vector"])
 
         z_pert = nt.nodes.new("ShaderNodeMath")
@@ -258,13 +325,13 @@ def _add_world_weathering_chain(
         nt.links.new(sep_z.outputs["Z"], z_pert.inputs[0])
         n_scale = nt.nodes.new("ShaderNodeMath")
         n_scale.operation = "MULTIPLY"
-        n_scale.inputs[1].default_value = 0.85
+        n_scale.inputs[1].default_value = 0.72
         nt.links.new(g_noise.outputs["Fac"], n_scale.inputs[0])
         nt.links.new(n_scale.outputs["Value"], z_pert.inputs[1])
 
         g_fac = nt.nodes.new("ShaderNodeMapRange")
         g_fac.clamp = True
-        g_fac.inputs["From Min"].default_value = 0.15
+        g_fac.inputs["From Min"].default_value = 0.10
         g_fac.inputs["From Max"].default_value = base_grime_height
         g_fac.inputs["To Min"].default_value = base_grime_strength
         g_fac.inputs["To Max"].default_value = 0.0
@@ -272,24 +339,135 @@ def _add_world_weathering_chain(
 
         mix_g = nt.nodes.new("ShaderNodeMix")
         mix_g.data_type = "RGBA"
-        mix_g.inputs["B"].default_value = (0.11, 0.105, 0.095, 1.0)
+        mix_g.inputs["B"].default_value = (0.085, 0.082, 0.074, 1.0)
         nt.links.new(g_fac.outputs["Result"], mix_g.inputs["Factor"])
         nt.links.new(cur_col, mix_g.inputs["A"])
         cur_col = mix_g.outputs["Result"]
 
-        # Slightly raise roughness in grimy lower band
-        r_add = nt.nodes.new("ShaderNodeMath")
-        r_add.operation = "ADD"
-        r_add.use_clamp = True
-        nt.links.new(rough_out, r_add.inputs[0])
-        r_boost = nt.nodes.new("ShaderNodeMath")
-        r_boost.operation = "MULTIPLY"
-        r_boost.inputs[1].default_value = 0.18
-        nt.links.new(g_fac.outputs["Result"], r_boost.inputs[0])
-        nt.links.new(r_boost.outputs["Value"], r_add.inputs[1])
-        cur_rough = r_add.outputs["Value"]
+        # Subtle patchy damp green-olive algae hugging Z = 0..0.68 m in damp shaded wall bases
+        alg_z = nt.nodes.new("ShaderNodeMapRange")
+        alg_z.clamp = True
+        alg_z.inputs["From Min"].default_value = 0.04
+        alg_z.inputs["From Max"].default_value = 0.68
+        alg_z.inputs["To Min"].default_value = 0.42
+        alg_z.inputs["To Max"].default_value = 0.0
+        nt.links.new(z_pert.outputs["Value"], alg_z.inputs["Value"])
 
-    return cur_col, cur_rough
+        alg_n = nt.nodes.new("ShaderNodeMapRange")
+        alg_n.clamp = True
+        alg_n.inputs["From Min"].default_value = 0.50
+        alg_n.inputs["From Max"].default_value = 0.72
+        alg_n.inputs["To Min"].default_value = 0.0
+        alg_n.inputs["To Max"].default_value = 1.0
+        nt.links.new(g_noise.outputs["Fac"], alg_n.inputs["Value"])
+
+        alg_f = nt.nodes.new("ShaderNodeMath")
+        alg_f.operation = "MULTIPLY"
+        alg_f.use_clamp = True
+        nt.links.new(alg_z.outputs["Result"], alg_f.inputs[0])
+        nt.links.new(alg_n.outputs["Result"], alg_f.inputs[1])
+
+        mix_alg = nt.nodes.new("ShaderNodeMix")
+        mix_alg.data_type = "RGBA"
+        mix_alg.inputs["B"].default_value = (0.048, 0.088, 0.028, 1.0)
+        nt.links.new(alg_f.outputs["Value"], mix_alg.inputs["Factor"])
+        nt.links.new(cur_col, mix_alg.inputs["A"])
+        cur_col = mix_alg.outputs["Result"]
+
+        # Damp lower base band is slightly smoother (wet capillary rise) vs rough upper dirt
+        r_damp = nt.nodes.new("ShaderNodeMix")
+        r_damp.data_type = "FLOAT"
+        r_damp.inputs["B"].default_value = 0.50
+        nt.links.new(alg_f.outputs["Value"], r_damp.inputs["Factor"])
+        nt.links.new(cur_rough, r_damp.inputs["A"])
+        cur_rough = r_damp.outputs["Result"]
+
+    # 6. Macro roughness modulation across every masonry surface (breaks up flat uniform CG specular response!)
+    rm_noise = nt.nodes.new("ShaderNodeTexNoise")
+    rm_noise.inputs["Scale"].default_value = 0.32
+    rm_noise.inputs["Detail"].default_value = 5.0
+    rm_noise.inputs["Roughness"].default_value = 0.65
+    nt.links.new(pos_out, rm_noise.inputs["Vector"])
+
+    rm_range = nt.nodes.new("ShaderNodeMapRange")
+    rm_range.clamp = True
+    rm_range.inputs["From Min"].default_value = 0.30
+    rm_range.inputs["From Max"].default_value = 0.72
+    rm_range.inputs["To Min"].default_value = 0.76
+    rm_range.inputs["To Max"].default_value = 1.24
+    nt.links.new(rm_noise.outputs["Fac"], rm_range.inputs["Value"])
+
+    r_final = nt.nodes.new("ShaderNodeMath")
+    r_final.operation = "MULTIPLY"
+    r_final.use_clamp = True
+    nt.links.new(cur_rough, r_final.inputs[0])
+    nt.links.new(rm_range.outputs["Result"], r_final.inputs[1])
+
+    return cur_col, r_final.outputs["Value"]
+
+
+def _apply_bevel_and_edge_wear(
+    nt: bpy.types.NodeTree,
+    bsdf: bpy.types.Node,
+    col_out,
+    rough_out,
+    normal_out,
+    *,
+    bevel_radius: float = 0.032,
+    edge_wear_rgb: tuple[float, float, float] = (0.78, 0.76, 0.70),
+    edge_wear_strength: float = 0.24,
+    edge_rough: float = 0.90,
+) -> None:
+    """Round razor-sharp architectural 90-degree edges via Cycles Bevel normal and blend
+    chipped/worn pale arrises along geometric edges."""
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    bev = nt.nodes.new("ShaderNodeBevel")
+    bev.samples = 2
+    bev.inputs["Radius"].default_value = bevel_radius
+    if normal_out is not None:
+        nt.links.new(normal_out, bev.inputs["Normal"])
+
+    # Geometric edge mask = 1 - dot(BevelNormal, TrueNormal)
+    dot = nt.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    nt.links.new(bev.outputs["Normal"], dot.inputs[0])
+    nt.links.new(geom.outputs["Normal"], dot.inputs[1])
+
+    edge_f = nt.nodes.new("ShaderNodeMapRange")
+    edge_f.clamp = True
+    edge_f.inputs["From Min"].default_value = 0.996
+    edge_f.inputs["From Max"].default_value = 0.92
+    edge_f.inputs["To Min"].default_value = 0.0
+    edge_f.inputs["To Max"].default_value = edge_wear_strength
+    nt.links.new(dot.outputs["Value"], edge_f.inputs["Value"])
+
+    # Break edge wear organically with noise so arrises look chipped, not uniformly outlined
+    e_noise = nt.nodes.new("ShaderNodeTexNoise")
+    e_noise.inputs["Scale"].default_value = 5.5
+    e_noise.inputs["Detail"].default_value = 6.0
+    nt.links.new(geom.outputs["Position"], e_noise.inputs["Vector"])
+
+    edge_mod = nt.nodes.new("ShaderNodeMath")
+    edge_mod.operation = "MULTIPLY"
+    edge_mod.use_clamp = True
+    nt.links.new(edge_f.outputs["Result"], edge_mod.inputs[0])
+    nt.links.new(e_noise.outputs["Fac"], edge_mod.inputs[1])
+
+    col_w = nt.nodes.new("ShaderNodeMix")
+    col_w.data_type = "RGBA"
+    col_w.inputs["B"].default_value = (*edge_wear_rgb, 1.0)
+    nt.links.new(edge_mod.outputs["Value"], col_w.inputs["Factor"])
+    nt.links.new(col_out, col_w.inputs["A"])
+    nt.links.new(col_w.outputs["Result"], bsdf.inputs["Base Color"])
+
+    r_w = nt.nodes.new("ShaderNodeMix")
+    r_w.data_type = "FLOAT"
+    r_w.inputs["B"].default_value = edge_rough
+    nt.links.new(edge_mod.outputs["Value"], r_w.inputs["Factor"])
+    nt.links.new(rough_out, r_w.inputs["A"])
+    nt.links.new(r_w.outputs["Result"], bsdf.inputs["Roughness"])
+
+    nt.links.new(bev.outputs["Normal"], bsdf.inputs["Normal"])
 
 
 def make_pbr_weathered_material(
@@ -333,16 +511,100 @@ def make_pbr_weathered_material(
     r_mul.inputs[1].default_value = rough_mult
     nt.links.new(rough.outputs["Color"], r_mul.inputs[0])
 
-    # Layer London weathering
+    # Layer London weathering + bevelled rounded arrises
     w_col, w_rough = _add_world_weathering_chain(nt, col_out, r_mul.outputs["Value"], **weather_kw)
-    nt.links.new(w_col, bsdf.inputs["Base Color"])
-    nt.links.new(w_rough, bsdf.inputs["Roughness"])
 
-    # Normal map
     nm = nt.nodes.new("ShaderNodeNormalMap")
     nm.inputs["Strength"].default_value = normal_strength
     nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
-    nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    _apply_bevel_and_edge_wear(
+        nt, bsdf, w_col, w_rough, nm.outputs["Normal"],
+        bevel_radius=0.028,
+        edge_wear_rgb=(min(1.0, tint[0] * 0.92), min(1.0, tint[1] * 0.90), min(1.0, tint[2] * 0.85)),
+        edge_wear_strength=0.22,
+    )
+    return m
+
+
+def make_reclaimed_brick_pbr(name: str = "infill_reclaimed_brick_pbr") -> bpy.types.Material:
+    """London reclaimed brickwork with strong brick-to-brick colour & roughness variation, deeply
+    recessed lime-stained mortar, bevelled corners, sill/cornice soot, and damp base algae."""
+    paths = polyhaven_pbr_paths("brick_wall_001", res="1k")
+    m, nt, bsdf = _new_principled(name)
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (0.52, 0.52, 0.52)
+    nt.links.new(pos, mp.inputs["Vector"])
+    diff = _load_image_box(nt, paths["diff"], mp.outputs["Vector"], is_color=True)
+    rough = _load_image_box(nt, paths["rough"], mp.outputs["Vector"], is_color=False)
+    nor = _load_image_box(nt, paths["nor"], mp.outputs["Vector"], is_color=False)
+
+    # World-space per-brick colour variation (London stock yellow-ochre, russet red, smoky kiln dark!)
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep.inputs["Vector"])
+    sum_xy = nt.nodes.new("ShaderNodeMath"); sum_xy.operation = "ADD"
+    nt.links.new(sep.outputs["X"], sum_xy.inputs[0]); nt.links.new(sep.outputs["Y"], sum_xy.inputs[1])
+    comb = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(sum_xy.outputs["Value"], comb.inputs["X"])
+    nt.links.new(sep.outputs["Z"], comb.inputs["Y"])
+
+    b_var = nt.nodes.new("ShaderNodeTexBrick")
+    b_var.offset = 0.5
+    b_var.inputs["Scale"].default_value = 3.8
+    b_var.inputs["Mortar Size"].default_value = 0.028
+    b_var.inputs["Mortar Smooth"].default_value = 0.25
+    b_var.inputs["Brick Width"].default_value = 0.90
+    b_var.inputs["Row Height"].default_value = 0.30
+    b_var.inputs["Color1"].default_value = (0.48, 0.29, 0.21, 1.0)
+    b_var.inputs["Color2"].default_value = (0.88, 0.68, 0.50, 1.0)
+    b_var.inputs["Mortar"].default_value = (0.34, 0.32, 0.28, 1.0)
+    nt.links.new(comb.outputs["Vector"], b_var.inputs["Vector"])
+
+    # Multiply PBR brick detail by varied kiln brick tones
+    col_m = nt.nodes.new("ShaderNodeMix")
+    col_m.data_type = "RGBA"
+    col_m.blend_type = "MULTIPLY"
+    col_m.inputs["Factor"].default_value = 0.88
+    nt.links.new(diff.outputs["Color"], col_m.inputs["A"])
+    nt.links.new(b_var.outputs["Color"], col_m.inputs["B"])
+
+    r_mul = nt.nodes.new("ShaderNodeMath")
+    r_mul.operation = "MULTIPLY"
+    r_mul.use_clamp = True
+    r_mul.inputs[1].default_value = 1.05
+    nt.links.new(rough.outputs["Color"], r_mul.inputs[0])
+
+    w_col, w_rough = _add_world_weathering_chain(
+        nt, col_m.outputs["Result"], r_mul.outputs["Value"],
+        ao_distance=2.2,
+        ao_soot_strength=0.58,
+        soot_rgb=(0.045, 0.042, 0.038),
+        bleach_rgb=(0.65, 0.55, 0.45),
+        bleach_strength=0.14,
+        base_grime_height=1.7,
+        base_grime_strength=0.45,
+        streak_strength=0.34,
+    )
+
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 1.05
+    nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
+
+    # Recessed stained mortar bump
+    mbump = nt.nodes.new("ShaderNodeBump")
+    mbump.inputs["Strength"].default_value = 0.35
+    mbump.inputs["Distance"].default_value = 0.020
+    mbump.invert = True
+    nt.links.new(b_var.outputs["Fac"], mbump.inputs["Height"])
+    nt.links.new(nm.outputs["Normal"], mbump.inputs["Normal"])
+
+    _apply_bevel_and_edge_wear(
+        nt, bsdf, w_col, w_rough, mbump.outputs["Normal"],
+        bevel_radius=0.022, edge_wear_rgb=(0.56, 0.40, 0.30), edge_wear_strength=0.22,
+    )
     return m
 
 
@@ -429,7 +691,7 @@ def make_worn_paving_pbr(
 
     # AO darkening where paving meets walls/steps/plinths
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 1.6
     ao_fac = nt.nodes.new("ShaderNodeMapRange")
     ao_fac.clamp = True
@@ -672,7 +934,7 @@ def make_frieze_inscription_mat() -> bpy.types.Material:
 
     # Add subtle AO soot weathering over the inscription stone
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 1.6
     ao_fac = nt.nodes.new("ShaderNodeMapRange")
     ao_fac.clamp = True
@@ -711,27 +973,186 @@ def make_clock_mat(name: str, filename: str, bg_rgb, ring_rgb, hand_rgb) -> bpy.
     return m
 
 
-def make_architectural_glass(name: str, tint: tuple[float, float, float], rough: float = 0.06) -> bpy.types.Material:
-    """Realistic dark reflective architectural glazing (shows warm sky reflections + dark interior depth)."""
+def make_architectural_glass(
+    name: str,
+    tint: tuple[float, float, float],
+    rough: float = 0.035,
+    is_shopfront: bool = False,
+    has_blinds: bool = True,
+    interior_emission: float = 0.045,
+) -> bpy.types.Material:
+    """Photorealistic architectural window glazing:
+      - Strong physical dielectric Fresnel reflection of sky & opposite street at grazing angles
+      - Per-pane slight glass tilt variation (reflected clouds & buildings subtly step pane-to-pane!)
+      - Dark recessed interiors head-on: shaded blinds at random heights & subtle depth (never glowing cream!)."""
     m, nt, bsdf = _new_principled(name)
-    bsdf.inputs["Base Color"].default_value = (*tint, 1.0)
-    bsdf.inputs["Roughness"].default_value = rough
-    bsdf.inputs["Metallic"].default_value = 0.12
-    bsdf.inputs["IOR"].default_value = 1.52
-    bsdf.inputs["Coat Weight"].default_value = 0.65
-    bsdf.inputs["Coat Roughness"].default_value = 0.03
-
-    # Subtle glass pane wave warp (real architectural panes aren't laser-flat mirrors)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
-    n = nt.nodes.new("ShaderNodeTexNoise")
-    n.inputs["Scale"].default_value = 0.6
-    n.inputs["Detail"].default_value = 2.0
-    nt.links.new(geom.outputs["Position"], n.inputs["Vector"])
+    pos = geom.outputs["Position"]
+
+    # 1. Quantized per-window-bay & per-pane cells (Voronoi with Randomness=0 -> exact architectural grid!)
+    mp_pane = nt.nodes.new("ShaderNodeMapping")
+    mp_pane.inputs["Scale"].default_value = (0.72, 0.72, 0.48)
+    nt.links.new(pos, mp_pane.inputs["Vector"])
+    pane_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    pane_vor.inputs["Scale"].default_value = 1.0
+    pane_vor.inputs["Randomness"].default_value = 0.0
+    nt.links.new(mp_pane.outputs["Vector"], pane_vor.inputs["Vector"])
+
+    # Coarser room-bay cells (~3.4 m x 3.8 m) for blinds & interior depth variation
+    mp_room = nt.nodes.new("ShaderNodeMapping")
+    mp_room.inputs["Scale"].default_value = (0.30, 0.30, 0.26)
+    nt.links.new(pos, mp_room.inputs["Vector"])
+    room_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    room_vor.inputs["Scale"].default_value = 1.0
+    room_vor.inputs["Randomness"].default_value = 0.0
+    nt.links.new(mp_room.outputs["Vector"], room_vor.inputs["Vector"])
+
+    sep_r = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(room_vor.outputs["Color"], sep_r.inputs["Color"])
+
+    # Subtle interior architectural shadow depth (shelves/columns/ceiling bands behind the glass)
+    int_depth = nt.nodes.new("ShaderNodeTexNoise")
+    int_depth.inputs["Scale"].default_value = 1.4
+    int_depth.inputs["Detail"].default_value = 4.0
+    nt.links.new(pos, int_depth.inputs["Vector"])
+
+    # Height within each floor (~3.8 m) to draw roller blinds / Venetian shades to random per-bay heights
+    sep_p = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep_p.inputs["Vector"])
+    mod_z = nt.nodes.new("ShaderNodeMath")
+    mod_z.operation = "WRAP"
+    mod_z.inputs[1].default_value = 0.0
+    mod_z.inputs[2].default_value = 3.8
+    nt.links.new(sep_p.outputs["Z"], mod_z.inputs[0])
+    fz = nt.nodes.new("ShaderNodeMath")
+    fz.operation = "DIVIDE"
+    fz.inputs[1].default_value = 3.8
+    nt.links.new(mod_z.outputs["Value"], fz.inputs[0])
+
+    # Blind covers upper part of window where fz > blind_cutoff (random per room; disabled on church windows)
+    blind_cut = nt.nodes.new("ShaderNodeMapRange")
+    blind_cut.clamp = False
+    blind_cut.inputs["From Min"].default_value = 0.0
+    blind_cut.inputs["From Max"].default_value = 1.0
+    blind_cut.inputs["To Min"].default_value = 0.45 if (has_blinds and not is_shopfront) else 2.0
+    blind_cut.inputs["To Max"].default_value = 1.25 if (has_blinds and not is_shopfront) else 2.0
+    nt.links.new(sep_r.outputs["Red"], blind_cut.inputs["Value"])
+
+    is_blind = nt.nodes.new("ShaderNodeMath")
+    is_blind.operation = "GREATER_THAN"
+    nt.links.new(fz.outputs["Value"], is_blind.inputs[0])
+    nt.links.new(blind_cut.outputs["Result"], is_blind.inputs[1])
+
+    # Interior wall/room depth colour behind glass (kept realistically dark in bright outdoor daylight!)
+    room_col = nt.nodes.new("ShaderNodeMix")
+    room_col.data_type = "RGBA"
+    room_col.inputs["A"].default_value = (*tint, 1.0)
+    room_col.inputs["B"].default_value = (0.075, 0.064, 0.050, 1.0) if not is_shopfront else (0.115, 0.095, 0.072, 1.0)
+    nt.links.new(sep_r.outputs["Green"], room_col.inputs["Factor"])
+
+    # Modulate interior albedo with dark shadow depth so shopfronts read as recessed rooms, not flat cards
+    depth_mul = nt.nodes.new("ShaderNodeMix")
+    depth_mul.data_type = "RGBA"
+    depth_mul.blend_type = "MULTIPLY"
+    depth_mul.inputs["Factor"].default_value = 0.72
+    nt.links.new(room_col.outputs["Result"], depth_mul.inputs["A"])
+    nt.links.new(int_depth.outputs["Color"], depth_mul.inputs["B"])
+
+    # Shaded fabric roller blind visible behind upper glass pane (muted stone-grey, never bright white!)
+    with_blind = nt.nodes.new("ShaderNodeMix")
+    with_blind.data_type = "RGBA"
+    with_blind.inputs["B"].default_value = (0.20, 0.19, 0.175, 1.0)
+    nt.links.new(is_blind.outputs["Value"], with_blind.inputs["Factor"])
+    nt.links.new(depth_mul.outputs["Result"], with_blind.inputs["A"])
+    nt.links.new(with_blind.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Very subtle daylight interior light (head-on only, attenuated by 1 - Fresnel; zero on church glazing!)
+    fres = nt.nodes.new("ShaderNodeFresnel")
+    fres.inputs["IOR"].default_value = 1.54
+    one_m_f = nt.nodes.new("ShaderNodeMath")
+    one_m_f.operation = "SUBTRACT"
+    one_m_f.use_clamp = True
+    one_m_f.inputs[0].default_value = 1.0
+    nt.links.new(fres.outputs["Fac"], one_m_f.inputs[1])
+
+    lit_mask = nt.nodes.new("ShaderNodeMapRange")
+    lit_mask.clamp = True
+    lit_mask.inputs["From Min"].default_value = 0.65 if not is_shopfront else 0.42
+    lit_mask.inputs["From Max"].default_value = 0.92 if not is_shopfront else 0.84
+    lit_mask.inputs["To Min"].default_value = 0.0
+    lit_mask.inputs["To Max"].default_value = interior_emission
+    nt.links.new(sep_r.outputs["Blue"], lit_mask.inputs["Value"])
+
+    # Modulate faint shop/office light by interior depth noise so only patches of recessed ceiling glow subtly
+    em_n = nt.nodes.new("ShaderNodeMath")
+    em_n.operation = "MULTIPLY"
+    nt.links.new(lit_mask.outputs["Result"], em_n.inputs[0])
+    nt.links.new(int_depth.outputs["Fac"], em_n.inputs[1])
+
+    # Dim lit interior behind drawn blinds
+    blind_dim = nt.nodes.new("ShaderNodeMix")
+    blind_dim.data_type = "FLOAT"
+    blind_dim.inputs["A"].default_value = 1.0
+    blind_dim.inputs["B"].default_value = 0.20
+    nt.links.new(is_blind.outputs["Value"], blind_dim.inputs["Factor"])
+
+    em_s1 = nt.nodes.new("ShaderNodeMath")
+    em_s1.operation = "MULTIPLY"
+    nt.links.new(em_n.outputs["Value"], em_s1.inputs[0])
+    nt.links.new(blind_dim.outputs["Result"], em_s1.inputs[1])
+
+    em_final = nt.nodes.new("ShaderNodeMath")
+    em_final.operation = "MULTIPLY"
+    nt.links.new(em_s1.outputs["Value"], em_final.inputs[0])
+    nt.links.new(one_m_f.outputs["Value"], em_final.inputs[1])
+
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (1.0, 0.86, 0.66, 1.0)
+        nt.links.new(em_final.outputs["Value"], bsdf.inputs["Emission Strength"])
+
+    # Crisp glass reflection: zero metal (true Fresnel dielectric!), glossy coat reflecting sky & street!
+    bsdf.inputs["Metallic"].default_value = 0.0
+    bsdf.inputs["Roughness"].default_value = rough
+    bsdf.inputs["IOR"].default_value = 1.54
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.65
+    bsdf.inputs["Coat Weight"].default_value = 1.0
+    bsdf.inputs["Coat IOR"].default_value = 1.54
+    bsdf.inputs["Coat Roughness"].default_value = 0.015
+
+    # Per-pane micro-tilt + subtle float-glass pillow wave warp -> breaks CG mirror perfection!
+    tilt_off = nt.nodes.new("ShaderNodeVectorMath")
+    tilt_off.operation = "SUBTRACT"
+    tilt_off.inputs[1].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(pane_vor.outputs["Color"], tilt_off.inputs[0])
+
+    tilt_sc = nt.nodes.new("ShaderNodeVectorMath")
+    tilt_sc.operation = "SCALE"
+    tilt_sc.inputs["Scale"].default_value = 0.026
+    nt.links.new(tilt_off.outputs["Vector"], tilt_sc.inputs[0])
+
+    n_add = nt.nodes.new("ShaderNodeVectorMath")
+    n_add.operation = "ADD"
+    nt.links.new(geom.outputs["Normal"], n_add.inputs[0])
+    nt.links.new(tilt_sc.outputs["Vector"], n_add.inputs[1])
+
+    n_norm = nt.nodes.new("ShaderNodeVectorMath")
+    n_norm.operation = "NORMALIZE"
+    nt.links.new(n_add.outputs["Vector"], n_norm.inputs[0])
+
+    # Gentle roller-wave ripple on top of per-pane tilt
+    wave_n = nt.nodes.new("ShaderNodeTexNoise")
+    wave_n.inputs["Scale"].default_value = 0.85
+    wave_n.inputs["Detail"].default_value = 2.0
+    nt.links.new(pos, wave_n.inputs["Vector"])
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.015
-    bump.inputs["Distance"].default_value = 0.01
-    nt.links.new(n.outputs["Fac"], bump.inputs["Height"])
+    bump.inputs["Strength"].default_value = 0.022
+    bump.inputs["Distance"].default_value = 0.012
+    nt.links.new(wave_n.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(n_norm.outputs["Vector"], bump.inputs["Normal"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if "Coat Normal" in bsdf.inputs:
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Coat Normal"])
     return m
 
 
@@ -741,41 +1162,249 @@ def make_simple_weathered_metal(
     patina_rgb: tuple[float, float, float],
     rough: float = 0.45,
     metal: float = 0.72,
+    verdigris_mode: bool = False,
 ) -> bpy.types.Material:
-    """Weathered bronze, verdigris copper, or dark architectural ironwork with AO patina."""
+    """Weathered bronze, verdigris copper, or dark architectural ironwork with geometry-driven
+    recess darkening, upward-facing rain verdigris patina, worn bright high points, and roughness variation."""
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
     noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 1.8
-    noise.inputs["Detail"].default_value = 6.0
-    nt.links.new(geom.outputs["Position"], noise.inputs["Vector"])
+    noise.inputs["Scale"].default_value = 2.4
+    noise.inputs["Detail"].default_value = 7.0
+    noise.inputs["Roughness"].default_value = 0.68
+    nt.links.new(pos, noise.inputs["Vector"])
+
+    # Vertical patina drip noise
+    drip_mp = nt.nodes.new("ShaderNodeMapping")
+    drip_mp.inputs["Scale"].default_value = (3.2, 3.2, 0.45)
+    nt.links.new(pos, drip_mp.inputs["Vector"])
+    drip = nt.nodes.new("ShaderNodeTexNoise")
+    drip.inputs["Scale"].default_value = 2.6
+    drip.inputs["Detail"].default_value = 6.0
+    nt.links.new(drip_mp.outputs["Vector"], drip.inputs["Vector"])
 
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 1.2
+
+    sep_n = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geom.outputs["Normal"], sep_n.inputs["Vector"])
+
+    # Patina factor: for verdigris bronze, concentrate turquoise mineral crust on rain-caught upper faces & drips!
+    if verdigris_mode:
+        up_m = nt.nodes.new("ShaderNodeMapRange")
+        up_m.clamp = True
+        up_m.inputs["From Min"].default_value = -0.15
+        up_m.inputs["From Max"].default_value = 0.65
+        up_m.inputs["To Min"].default_value = 0.25
+        up_m.inputs["To Max"].default_value = 1.0
+        nt.links.new(sep_n.outputs["Z"], up_m.inputs["Value"])
+
+        p_blend = nt.nodes.new("ShaderNodeMix")
+        p_blend.data_type = "FLOAT"
+        p_blend.inputs["Factor"].default_value = 0.48
+        nt.links.new(noise.outputs["Fac"], p_blend.inputs["A"])
+        nt.links.new(drip.outputs["Fac"], p_blend.inputs["B"])
+
+        p_ramp = nt.nodes.new("ShaderNodeMapRange")
+        p_ramp.clamp = True
+        p_ramp.inputs["From Min"].default_value = 0.38
+        p_ramp.inputs["From Max"].default_value = 0.68
+        nt.links.new(p_blend.outputs["Result"], p_ramp.inputs["Value"])
+
+        patina_fac = nt.nodes.new("ShaderNodeMath")
+        patina_fac.operation = "MULTIPLY"
+        patina_fac.use_clamp = True
+        nt.links.new(p_ramp.outputs["Result"], patina_fac.inputs[0])
+        nt.links.new(up_m.outputs["Result"], patina_fac.inputs[1])
+        patina_out = patina_fac.outputs["Value"]
+    else:
+        patina_out = noise.outputs["Fac"]
 
     mix = nt.nodes.new("ShaderNodeMix")
     mix.data_type = "RGBA"
     mix.inputs["A"].default_value = (*rgb, 1.0)
     mix.inputs["B"].default_value = (*patina_rgb, 1.0)
-    nt.links.new(noise.outputs["Fac"], mix.inputs["Factor"])
+    nt.links.new(patina_out, mix.inputs["Factor"])
 
+    # Deep dark oxidized metal in sheltered recesses (AO)
     mix_ao = nt.nodes.new("ShaderNodeMix")
     mix_ao.data_type = "RGBA"
-    mix_ao.inputs["B"].default_value = (*(c * 0.45 for c in rgb), 1.0)
+    mix_ao.inputs["B"].default_value = (*(c * 0.28 for c in rgb), 1.0)
     inv = nt.nodes.new("ShaderNodeMapRange")
     inv.clamp = True
-    inv.inputs["From Min"].default_value = 0.25
-    inv.inputs["From Max"].default_value = 0.90
-    inv.inputs["To Min"].default_value = 0.55
+    inv.inputs["From Min"].default_value = 0.22
+    inv.inputs["From Max"].default_value = 0.88
+    inv.inputs["To Min"].default_value = 0.72
     inv.inputs["To Max"].default_value = 0.0
     nt.links.new(ao.outputs["AO"], inv.inputs["Value"])
     nt.links.new(inv.outputs["Result"], mix_ao.inputs["Factor"])
     nt.links.new(mix.outputs["Result"], mix_ao.inputs["A"])
-    nt.links.new(mix_ao.outputs["Result"], bsdf.inputs["Base Color"])
 
-    bsdf.inputs["Roughness"].default_value = rough
-    bsdf.inputs["Metallic"].default_value = metal
+    # Worn bright burnished high points via Cycles Bevel edge mask!
+    bev = nt.nodes.new("ShaderNodeBevel")
+    bev.samples = 2
+    bev.inputs["Radius"].default_value = 0.020
+    dot = nt.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    nt.links.new(bev.outputs["Normal"], dot.inputs[0])
+    nt.links.new(geom.outputs["Normal"], dot.inputs[1])
+    wear = nt.nodes.new("ShaderNodeMapRange")
+    wear.clamp = True
+    wear.inputs["From Min"].default_value = 0.994
+    wear.inputs["From Max"].default_value = 0.88
+    wear.inputs["To Min"].default_value = 0.0
+    wear.inputs["To Max"].default_value = 0.58 if verdigris_mode else 0.35
+    nt.links.new(dot.outputs["Value"], wear.inputs["Value"])
+
+    col_final = nt.nodes.new("ShaderNodeMix")
+    col_final.data_type = "RGBA"
+    col_final.inputs["B"].default_value = (0.44, 0.33, 0.18, 1.0) if verdigris_mode else (*(min(1.0, c * 1.45) for c in rgb), 1.0)
+    nt.links.new(wear.outputs["Result"], col_final.inputs["Factor"])
+    nt.links.new(mix_ao.outputs["Result"], col_final.inputs["A"])
+    nt.links.new(col_final.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Real copper-carbonate verdigris is MATTE mineral (low metallic, high roughness); worn high points are shiny metal!
+    if verdigris_mode:
+        m_mix = nt.nodes.new("ShaderNodeMix")
+        m_mix.data_type = "FLOAT"
+        m_mix.inputs["A"].default_value = metal
+        m_mix.inputs["B"].default_value = 0.08
+        nt.links.new(patina_out, m_mix.inputs["Factor"])
+        m_wear = nt.nodes.new("ShaderNodeMix")
+        m_wear.data_type = "FLOAT"
+        m_wear.inputs["B"].default_value = 0.94
+        nt.links.new(wear.outputs["Result"], m_wear.inputs["Factor"])
+        nt.links.new(m_mix.outputs["Result"], m_wear.inputs["A"])
+        nt.links.new(m_wear.outputs["Result"], bsdf.inputs["Metallic"])
+
+        r_mix = nt.nodes.new("ShaderNodeMix")
+        r_mix.data_type = "FLOAT"
+        r_mix.inputs["A"].default_value = rough
+        r_mix.inputs["B"].default_value = 0.82
+        nt.links.new(patina_out, r_mix.inputs["Factor"])
+        r_wear = nt.nodes.new("ShaderNodeMix")
+        r_wear.data_type = "FLOAT"
+        r_wear.inputs["B"].default_value = 0.24
+        nt.links.new(wear.outputs["Result"], r_wear.inputs["Factor"])
+        nt.links.new(r_mix.outputs["Result"], r_wear.inputs["A"])
+        nt.links.new(r_wear.outputs["Result"], bsdf.inputs["Roughness"])
+    else:
+        r_var = nt.nodes.new("ShaderNodeMapRange")
+        r_var.clamp = True
+        r_var.inputs["From Min"].default_value = 0.25
+        r_var.inputs["From Max"].default_value = 0.75
+        r_var.inputs["To Min"].default_value = max(0.18, rough - 0.14)
+        r_var.inputs["To Max"].default_value = min(0.90, rough + 0.16)
+        nt.links.new(noise.outputs["Fac"], r_var.inputs["Value"])
+        nt.links.new(r_var.outputs["Result"], bsdf.inputs["Roughness"])
+        bsdf.inputs["Metallic"].default_value = metal
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.16
+    bump.inputs["Distance"].default_value = 0.015
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bev.outputs["Normal"], bump.inputs["Normal"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_weathered_lead_dome_mat(name: str = "stpauls_lead_dome") -> bpy.types.Material:
+    """Authentic weathered London lead sheeting for St Paul's Dome: MATTE, chalky mottled
+    grey-white lead carbonate patina (NEVER glassy blue!), dark charcoal rain streaks along
+    standing seams, AO darkening under gallery ledges, and subtle hammered sheet undulation."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Broad chalky lead-carbonate mottling (pale silvery grey-white patches)
+    mottle = nt.nodes.new("ShaderNodeTexNoise")
+    mottle.inputs["Scale"].default_value = 0.26
+    mottle.inputs["Detail"].default_value = 7.0
+    mottle.inputs["Roughness"].default_value = 0.68
+    nt.links.new(pos, mottle.inputs["Vector"])
+
+    # Vertical rain-runoff streaks running down the dome ribs & standing seams
+    s_map = nt.nodes.new("ShaderNodeMapping")
+    s_map.inputs["Scale"].default_value = (1.15, 1.15, 0.10)
+    nt.links.new(pos, s_map.inputs["Vector"])
+    streaks = nt.nodes.new("ShaderNodeTexNoise")
+    streaks.inputs["Scale"].default_value = 2.8
+    streaks.inputs["Detail"].default_value = 8.0
+    streaks.inputs["Roughness"].default_value = 0.72
+    nt.links.new(s_map.outputs["Vector"], streaks.inputs["Vector"])
+
+    # Fine sheet oxidation grain
+    grain = nt.nodes.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 4.2
+    grain.inputs["Detail"].default_value = 6.0
+    nt.links.new(pos, grain.inputs["Vector"])
+
+    # Base chalky pale grey-white weathered lead (zero saturated blue!)
+    c_base = nt.nodes.new("ShaderNodeMix")
+    c_base.data_type = "RGBA"
+    c_base.inputs["A"].default_value = (0.32, 0.33, 0.33, 1.0)  # mid weathered lead grey
+    c_base.inputs["B"].default_value = (0.56, 0.57, 0.56, 1.0)  # chalky white lead carbonate bloom
+    m_ramp = nt.nodes.new("ShaderNodeMapRange")
+    m_ramp.clamp = True
+    m_ramp.inputs["From Min"].default_value = 0.32
+    m_ramp.inputs["From Max"].default_value = 0.70
+    nt.links.new(mottle.outputs["Fac"], m_ramp.inputs["Value"])
+    nt.links.new(m_ramp.outputs["Result"], c_base.inputs["Factor"])
+
+    # Dark vertical seam/runoff streaks
+    st_fac = nt.nodes.new("ShaderNodeMapRange")
+    st_fac.clamp = True
+    st_fac.inputs["From Min"].default_value = 0.48
+    st_fac.inputs["From Max"].default_value = 0.66
+    st_fac.inputs["To Min"].default_value = 0.0
+    st_fac.inputs["To Max"].default_value = 0.58
+    nt.links.new(streaks.outputs["Fac"], st_fac.inputs["Value"])
+
+    c_streak = nt.nodes.new("ShaderNodeMix")
+    c_streak.data_type = "RGBA"
+    c_streak.inputs["B"].default_value = (0.14, 0.145, 0.15, 1.0)
+    nt.links.new(st_fac.outputs["Result"], c_streak.inputs["Factor"])
+    nt.links.new(c_base.outputs["Result"], c_streak.inputs["A"])
+
+    # AO soot along standing-seam ribs and under Golden/Stone Gallery ledges
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 4
+    ao.inputs["Distance"].default_value = 2.4
+    ao_inv = nt.nodes.new("ShaderNodeMapRange")
+    ao_inv.clamp = True
+    ao_inv.inputs["From Min"].default_value = 0.25
+    ao_inv.inputs["From Max"].default_value = 0.92
+    ao_inv.inputs["To Min"].default_value = 0.62
+    ao_inv.inputs["To Max"].default_value = 0.0
+    nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
+
+    c_ao = nt.nodes.new("ShaderNodeMix")
+    c_ao.data_type = "RGBA"
+    c_ao.inputs["B"].default_value = (0.09, 0.095, 0.10, 1.0)
+    nt.links.new(ao_inv.outputs["Result"], c_ao.inputs["Factor"])
+    nt.links.new(c_streak.outputs["Result"], c_ao.inputs["A"])
+    nt.links.new(c_ao.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # MATTE lead carbonate patina: high roughness (0.72..0.92) & low metallic (0.14)
+    r_map = nt.nodes.new("ShaderNodeMapRange")
+    r_map.clamp = True
+    r_map.inputs["From Min"].default_value = 0.25
+    r_map.inputs["From Max"].default_value = 0.78
+    r_map.inputs["To Min"].default_value = 0.72
+    r_map.inputs["To Max"].default_value = 0.92
+    nt.links.new(grain.outputs["Fac"], r_map.inputs["Value"])
+    nt.links.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
+    bsdf.inputs["Metallic"].default_value = 0.14
+
+    # Subtle hand-dressed lead sheet waviness
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.18
+    bump.inputs["Distance"].default_value = 0.04
+    nt.links.new(mottle.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
@@ -863,7 +1492,7 @@ def make_churchyard_lawn_mat(name: str = "churchyard_lawn") -> bpy.types.Materia
 
     # Contact AO darkening around stone kerbs, picnic blankets, benches & tree trunks
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 1.4
     ao_inv = nt.nodes.new("ShaderNodeMapRange")
     ao_inv.clamp = True
@@ -997,6 +1626,7 @@ class MaterialPalette:
     portland_dark: bpy.types.Material
     portland_column: bpy.types.Material
     portland_sculpture: bpy.types.Material
+    portland_verdigris_plinth: bpy.types.Material
     stpauls_portland_wall: bpy.types.Material
     stpauls_portland_trim: bpy.types.Material
     royal_exchange_inscription: bpy.types.Material
@@ -1007,6 +1637,7 @@ class MaterialPalette:
     poultry_trim: bpy.types.Material
     york_stone: bpy.types.Material
     granite_setts: bpy.types.Material
+    granite_kerb: bpy.types.Material
     drainage_stone: bpy.types.Material
     roof_slate: bpy.types.Material
     roof_copper: bpy.types.Material
@@ -1020,6 +1651,7 @@ class MaterialPalette:
     dark_iron: bpy.types.Material
     cast_iron_grate: bpy.types.Material
     dark_glass: bpy.types.Material
+    cathedral_glass: bpy.types.Material
     shopfront_glass: bpy.types.Material
     solar_tile: bpy.types.Material
     timber_fins: bpy.types.Material
@@ -1188,6 +1820,67 @@ def make_york_stone_paving(name: str = "york_stone_paving") -> bpy.types.Materia
     nt.links.new(s_fac.outputs["Result"], mix_st.inputs["Factor"])
     nt.links.new(mix_macro.outputs["Result"], mix_st.inputs["A"])
 
+    # Fine hairline slab cracks (Voronoi Distance-to-Edge masked to ~18% of slabs!)
+    crack_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    crack_vor.feature = "DISTANCE_TO_EDGE"
+    crack_vor.inputs["Scale"].default_value = 0.82
+    nt.links.new(pos, crack_vor.inputs["Vector"])
+
+    crack_line = nt.nodes.new("ShaderNodeMapRange")
+    crack_line.clamp = True
+    crack_line.inputs["From Min"].default_value = 0.0
+    crack_line.inputs["From Max"].default_value = 0.011
+    crack_line.inputs["To Min"].default_value = 1.0
+    crack_line.inputs["To Max"].default_value = 0.0
+    nt.links.new(crack_vor.outputs["Distance"], crack_line.inputs["Value"])
+
+    crack_zone = nt.nodes.new("ShaderNodeMapRange")
+    crack_zone.clamp = True
+    crack_zone.inputs["From Min"].default_value = 0.62
+    crack_zone.inputs["From Max"].default_value = 0.76
+    nt.links.new(macro.outputs["Fac"], crack_zone.inputs["Value"])
+
+    crack_f = nt.nodes.new("ShaderNodeMath")
+    crack_f.operation = "MULTIPLY"
+    crack_f.use_clamp = True
+    nt.links.new(crack_line.outputs["Result"], crack_f.inputs[0])
+    nt.links.new(crack_zone.outputs["Result"], crack_f.inputs[1])
+
+    mix_crk = nt.nodes.new("ShaderNodeMix")
+    mix_crk.data_type = "RGBA"
+    mix_crk.inputs["B"].default_value = (0.08, 0.075, 0.070, 1.0)
+    nt.links.new(crack_f.outputs["Value"], mix_crk.inputs["Factor"])
+    nt.links.new(mix_st.outputs["Result"], mix_crk.inputs["A"])
+
+    # Subtle urban pavement micro-specks (flattened dark/pale gum & tar dots!)
+    gum_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    gum_vor.inputs["Scale"].default_value = 4.6
+    nt.links.new(pos, gum_vor.inputs["Vector"])
+    gum_dot = nt.nodes.new("ShaderNodeMapRange")
+    gum_dot.clamp = True
+    gum_dot.inputs["From Min"].default_value = 0.0
+    gum_dot.inputs["From Max"].default_value = 0.055
+    gum_dot.inputs["To Min"].default_value = 0.42
+    gum_dot.inputs["To Max"].default_value = 0.0
+    nt.links.new(gum_vor.outputs["Distance"], gum_dot.inputs["Value"])
+    # Sparse mask so only ~8% of cells have a tiny gum speck
+    gum_sp = nt.nodes.new("ShaderNodeMapRange")
+    gum_sp.clamp = True
+    gum_sp.inputs["From Min"].default_value = 0.88
+    gum_sp.inputs["From Max"].default_value = 0.96
+    nt.links.new(gum_vor.outputs["Color"], gum_sp.inputs["Value"])
+    gum_f = nt.nodes.new("ShaderNodeMath")
+    gum_f.operation = "MULTIPLY"
+    gum_f.use_clamp = True
+    nt.links.new(gum_dot.outputs["Result"], gum_f.inputs[0])
+    nt.links.new(gum_sp.outputs["Result"], gum_f.inputs[1])
+
+    mix_gum = nt.nodes.new("ShaderNodeMix")
+    mix_gum.data_type = "RGBA"
+    mix_gum.inputs["B"].default_value = (0.09, 0.088, 0.085, 1.0)
+    nt.links.new(gum_f.outputs["Value"], mix_gum.inputs["Factor"])
+    nt.links.new(mix_crk.outputs["Result"], mix_gum.inputs["A"])
+
     # Occasional subtle damp / spilt-water patches (darkened stone + low roughness specular reflection)
     damp_n = nt.nodes.new("ShaderNodeTexNoise")
     damp_n.inputs["Scale"].default_value = 0.22
@@ -1206,86 +1899,382 @@ def make_york_stone_paving(name: str = "york_stone_paving") -> bpy.types.Materia
     mix_damp = nt.nodes.new("ShaderNodeMix")
     mix_damp.data_type = "RGBA"
     mix_damp.blend_type = "MULTIPLY"
-    mix_damp.inputs["B"].default_value = (0.58, 0.58, 0.58, 1.0)
+    mix_damp.inputs["B"].default_value = (0.56, 0.56, 0.56, 1.0)
     nt.links.new(damp_mask.outputs["Result"], mix_damp.inputs["Factor"])
-    nt.links.new(mix_st.outputs["Result"], mix_damp.inputs["A"])
+    nt.links.new(mix_gum.outputs["Result"], mix_damp.inputs["A"])
 
-    # AO darkening where paving meets walls/plinths/planters
+    # Strong contact AO darkening under every wall, plinth, bollard, bench, bike & pedestrian!
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
-    ao.inputs["Distance"].default_value = 1.2
+    ao.samples = 4
+    ao.inputs["Distance"].default_value = 1.65
     ao_fac = nt.nodes.new("ShaderNodeMapRange")
     ao_fac.clamp = True
-    ao_fac.inputs["From Min"].default_value = 0.15
-    ao_fac.inputs["From Max"].default_value = 0.78
-    ao_fac.inputs["To Min"].default_value = 0.38
+    ao_fac.inputs["From Min"].default_value = 0.14
+    ao_fac.inputs["From Max"].default_value = 0.84
+    ao_fac.inputs["To Min"].default_value = 0.62
     ao_fac.inputs["To Max"].default_value = 0.0
     nt.links.new(ao.outputs["AO"], ao_fac.inputs["Value"])
 
     m_ao = nt.nodes.new("ShaderNodeMix")
     m_ao.data_type = "RGBA"
-    m_ao.inputs["B"].default_value = (0.16, 0.155, 0.145, 1.0)
+    m_ao.inputs["B"].default_value = (0.09, 0.088, 0.082, 1.0)
     nt.links.new(ao_fac.outputs["Result"], m_ao.inputs["Factor"])
     nt.links.new(mix_damp.outputs["Result"], m_ao.inputs["A"])
     nt.links.new(m_ao.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Roughness: worn sandstone sheen (0.54..0.84) dropping to glossy wet (0.09) on damp patches
+    # Roughness: pedestrian wear sheen (0.40..0.88) modulated by macro traffic paths, wet patches -> 0.08
     r_base = nt.nodes.new("ShaderNodeMapRange")
     r_base.clamp = True
-    r_base.inputs["From Min"].default_value = 0.20
+    r_base.inputs["From Min"].default_value = 0.18
     r_base.inputs["From Max"].default_value = 0.85
-    r_base.inputs["To Min"].default_value = 0.54
-    r_base.inputs["To Max"].default_value = 0.84
+    r_base.inputs["To Min"].default_value = 0.42
+    r_base.inputs["To Max"].default_value = 0.88
     nt.links.new(grain_rough.outputs["Color"], r_base.inputs["Value"])
 
     r_wet = nt.nodes.new("ShaderNodeMix")
     r_wet.data_type = "FLOAT"
-    r_wet.inputs["B"].default_value = 0.09
+    r_wet.inputs["B"].default_value = 0.08
     nt.links.new(damp_mask.outputs["Result"], r_wet.inputs["Factor"])
     nt.links.new(r_base.outputs["Result"], r_wet.inputs["A"])
     nt.links.new(r_wet.outputs["Result"], bsdf.inputs["Roughness"])
 
     coat_scale = nt.nodes.new("ShaderNodeMath")
     coat_scale.operation = "MULTIPLY"
-    coat_scale.inputs[1].default_value = 0.75
+    coat_scale.inputs[1].default_value = 0.78
     nt.links.new(damp_mask.outputs["Result"], coat_scale.inputs[0])
     nt.links.new(coat_scale.outputs["Value"], bsdf.inputs["Coat Weight"])
-    bsdf.inputs["Coat Roughness"].default_value = 0.04
+    bsdf.inputs["Coat Roughness"].default_value = 0.035
 
-    # Normal chain: fine sandstone micro-normal + riven surface undulation + recessed rectangular slab joints
+    # Camera-distance anti-moiré attenuation for fine slab joints & cracks past 26..72 m!
+    cam_d = nt.nodes.new("ShaderNodeCameraData")
+    near_w = nt.nodes.new("ShaderNodeMapRange")
+    near_w.clamp = True
+    near_w.inputs["From Min"].default_value = 26.0
+    near_w.inputs["From Max"].default_value = 72.0
+    near_w.inputs["To Min"].default_value = 1.0
+    near_w.inputs["To Max"].default_value = 0.15
+    nt.links.new(cam_d.outputs["View Z Depth"], near_w.inputs["Value"])
+
+    # Normal chain: fine sandstone micro-normal + riven surface + recessed joints + hairline cracks + per-slab step
     nm = nt.nodes.new("ShaderNodeNormalMap")
-    nm.inputs["Strength"].default_value = 0.42
+    nm.inputs["Strength"].default_value = 0.48
     nt.links.new(grain_nor.outputs["Color"], nm.inputs["Color"])
 
-    # Subtle per-slab unevenness & riven sandstone height bump
     riven = nt.nodes.new("ShaderNodeTexNoise")
     riven.inputs["Scale"].default_value = 1.8
     riven.inputs["Detail"].default_value = 5.0
     nt.links.new(pos, riven.inputs["Vector"])
 
-    # Combine slab tone (gives subtle per-slab step height!) + riven undulation
     slab_bw = nt.nodes.new("ShaderNodeRGBToBW")
     nt.links.new(slabs.outputs["Color"], slab_bw.inputs["Color"])
 
     bump_riven = nt.nodes.new("ShaderNodeBump")
-    bump_riven.inputs["Strength"].default_value = 0.22
-    bump_riven.inputs["Distance"].default_value = 0.015
+    bump_riven.inputs["Strength"].default_value = 0.26
+    bump_riven.inputs["Distance"].default_value = 0.018
     nt.links.new(riven.outputs["Fac"], bump_riven.inputs["Height"])
     nt.links.new(nm.outputs["Normal"], bump_riven.inputs["Normal"])
 
+    # Combine slab joint + hairline crack into recessed height channel, scaled by distance anti-moiré
+    jc_max = nt.nodes.new("ShaderNodeMath")
+    jc_max.operation = "MAXIMUM"
+    nt.links.new(slabs.outputs["Fac"], jc_max.inputs[0])
+    nt.links.new(crack_f.outputs["Value"], jc_max.inputs[1])
+
+    j_str = nt.nodes.new("ShaderNodeMath")
+    j_str.operation = "MULTIPLY"
+    j_str.inputs[1].default_value = 0.62
+    nt.links.new(near_w.outputs["Result"], j_str.inputs[0])
+
     bump_joint = nt.nodes.new("ShaderNodeBump")
-    bump_joint.inputs["Strength"].default_value = 0.46
-    bump_joint.inputs["Distance"].default_value = 0.020
+    bump_joint.inputs["Distance"].default_value = 0.025
     bump_joint.invert = True
-    nt.links.new(slabs.outputs["Fac"], bump_joint.inputs["Height"])
+    nt.links.new(j_str.outputs["Value"], bump_joint.inputs["Strength"])
+    nt.links.new(jc_max.outputs["Value"], bump_joint.inputs["Height"])
     nt.links.new(bump_riven.outputs["Normal"], bump_joint.inputs["Normal"])
 
     bump_step = nt.nodes.new("ShaderNodeBump")
-    bump_step.inputs["Strength"].default_value = 0.22
-    bump_step.inputs["Distance"].default_value = 0.010
+    bump_step.inputs["Strength"].default_value = 0.30
+    bump_step.inputs["Distance"].default_value = 0.014
     nt.links.new(slab_bw.outputs["Val"], bump_step.inputs["Height"])
     nt.links.new(bump_joint.outputs["Normal"], bump_step.inputs["Normal"])
     nt.links.new(bump_step.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_granite_setts_paving(name: str = "granite_setts") -> bpy.types.Material:
+    """Real London granite-sett carriageway: individually raised & sunk variegated granite setts
+    (warm pink-buff, Aberdeen cool grey, dark charcoal), deep dark damp sandy joints with subtle
+    kerbside moss/weed flecks, strong raking-sun sett relief, and distance-adaptive anti-moiré."""
+    paths = polyhaven_pbr_paths("concrete_wall_006", res="1k")
+    m, nt, bsdf = _new_principled(name)
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Distance anti-moiré factor (fades crisp sett joints smoothly past 16..52 m so distant streets NEVER shimmer!)
+    cam_d = nt.nodes.new("ShaderNodeCameraData")
+    near_w = nt.nodes.new("ShaderNodeMapRange")
+    near_w.clamp = True
+    near_w.inputs["From Min"].default_value = 16.0
+    near_w.inputs["From Max"].default_value = 52.0
+    near_w.inputs["To Min"].default_value = 1.0
+    near_w.inputs["To Max"].default_value = 0.0
+    nt.links.new(cam_d.outputs["View Z Depth"], near_w.inputs["Value"])
+
+    # Slight hand-laid organic row wobble
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep.inputs["Vector"])
+    comb_xy = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(sep.outputs["X"], comb_xy.inputs["X"])
+    nt.links.new(sep.outputs["Y"], comb_xy.inputs["Y"])
+
+    wob = nt.nodes.new("ShaderNodeTexNoise")
+    wob.inputs["Scale"].default_value = 1.25
+    wob.inputs["Detail"].default_value = 4.0
+    nt.links.new(pos, wob.inputs["Vector"])
+
+    wob_uv = nt.nodes.new("ShaderNodeMix")
+    wob_uv.data_type = "VECTOR"
+    wob_uv.inputs["Factor"].default_value = 0.048
+    nt.links.new(comb_xy.outputs["Vector"], wob_uv.inputs["A"])
+    nt.links.new(wob.outputs["Color"], wob_uv.inputs["B"])
+
+    # Smaller hand-laid London granite setts (~0.135 m x 0.088 m) with weathered dusty sandy joints
+    setts = nt.nodes.new("ShaderNodeTexBrick")
+    setts.offset = 0.5
+    setts.inputs["Scale"].default_value = 1.0
+    setts.inputs["Mortar Size"].default_value = 0.011
+    setts.inputs["Mortar Smooth"].default_value = 0.65  # soft worn rounded sett shoulders (never bathroom-tile grid!)
+    setts.inputs["Brick Width"].default_value = 0.135
+    setts.inputs["Row Height"].default_value = 0.088
+    setts.inputs["Color1"].default_value = (0.19, 0.185, 0.178, 1.0)  # worn dark charcoal/blue-grey Aberdeen granite
+    setts.inputs["Color2"].default_value = (0.37, 0.35, 0.325, 1.0)   # weathered warm buff-pink/silver granite
+    setts.inputs["Mortar"].default_value = (0.135, 0.130, 0.118, 1.0) # worn dusty sand-grit joints (not black gridlines!)
+    nt.links.new(wob_uv.outputs["Result"], setts.inputs["Vector"])
+
+    # Subtle kerbside / joint weed & moss green specks tucked right inside recessed joints!
+    weed_n = nt.nodes.new("ShaderNodeTexNoise")
+    weed_n.inputs["Scale"].default_value = 1.8
+    weed_n.inputs["Detail"].default_value = 6.0
+    nt.links.new(pos, weed_n.inputs["Vector"])
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 4
+    ao.inputs["Distance"].default_value = 1.5
+
+    # Weed mask = inside joint * near kerb/object (low AO) * patchy noise
+    ao_kerb = nt.nodes.new("ShaderNodeMapRange")
+    ao_kerb.clamp = True
+    ao_kerb.inputs["From Min"].default_value = 0.25
+    ao_kerb.inputs["From Max"].default_value = 0.85
+    ao_kerb.inputs["To Min"].default_value = 0.85
+    ao_kerb.inputs["To Max"].default_value = 0.08
+    nt.links.new(ao.outputs["AO"], ao_kerb.inputs["Value"])
+
+    w_patch = nt.nodes.new("ShaderNodeMapRange")
+    w_patch.clamp = True
+    w_patch.inputs["From Min"].default_value = 0.52
+    w_patch.inputs["From Max"].default_value = 0.68
+    nt.links.new(weed_n.outputs["Fac"], w_patch.inputs["Value"])
+
+    w_m1 = nt.nodes.new("ShaderNodeMath"); w_m1.operation = "MULTIPLY"
+    nt.links.new(setts.outputs["Fac"], w_m1.inputs[0]); nt.links.new(w_patch.outputs["Result"], w_m1.inputs[1])
+    w_m2 = nt.nodes.new("ShaderNodeMath"); w_m2.operation = "MULTIPLY"; w_m2.use_clamp = True
+    nt.links.new(w_m1.outputs["Value"], w_m2.inputs[0]); nt.links.new(ao_kerb.outputs["Result"], w_m2.inputs[1])
+
+    col_weed = nt.nodes.new("ShaderNodeMix")
+    col_weed.data_type = "RGBA"
+    col_weed.inputs["B"].default_value = (0.065, 0.115, 0.032, 1.0)
+    nt.links.new(w_m2.outputs["Value"], col_weed.inputs["Factor"])
+    nt.links.new(setts.outputs["Color"], col_weed.inputs["A"])
+
+    # Far anti-moiré filtered average sett colour (eliminates high-frequency aliasing in distance!)
+    macro = nt.nodes.new("ShaderNodeTexNoise")
+    macro.inputs["Scale"].default_value = 0.12
+    macro.inputs["Detail"].default_value = 6.0
+    nt.links.new(pos, macro.inputs["Vector"])
+
+    far_col = nt.nodes.new("ShaderNodeMix")
+    far_col.data_type = "RGBA"
+    far_col.inputs["A"].default_value = (0.21, 0.20, 0.185, 1.0)
+    far_col.inputs["B"].default_value = (0.30, 0.285, 0.26, 1.0)
+    nt.links.new(macro.outputs["Fac"], far_col.inputs["Factor"])
+
+    # Patchy urban road dust & wheel-track wear breaking up uniform cobble joint contrast
+    dust_fac = nt.nodes.new("ShaderNodeMapRange")
+    dust_fac.clamp = True
+    dust_fac.inputs["From Min"].default_value = 0.36
+    dust_fac.inputs["From Max"].default_value = 0.72
+    dust_fac.inputs["To Min"].default_value = 0.10
+    dust_fac.inputs["To Max"].default_value = 0.38
+    nt.links.new(macro.outputs["Fac"], dust_fac.inputs["Value"])
+
+    col_dust = nt.nodes.new("ShaderNodeMix")
+    col_dust.data_type = "RGBA"
+    nt.links.new(dust_fac.outputs["Result"], col_dust.inputs["Factor"])
+    nt.links.new(col_weed.outputs["Result"], col_dust.inputs["A"])
+    nt.links.new(far_col.outputs["Result"], col_dust.inputs["B"])
+
+    col_lod = nt.nodes.new("ShaderNodeMix")
+    col_lod.data_type = "RGBA"
+    nt.links.new(near_w.outputs["Result"], col_lod.inputs["Factor"])
+    nt.links.new(far_col.outputs["Result"], col_lod.inputs["A"])
+    nt.links.new(col_dust.outputs["Result"], col_lod.inputs["B"])
+
+    # Contact AO & urban traffic grime
+    ao_dark = nt.nodes.new("ShaderNodeMapRange")
+    ao_dark.clamp = True
+    ao_dark.inputs["From Min"].default_value = 0.18
+    ao_dark.inputs["From Max"].default_value = 0.86
+    ao_dark.inputs["To Min"].default_value = 0.56
+    ao_dark.inputs["To Max"].default_value = 0.0
+    nt.links.new(ao.outputs["AO"], ao_dark.inputs["Value"])
+
+    col_ao = nt.nodes.new("ShaderNodeMix")
+    col_ao.data_type = "RGBA"
+    col_ao.inputs["B"].default_value = (0.06, 0.058, 0.054, 1.0)
+    nt.links.new(ao_dark.outputs["Result"], col_ao.inputs["Factor"])
+    nt.links.new(col_lod.outputs["Result"], col_ao.inputs["A"])
+    nt.links.new(col_ao.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Polished worn granite crowns (0.36..0.54) vs rough gritty sandy joints (0.90)
+    r_sett = nt.nodes.new("ShaderNodeMix")
+    r_sett.data_type = "FLOAT"
+    r_sett.inputs["A"].default_value = 0.44
+    r_sett.inputs["B"].default_value = 0.90
+    nt.links.new(setts.outputs["Fac"], r_sett.inputs["Factor"])
+
+    r_mod = nt.nodes.new("ShaderNodeMapRange")
+    r_mod.clamp = True
+    r_mod.inputs["From Min"].default_value = 0.30
+    r_mod.inputs["From Max"].default_value = 0.72
+    r_mod.inputs["To Min"].default_value = 0.78
+    r_mod.inputs["To Max"].default_value = 1.18
+    nt.links.new(macro.outputs["Fac"], r_mod.inputs["Value"])
+
+    r_out = nt.nodes.new("ShaderNodeMath")
+    r_out.operation = "MULTIPLY"
+    r_out.use_clamp = True
+    nt.links.new(r_sett.outputs["Result"], r_out.inputs[0])
+    nt.links.new(r_mod.outputs["Result"], r_out.inputs[1])
+    nt.links.new(r_out.outputs["Value"], bsdf.inputs["Roughness"])
+
+    # Fine granite crystalline grain + bold individually raised/sunk sett relief (faded cleanly past 16..52 m!)
+    mp_g = nt.nodes.new("ShaderNodeMapping")
+    mp_g.inputs["Scale"].default_value = (1.6, 1.6, 1.6)
+    nt.links.new(pos, mp_g.inputs["Vector"])
+    grain_nor = _load_image_box(nt, paths["nor"], mp_g.outputs["Vector"], is_color=False, blend=0.20)
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 0.55
+    nt.links.new(grain_nor.outputs["Color"], nm.inputs["Color"])
+
+    # Pillowed sett joint relief (soft worn granite crowns catching raking morning sun!)
+    b_j_str = nt.nodes.new("ShaderNodeMath")
+    b_j_str.operation = "MULTIPLY"
+    b_j_str.inputs[1].default_value = 0.66
+    nt.links.new(near_w.outputs["Result"], b_j_str.inputs[0])
+
+    bump_sett = nt.nodes.new("ShaderNodeBump")
+    bump_sett.inputs["Distance"].default_value = 0.024
+    bump_sett.invert = True
+    nt.links.new(b_j_str.outputs["Value"], bump_sett.inputs["Strength"])
+    nt.links.new(setts.outputs["Fac"], bump_sett.inputs["Height"])
+    nt.links.new(nm.outputs["Normal"], bump_sett.inputs["Normal"])
+
+    # Individual raised / sunk sett tilt & height variation!
+    sett_bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(setts.outputs["Color"], sett_bw.inputs["Color"])
+    b_h_str = nt.nodes.new("ShaderNodeMath")
+    b_h_str.operation = "MULTIPLY"
+    b_h_str.inputs[1].default_value = 0.42
+    nt.links.new(near_w.outputs["Result"], b_h_str.inputs[0])
+
+    bump_ht = nt.nodes.new("ShaderNodeBump")
+    bump_ht.inputs["Distance"].default_value = 0.018
+    nt.links.new(b_h_str.outputs["Value"], bump_ht.inputs["Strength"])
+    nt.links.new(sett_bw.outputs["Val"], bump_ht.inputs["Height"])
+    nt.links.new(bump_sett.outputs["Normal"], bump_ht.inputs["Normal"])
+    nt.links.new(bump_ht.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_granite_kerb_mat(name: str = "granite_kerb") -> bpy.types.Material:
+    """Dressed Cornish/Aberdeen silver-grey granite kerb blocks with bevelled arrises, crystalline grain & gutter grime."""
+    paths = polyhaven_pbr_paths("concrete_wall_006", res="1k")
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (1.1, 1.1, 1.1)
+    nt.links.new(pos, mp.inputs["Vector"])
+    diff = _load_image_box(nt, paths["diff"], mp.outputs["Vector"], is_color=True)
+    rough = _load_image_box(nt, paths["rough"], mp.outputs["Vector"], is_color=False)
+    nor = _load_image_box(nt, paths["nor"], mp.outputs["Vector"], is_color=False)
+
+    bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(diff.outputs["Color"], bw.inputs["Color"])
+    g_rng = nt.nodes.new("ShaderNodeMapRange")
+    g_rng.clamp = True
+    g_rng.inputs["From Min"].default_value = 0.15
+    g_rng.inputs["From Max"].default_value = 0.65
+    g_rng.inputs["To Min"].default_value = 0.82
+    g_rng.inputs["To Max"].default_value = 1.14
+    nt.links.new(bw.outputs["Val"], g_rng.inputs["Value"])
+
+    # Per-block granite variation (~0.95 m kerb stones)
+    oi = nt.nodes.new("ShaderNodeObjectInfo")
+    macro = nt.nodes.new("ShaderNodeTexNoise")
+    macro.inputs["Scale"].default_value = 0.9
+    macro.inputs["Detail"].default_value = 4.0
+    nt.links.new(pos, macro.inputs["Vector"])
+
+    base_c = nt.nodes.new("ShaderNodeMix")
+    base_c.data_type = "RGBA"
+    base_c.inputs["A"].default_value = (0.34, 0.34, 0.33, 1.0)
+    base_c.inputs["B"].default_value = (0.48, 0.46, 0.44, 1.0)
+    nt.links.new(macro.outputs["Fac"], base_c.inputs["Factor"])
+
+    col_g = nt.nodes.new("ShaderNodeMix")
+    col_g.data_type = "RGBA"
+    col_g.blend_type = "MULTIPLY"
+    col_g.inputs["Factor"].default_value = 1.0
+    nt.links.new(base_c.outputs["Result"], col_g.inputs["A"])
+    nt.links.new(g_rng.outputs["Result"], col_g.inputs["B"])
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 4
+    ao.inputs["Distance"].default_value = 0.65
+    ao_inv = nt.nodes.new("ShaderNodeMapRange")
+    ao_inv.clamp = True
+    ao_inv.inputs["From Min"].default_value = 0.18
+    ao_inv.inputs["From Max"].default_value = 0.88
+    ao_inv.inputs["To Min"].default_value = 0.55
+    ao_inv.inputs["To Max"].default_value = 0.0
+    nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
+
+    col_ao = nt.nodes.new("ShaderNodeMix")
+    col_ao.data_type = "RGBA"
+    col_ao.inputs["B"].default_value = (0.09, 0.09, 0.085, 1.0)
+    nt.links.new(ao_inv.outputs["Result"], col_ao.inputs["Factor"])
+    nt.links.new(col_g.outputs["Result"], col_ao.inputs["A"])
+
+    r_rng = nt.nodes.new("ShaderNodeMapRange")
+    r_rng.clamp = True
+    r_rng.inputs["From Min"].default_value = 0.2
+    r_rng.inputs["From Max"].default_value = 0.85
+    r_rng.inputs["To Min"].default_value = 0.48
+    r_rng.inputs["To Max"].default_value = 0.80
+    nt.links.new(rough.outputs["Color"], r_rng.inputs["Value"])
+
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 0.55
+    nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
+
+    _apply_bevel_and_edge_wear(
+        nt, bsdf, col_ao.outputs["Result"], r_rng.outputs["Result"], nm.outputs["Normal"],
+        bevel_radius=0.018, edge_wear_rgb=(0.64, 0.63, 0.60), edge_wear_strength=0.30, edge_rough=0.58,
+    )
     return m
 
 
@@ -1361,8 +2350,9 @@ def make_sky_tower_facade(name: str = "sky_tower_facade") -> bpy.types.Material:
 
 
 def make_supertall_pv_skin(name: str = "supertall_pv_skin") -> bpy.types.Material:
-    """Dark, faintly iridescent photovoltaic architectural tiling for 2300 supertalls.
-    Reads as calm dark slate-indigo tiling with subtle grazing-angle petrol/bronze sheen, never neon."""
+    """Photographed dark, faintly iridescent photovoltaic architectural tiling for 2300 supertalls:
+    crisp Fresnel sky & cloud reflections with per-tile micro-tilt shimmer, subtle petrol-blue /
+    warm-bronze thin-film iridescence, dark anodized tile seams, and occasional inhabited vision slits."""
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
@@ -1378,38 +2368,38 @@ def make_supertall_pv_skin(name: str = "supertall_pv_skin") -> bpy.types.Materia
     nt.links.new(sum_xy.outputs["Value"], uv_tile.inputs["X"])
     nt.links.new(sep.outputs["Z"], uv_tile.inputs["Y"])
 
-    # Photovoltaic tile modules (~3.6 m x 4.2 m) with subtle tile-to-tile tonal shift
+    # Photovoltaic tile modules (~3.5 m x 4.0 m) with subtle tile-to-tile tonal shift & bronze-dark seams
     tiles = nt.nodes.new("ShaderNodeTexBrick")
     tiles.offset = 0.5
     tiles.inputs["Scale"].default_value = 0.28
-    tiles.inputs["Mortar Size"].default_value = 0.022
-    tiles.inputs["Mortar Smooth"].default_value = 0.25
+    tiles.inputs["Mortar Size"].default_value = 0.024
+    tiles.inputs["Mortar Smooth"].default_value = 0.20
     tiles.inputs["Brick Width"].default_value = 1.0
     tiles.inputs["Row Height"].default_value = 1.15
-    tiles.inputs["Color1"].default_value = (0.026, 0.034, 0.048, 1.0)
-    tiles.inputs["Color2"].default_value = (0.044, 0.054, 0.072, 1.0)
-    tiles.inputs["Mortar"].default_value = (0.014, 0.016, 0.020, 1.0)
+    tiles.inputs["Color1"].default_value = (0.018, 0.028, 0.048, 1.0)
+    tiles.inputs["Color2"].default_value = (0.036, 0.052, 0.078, 1.0)
+    tiles.inputs["Mortar"].default_value = (0.09, 0.08, 0.065, 1.0)  # subtle warm bronze-composite mullion seams!
     nt.links.new(uv_tile.outputs["Vector"], tiles.inputs["Vector"])
 
-    # Faint grazing-angle thin-film iridescence (subtle petrol-teal / muted bronze-violet shift)
+    # Grazing-angle thin-film iridescence (subtle petrol-teal / dusky bronze-indigo shift)
     lw = nt.nodes.new("ShaderNodeLayerWeight")
-    lw.inputs["Blend"].default_value = 0.24
+    lw.inputs["Blend"].default_value = 0.30
 
     macro = nt.nodes.new("ShaderNodeTexNoise")
-    macro.inputs["Scale"].default_value = 0.018
+    macro.inputs["Scale"].default_value = 0.014
     macro.inputs["Detail"].default_value = 3.0
     nt.links.new(pos, macro.inputs["Vector"])
 
     irid_col = nt.nodes.new("ShaderNodeMix")
     irid_col.data_type = "RGBA"
-    irid_col.inputs["A"].default_value = (0.040, 0.072, 0.090, 1.0)  # muted petrol-blue
-    irid_col.inputs["B"].default_value = (0.072, 0.060, 0.082, 1.0)  # subtle dusky violet-bronze
+    irid_col.inputs["A"].default_value = (0.032, 0.088, 0.125, 1.0)  # deep petrol-blue
+    irid_col.inputs["B"].default_value = (0.095, 0.072, 0.105, 1.0)  # subtle bronze-violet
     nt.links.new(macro.outputs["Fac"], irid_col.inputs["Factor"])
 
     irid_fac = nt.nodes.new("ShaderNodeMath")
     irid_fac.operation = "MULTIPLY"
     irid_fac.use_clamp = True
-    irid_fac.inputs[1].default_value = 0.38
+    irid_fac.inputs[1].default_value = 0.52
     nt.links.new(lw.outputs["Facing"], irid_fac.inputs[0])
 
     col_mix = nt.nodes.new("ShaderNodeMix")
@@ -1419,24 +2409,55 @@ def make_supertall_pv_skin(name: str = "supertall_pv_skin") -> bpy.types.Materia
     nt.links.new(irid_col.outputs["Result"], col_mix.inputs["B"])
     nt.links.new(col_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
-    bsdf.inputs["Metallic"].default_value = 0.22
+    # Real reflective glass-over-silicon photovoltaic finish: glossy Fresnel coat reflecting blue sky & clouds!
+    bsdf.inputs["Metallic"].default_value = 0.24
+    bsdf.inputs["IOR"].default_value = 1.56
     rough_map = nt.nodes.new("ShaderNodeMapRange")
     rough_map.clamp = True
     rough_map.inputs["From Min"].default_value = 0.0
     rough_map.inputs["From Max"].default_value = 1.0
-    rough_map.inputs["To Min"].default_value = 0.34
-    rough_map.inputs["To Max"].default_value = 0.52
+    rough_map.inputs["To Min"].default_value = 0.07
+    rough_map.inputs["To Max"].default_value = 0.20
     nt.links.new(tiles.outputs["Fac"], rough_map.inputs["Value"])
     nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
-    bsdf.inputs["Coat Weight"].default_value = 0.16
-    bsdf.inputs["Coat Roughness"].default_value = 0.34
+    bsdf.inputs["Coat Weight"].default_value = 0.88
+    bsdf.inputs["Coat IOR"].default_value = 1.55
+    bsdf.inputs["Coat Roughness"].default_value = 0.10
+
+    # Subtle per-tile architectural micro-tilt (sleek glass-PV panels, never crinkled foil!)
+    mp_t = nt.nodes.new("ShaderNodeMapping")
+    mp_t.inputs["Scale"].default_value = (0.28, 0.28, 0.24)
+    nt.links.new(pos, mp_t.inputs["Vector"])
+    t_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    t_vor.inputs["Scale"].default_value = 1.0
+    t_vor.inputs["Randomness"].default_value = 0.0
+    nt.links.new(mp_t.outputs["Vector"], t_vor.inputs["Vector"])
+
+    t_off = nt.nodes.new("ShaderNodeVectorMath")
+    t_off.operation = "SUBTRACT"
+    t_off.inputs[1].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(t_vor.outputs["Color"], t_off.inputs[0])
+    t_sc = nt.nodes.new("ShaderNodeVectorMath")
+    t_sc.operation = "SCALE"
+    t_sc.inputs["Scale"].default_value = 0.014
+    nt.links.new(t_off.outputs["Vector"], t_sc.inputs[0])
+    n_add = nt.nodes.new("ShaderNodeVectorMath")
+    n_add.operation = "ADD"
+    nt.links.new(geom.outputs["Normal"], n_add.inputs[0])
+    nt.links.new(t_sc.outputs["Vector"], n_add.inputs[1])
+    n_norm = nt.nodes.new("ShaderNodeVectorMath")
+    n_norm.operation = "NORMALIZE"
+    nt.links.new(n_add.outputs["Vector"], n_norm.inputs[0])
 
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.38
-    bump.inputs["Distance"].default_value = 0.12
+    bump.inputs["Strength"].default_value = 0.22
+    bump.inputs["Distance"].default_value = 0.08
     bump.invert = True
     nt.links.new(tiles.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(n_norm.outputs["Vector"], bump.inputs["Normal"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if "Coat Normal" in bsdf.inputs:
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Coat Normal"])
     return m
 
 
@@ -1444,19 +2465,20 @@ def make_supertall_adaptive_facade(
     name: str,
     spandrel_rgb: tuple[float, float, float],
     shade_rgb: tuple[float, float, float],
-    glass_rgb: tuple[float, float, float] = (0.022, 0.032, 0.044),
+    glass_rgb: tuple[float, float, float] = (0.015, 0.026, 0.042),
     floor_h: float = 4.2,
-    bay_w: float = 3.4,
+    bay_w: float = 3.2,
 ) -> bpy.types.Material:
-    """Inhabited 2300 supertall facade with floor plates, deep window bays, and patchy sun-tracking
-    adaptive shading zones (louvre screens shifting density across multi-storey zones)."""
+    """Photographed 2300 supertall architectural facade: matte stone/timber/bronze floor plates
+    contrasting with glossy Fresnel sky-reflecting curtain-wall glazing (with per-pane tilt!),
+    patchy sun-tracking adaptive shading zones, and subtle inhabited interior floor lighting."""
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(pos, sep.inputs["Vector"])
 
-    # Horizontal floor-plate rhythm
+    # Horizontal floor-plate rhythm (4.2 m storeys -> real 1 km scale!)
     mod_z = nt.nodes.new("ShaderNodeMath")
     mod_z.operation = "WRAP"
     mod_z.inputs[1].default_value = 0.0
@@ -1482,14 +2504,14 @@ def make_supertall_adaptive_facade(
     norm_x.inputs[1].default_value = bay_w
     nt.links.new(mod_x.outputs["Value"], norm_x.inputs[0])
 
-    gt_z = nt.nodes.new("ShaderNodeMath"); gt_z.operation = "GREATER_THAN"; gt_z.inputs[1].default_value = 0.42
-    lt_z = nt.nodes.new("ShaderNodeMath"); lt_z.operation = "LESS_THAN"; lt_z.inputs[1].default_value = 0.90
+    gt_z = nt.nodes.new("ShaderNodeMath"); gt_z.operation = "GREATER_THAN"; gt_z.inputs[1].default_value = 0.36
+    lt_z = nt.nodes.new("ShaderNodeMath"); lt_z.operation = "LESS_THAN"; lt_z.inputs[1].default_value = 0.92
     nt.links.new(norm_z.outputs["Value"], gt_z.inputs[0]); nt.links.new(norm_z.outputs["Value"], lt_z.inputs[0])
     in_z = nt.nodes.new("ShaderNodeMath"); in_z.operation = "MULTIPLY"
     nt.links.new(gt_z.outputs["Value"], in_z.inputs[0]); nt.links.new(lt_z.outputs["Value"], in_z.inputs[1])
 
-    gt_x = nt.nodes.new("ShaderNodeMath"); gt_x.operation = "GREATER_THAN"; gt_x.inputs[1].default_value = 0.18
-    lt_x = nt.nodes.new("ShaderNodeMath"); lt_x.operation = "LESS_THAN"; lt_x.inputs[1].default_value = 0.82
+    gt_x = nt.nodes.new("ShaderNodeMath"); gt_x.operation = "GREATER_THAN"; gt_x.inputs[1].default_value = 0.16
+    lt_x = nt.nodes.new("ShaderNodeMath"); lt_x.operation = "LESS_THAN"; lt_x.inputs[1].default_value = 0.84
     nt.links.new(norm_x.outputs["Value"], gt_x.inputs[0]); nt.links.new(norm_x.outputs["Value"], lt_x.inputs[0])
     in_x = nt.nodes.new("ShaderNodeMath"); in_x.operation = "MULTIPLY"
     nt.links.new(gt_x.outputs["Value"], in_x.inputs[0]); nt.links.new(lt_x.outputs["Value"], in_x.inputs[1])
@@ -1497,14 +2519,14 @@ def make_supertall_adaptive_facade(
     is_win = nt.nodes.new("ShaderNodeMath"); is_win.operation = "MULTIPLY"
     nt.links.new(in_z.outputs["Value"], is_win.inputs[0]); nt.links.new(in_x.outputs["Value"], is_win.inputs[1])
 
-    # Adaptive shading zone mask: architectural block cells (~20-35 m zones) varying shutter openness
+    # Adaptive shading zone mask (~24 m architectural zones shifting louvre openness across tower height)
     zone_uv = nt.nodes.new("ShaderNodeCombineXYZ")
     nt.links.new(sum_xy.outputs["Value"], zone_uv.inputs["X"])
     nt.links.new(sep.outputs["Z"], zone_uv.inputs["Y"])
 
     zone_brick = nt.nodes.new("ShaderNodeTexBrick")
     zone_brick.offset = 0.35
-    zone_brick.inputs["Scale"].default_value = 0.045
+    zone_brick.inputs["Scale"].default_value = 0.042
     zone_brick.inputs["Mortar Size"].default_value = 0.0
     zone_brick.inputs["Brick Width"].default_value = 1.4
     zone_brick.inputs["Row Height"].default_value = 0.65
@@ -1512,7 +2534,6 @@ def make_supertall_adaptive_facade(
     zone_brick.inputs["Color2"].default_value = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(zone_uv.outputs["Vector"], zone_brick.inputs["Vector"])
 
-    # Modulate with broad sun-response wave so adaptive shading drifts organically across height
     macro = nt.nodes.new("ShaderNodeTexNoise")
     macro.inputs["Scale"].default_value = 0.0085
     macro.inputs["Detail"].default_value = 3.0
@@ -1520,30 +2541,40 @@ def make_supertall_adaptive_facade(
 
     shade_lvl = nt.nodes.new("ShaderNodeMix")
     shade_lvl.data_type = "FLOAT"
-    shade_lvl.inputs["Factor"].default_value = 0.45
+    shade_lvl.inputs["Factor"].default_value = 0.40
     nt.links.new(zone_brick.outputs["Color"], shade_lvl.inputs["A"])
     nt.links.new(macro.outputs["Fac"], shade_lvl.inputs["B"])
 
+    # Most bays (~65%) stay open reflective Fresnel glass; ~35% draw warm adaptive shading screens!
     shade_ramp = nt.nodes.new("ShaderNodeMapRange")
     shade_ramp.clamp = True
-    shade_ramp.inputs["From Min"].default_value = 0.32
-    shade_ramp.inputs["From Max"].default_value = 0.74
-    shade_ramp.inputs["To Min"].default_value = 0.08
-    shade_ramp.inputs["To Max"].default_value = 0.88
+    shade_ramp.inputs["From Min"].default_value = 0.44
+    shade_ramp.inputs["From Max"].default_value = 0.78
+    shade_ramp.inputs["To Min"].default_value = 0.0
+    shade_ramp.inputs["To Max"].default_value = 0.85
     nt.links.new(shade_lvl.outputs["Result"], shade_ramp.inputs["Value"])
 
-    # Window bay colour: deep shaded glass blended with adaptive louvre screen
+    # Per-window-bay interior variation (Voronoi room grid -> subtle warm inhabited office floors!)
+    mp_bay = nt.nodes.new("ShaderNodeMapping")
+    mp_bay.inputs["Scale"].default_value = (1.0 / bay_w, 1.0 / bay_w, 1.0 / floor_h)
+    nt.links.new(pos, mp_bay.inputs["Vector"])
+    bay_vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    bay_vor.inputs["Scale"].default_value = 1.0
+    bay_vor.inputs["Randomness"].default_value = 0.0
+    nt.links.new(mp_bay.outputs["Vector"], bay_vor.inputs["Vector"])
+    sep_bv = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(bay_vor.outputs["Color"], sep_bv.inputs["Color"])
+
     win_col = nt.nodes.new("ShaderNodeMix")
     win_col.data_type = "RGBA"
     win_col.inputs["A"].default_value = (*glass_rgb, 1.0)
     win_col.inputs["B"].default_value = (*shade_rgb, 1.0)
     nt.links.new(shade_ramp.outputs["Result"], win_col.inputs["Factor"])
 
-    # Subtle macro stone/mineral variation on spandrels so giant facades never look flat CG
     span_col = nt.nodes.new("ShaderNodeMix")
     span_col.data_type = "RGBA"
     span_col.inputs["A"].default_value = (*spandrel_rgb, 1.0)
-    span_col.inputs["B"].default_value = (*(c * 0.82 for c in spandrel_rgb), 1.0)
+    span_col.inputs["B"].default_value = (*(c * 0.78 for c in spandrel_rgb), 1.0)
     nt.links.new(macro.outputs["Fac"], span_col.inputs["Factor"])
 
     final_col = nt.nodes.new("ShaderNodeMix")
@@ -1553,27 +2584,79 @@ def make_supertall_adaptive_facade(
     nt.links.new(win_col.outputs["Result"], final_col.inputs["B"])
     nt.links.new(final_col.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Roughness: matte spandrels (0.82), recessed glass vs adaptive louvres (0.30..0.72) — zero flat mirror glare
+    # Glossy Fresnel reflections on open glass bays (`Roughness = 0.045`, `Coat Weight = 0.95`) vs matte spandrels (`0.78`)!
     win_rough = nt.nodes.new("ShaderNodeMix")
     win_rough.data_type = "FLOAT"
-    win_rough.inputs["A"].default_value = 0.30
-    win_rough.inputs["B"].default_value = 0.72
+    win_rough.inputs["A"].default_value = 0.045
+    win_rough.inputs["B"].default_value = 0.56
     nt.links.new(shade_ramp.outputs["Result"], win_rough.inputs["Factor"])
 
     final_rough = nt.nodes.new("ShaderNodeMix")
     final_rough.data_type = "FLOAT"
-    final_rough.inputs["A"].default_value = 0.82
+    final_rough.inputs["A"].default_value = 0.78
     nt.links.new(is_win.outputs["Value"], final_rough.inputs["Factor"])
     nt.links.new(win_rough.outputs["Result"], final_rough.inputs["B"])
     nt.links.new(final_rough.outputs["Result"], bsdf.inputs["Roughness"])
 
-    # Subtle recessed window bump so sun catches horizontal spandrel edges at distance
+    # Coat Weight active on window glazing so every glass bay catches bright blue sky & cloud reflections!
+    open_glass = nt.nodes.new("ShaderNodeMath")
+    open_glass.operation = "SUBTRACT"
+    open_glass.use_clamp = True
+    open_glass.inputs[0].default_value = 1.0
+    nt.links.new(shade_ramp.outputs["Result"], open_glass.inputs[1])
+
+    coat_mask = nt.nodes.new("ShaderNodeMath")
+    coat_mask.operation = "MULTIPLY"
+    coat_mask.use_clamp = True
+    nt.links.new(is_win.outputs["Value"], coat_mask.inputs[0])
+    nt.links.new(open_glass.outputs["Value"], coat_mask.inputs[1])
+    nt.links.new(coat_mask.outputs["Value"], bsdf.inputs["Coat Weight"])
+    bsdf.inputs["Coat IOR"].default_value = 1.54
+    bsdf.inputs["Coat Roughness"].default_value = 0.03
+
+    # Subtle inhabited warm interior glow on ~16% of unshaded office/residential bays (restrained for daylight!)
+    lit_bay = nt.nodes.new("ShaderNodeMapRange")
+    lit_bay.clamp = True
+    lit_bay.inputs["From Min"].default_value = 0.80
+    lit_bay.inputs["From Max"].default_value = 0.96
+    lit_bay.inputs["To Min"].default_value = 0.0
+    lit_bay.inputs["To Max"].default_value = 0.14
+    nt.links.new(sep_bv.outputs["Red"], lit_bay.inputs["Value"])
+
+    em_m = nt.nodes.new("ShaderNodeMath")
+    em_m.operation = "MULTIPLY"
+    nt.links.new(lit_bay.outputs["Result"], em_m.inputs[0])
+    nt.links.new(coat_mask.outputs["Value"], em_m.inputs[1])
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (1.0, 0.88, 0.68, 1.0)
+        nt.links.new(em_m.outputs["Value"], bsdf.inputs["Emission Strength"])
+
+    # Sleek architectural per-pane micro-tilt + recessed spandrel bump
+    p_off = nt.nodes.new("ShaderNodeVectorMath")
+    p_off.operation = "SUBTRACT"
+    p_off.inputs[1].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(bay_vor.outputs["Color"], p_off.inputs[0])
+    p_sc = nt.nodes.new("ShaderNodeVectorMath")
+    p_sc.operation = "SCALE"
+    p_sc.inputs["Scale"].default_value = 0.015
+    nt.links.new(p_off.outputs["Vector"], p_sc.inputs[0])
+    n_add = nt.nodes.new("ShaderNodeVectorMath")
+    n_add.operation = "ADD"
+    nt.links.new(geom.outputs["Normal"], n_add.inputs[0])
+    nt.links.new(p_sc.outputs["Vector"], n_add.inputs[1])
+    n_norm = nt.nodes.new("ShaderNodeVectorMath")
+    n_norm.operation = "NORMALIZE"
+    nt.links.new(n_add.outputs["Vector"], n_norm.inputs[0])
+
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.38
-    bump.inputs["Distance"].default_value = 0.28
+    bump.inputs["Strength"].default_value = 0.42
+    bump.inputs["Distance"].default_value = 0.30
     bump.invert = True
     nt.links.new(is_win.outputs["Value"], bump.inputs["Height"])
+    nt.links.new(n_norm.outputs["Vector"], bump.inputs["Normal"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if "Coat Normal" in bsdf.inputs:
+        nt.links.new(n_norm.outputs["Vector"], bsdf.inputs["Coat Normal"])
     return m
 
 
@@ -1647,18 +2730,18 @@ def make_supertall_forest_mat(name: str = "supertall_forest_foliage") -> bpy.typ
 
     col = nt.nodes.new("ShaderNodeMix")
     col.data_type = "RGBA"
-    col.inputs["A"].default_value = (0.018, 0.042, 0.016, 1.0)  # deep evergreen / canopy shadow
-    col.inputs["B"].default_value = (0.072, 0.118, 0.038, 1.0)  # muted sunlit summer olive/plane
+    col.inputs["A"].default_value = (0.028, 0.068, 0.020, 1.0)  # deep evergreen / canopy shadow
+    col.inputs["B"].default_value = (0.140, 0.245, 0.052, 1.0)  # rich sunlit summer olive/plane foliage
     nt.links.new(fac.outputs["Result"], col.inputs["Factor"])
 
     # Darken deep inner canopy crevices with AO + micro dappled shadows
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 6.5
     ao_dark = nt.nodes.new("ShaderNodeMix")
     ao_dark.data_type = "RGBA"
     ao_dark.blend_type = "MULTIPLY"
-    ao_dark.inputs["Factor"].default_value = 0.72
+    ao_dark.inputs["Factor"].default_value = 0.58
     nt.links.new(col.outputs["Result"], ao_dark.inputs["A"])
     nt.links.new(ao.outputs["Color"], ao_dark.inputs["B"])
 
@@ -1667,8 +2750,8 @@ def make_supertall_forest_mat(name: str = "supertall_forest_foliage") -> bpy.typ
     sp_map.clamp = True
     sp_map.inputs["From Min"].default_value = 0.28
     sp_map.inputs["From Max"].default_value = 0.72
-    sp_map.inputs["To Min"].default_value = 0.52
-    sp_map.inputs["To Max"].default_value = 1.15
+    sp_map.inputs["To Min"].default_value = 0.62
+    sp_map.inputs["To Max"].default_value = 1.25
     nt.links.new(micro.outputs["Fac"], sp_map.inputs["Value"])
 
     final_c = nt.nodes.new("ShaderNodeMix")
@@ -1679,9 +2762,10 @@ def make_supertall_forest_mat(name: str = "supertall_forest_foliage") -> bpy.typ
     nt.links.new(sp_map.outputs["Result"], final_c.inputs["B"])
     nt.links.new(final_c.outputs["Result"], bsdf.inputs["Base Color"])
 
-    bsdf.inputs["Roughness"].default_value = 0.86
+    bsdf.inputs["Roughness"].default_value = 0.78
     if "Subsurface Weight" in bsdf.inputs:
-        bsdf.inputs["Subsurface Weight"].default_value = 0.06
+        bsdf.inputs["Subsurface Weight"].default_value = 0.16
+        bsdf.inputs["Subsurface Radius"].default_value = (0.04, 0.07, 0.015)
     bump = nt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.82
     bump.inputs["Distance"].default_value = 0.45
@@ -2006,31 +3090,99 @@ def make_portland_ashlar_pbr(
         r_mul.outputs["Value"],
         ao_distance=ao_distance,
         ao_soot_strength=ao_soot_strength,
-        soot_rgb=(0.11, 0.105, 0.095),
-        bleach_rgb=(0.78, 0.76, 0.70),
+        soot_rgb=(0.042, 0.040, 0.036),
+        bleach_rgb=(0.86, 0.84, 0.78),
         bleach_strength=bleach_strength,
         base_grime_height=base_grime_height,
         base_grime_strength=base_grime_strength,
         streak_strength=streak_strength,
         replaced_block_strength=replaced_block_strength,
     )
-    nt.links.new(w_col, bsdf.inputs["Base Color"])
-    nt.links.new(w_rough, bsdf.inputs["Roughness"])
 
-    # Combine fine limestone normal map + subtle dressed ashlar joint bump
+    # Combine fine limestone normal map + subtle dressed ashlar joint bump + Cycles Bevel edge rounding!
     nm = nt.nodes.new("ShaderNodeNormalMap")
-    nm.inputs["Strength"].default_value = 0.30
+    nm.inputs["Strength"].default_value = 0.36
     nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
     if ashlar_mortar_strength > 0.0:
         bump = nt.nodes.new("ShaderNodeBump")
         bump.inputs["Strength"].default_value = ashlar_mortar_strength
-        bump.inputs["Distance"].default_value = 0.015
+        bump.inputs["Distance"].default_value = 0.018
         bump.invert = True
         nt.links.new(brick.outputs["Fac"], bump.inputs["Height"])
         nt.links.new(nm.outputs["Normal"], bump.inputs["Normal"])
-        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        norm_in = bump.outputs["Normal"]
     else:
-        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+        norm_in = nm.outputs["Normal"]
+
+    _apply_bevel_and_edge_wear(
+        nt, bsdf, w_col, w_rough, norm_in,
+        bevel_radius=0.028,
+        edge_wear_rgb=(0.82, 0.80, 0.74),
+        edge_wear_strength=0.26,
+        edge_rough=0.90,
+    )
+    return m
+
+
+def make_portland_verdigris_plinth(name: str = "portland_verdigris_plinth") -> bpy.types.Material:
+    """Weathered Portland stone pedestal stained by turquoise-green copper runoff from bronze statues above."""
+    m = make_portland_ashlar_pbr(
+        name,
+        base_rgb=(0.56, 0.53, 0.46),
+        ao_distance=2.2,
+        ao_soot_strength=0.62,
+        bleach_strength=0.32,
+        base_grime_height=1.6,
+        base_grime_strength=0.44,
+        streak_strength=0.45,
+        replaced_block_strength=0.0,
+        ashlar_mortar_strength=0.20,
+    )
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    col_link = bsdf.inputs["Base Color"].links[0].from_socket
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Vertical green copper-carbonate runoff streaks strongest near upper pedestal zone (Z = 1.6..4.0 m)
+    s_map = nt.nodes.new("ShaderNodeMapping")
+    s_map.inputs["Scale"].default_value = (2.6, 2.6, 0.24)
+    nt.links.new(pos, s_map.inputs["Vector"])
+    drip = nt.nodes.new("ShaderNodeTexNoise")
+    drip.inputs["Scale"].default_value = 2.4
+    drip.inputs["Detail"].default_value = 7.0
+    drip.inputs["Roughness"].default_value = 0.70
+    nt.links.new(s_map.outputs["Vector"], drip.inputs["Vector"])
+
+    sep_z = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep_z.inputs["Vector"])
+    z_band = nt.nodes.new("ShaderNodeMapRange")
+    z_band.clamp = True
+    z_band.inputs["From Min"].default_value = 1.1
+    z_band.inputs["From Max"].default_value = 3.85
+    z_band.inputs["To Min"].default_value = 0.10
+    z_band.inputs["To Max"].default_value = 0.78
+    nt.links.new(sep_z.outputs["Z"], z_band.inputs["Value"])
+
+    d_ramp = nt.nodes.new("ShaderNodeMapRange")
+    d_ramp.clamp = True
+    d_ramp.inputs["From Min"].default_value = 0.44
+    d_ramp.inputs["From Max"].default_value = 0.66
+    nt.links.new(drip.outputs["Fac"], d_ramp.inputs["Value"])
+
+    stain_f = nt.nodes.new("ShaderNodeMath")
+    stain_f.operation = "MULTIPLY"
+    stain_f.use_clamp = True
+    nt.links.new(z_band.outputs["Result"], stain_f.inputs[0])
+    nt.links.new(d_ramp.outputs["Result"], stain_f.inputs[1])
+
+    mix_v = nt.nodes.new("ShaderNodeMix")
+    mix_v.data_type = "RGBA"
+    mix_v.inputs["B"].default_value = (0.14, 0.34, 0.25, 1.0)  # authentic turquoise copper runoff stain
+    nt.links.new(stain_f.outputs["Value"], mix_v.inputs["Factor"])
+    nt.links.new(col_link, mix_v.inputs["A"])
+    nt.links.new(mix_v.outputs["Result"], bsdf.inputs["Base Color"])
     return m
 
 
@@ -2054,13 +3206,13 @@ def build_materials() -> MaterialPalette:
     portland_weathered = make_portland_ashlar_pbr(
         "portland_weathered",
         base_rgb=(0.58, 0.55, 0.48),
-        ao_distance=2.4,
-        ao_soot_strength=0.56,
-        bleach_strength=0.34,
-        base_grime_height=1.95,
-        base_grime_strength=0.44,
-        streak_strength=0.48,
-        replaced_block_strength=0.08,
+        ao_distance=2.6,
+        ao_soot_strength=0.66,
+        bleach_strength=0.42,
+        base_grime_height=2.0,
+        base_grime_strength=0.46,
+        streak_strength=0.56,
+        replaced_block_strength=0.09,
         ashlar_mortar_strength=0.18,
     )
     portland_dark = make_portland_ashlar_pbr(
@@ -2094,14 +3246,15 @@ def build_materials() -> MaterialPalette:
         "portland_sculpture",
         base_rgb=(0.66, 0.63, 0.56),
         ao_distance=1.45,
-        ao_soot_strength=0.78,
-        bleach_strength=0.32,
+        ao_soot_strength=0.84,
+        bleach_strength=0.40,
         base_grime_height=0.0,
         base_grime_strength=0.0,
-        streak_strength=0.44,
+        streak_strength=0.46,
         replaced_block_strength=0.0,
         ashlar_mortar_strength=0.0,
     )
+    portland_verdigris_plinth = make_portland_verdigris_plinth("portland_verdigris_plinth")
 
     poultry_striped = make_striped_poultry_stone("no1_poultry_striped")
     poultry_trim = make_pbr_weathered_material(
@@ -2119,18 +3272,11 @@ def build_materials() -> MaterialPalette:
         streak_strength=0.22,
     )
 
-    # Large worn rectangular York-stone sandstone slabs + granite setts
+    # Large worn rectangular York-stone sandstone slabs + variegated granite setts + dressed granite kerbs
     york_stone = make_york_stone_paving("york_stone_paving")
-    granite_setts = make_worn_paving_pbr(
-        "granite_setts",
-        "cobblestone_floor_04",
-        scale=0.58,
-        tint=(0.64, 0.63, 0.60),
-        stain_rgb=(0.20, 0.20, 0.19),
-        rough_range=(0.44, 0.84),
-        normal_strength=1.00,
-    )
-    drainage_stone = make_simple_mat("drainage_stone", (0.20, 0.20, 0.19), rough=0.68)
+    granite_setts = make_granite_setts_paving("granite_setts")
+    granite_kerb = make_granite_kerb_mat("granite_kerb")
+    drainage_stone = make_simple_mat("drainage_stone", (0.16, 0.16, 0.155), rough=0.72)
 
     roof_slate = make_pbr_weathered_material(
         "roof_slate",
@@ -2144,37 +3290,37 @@ def build_materials() -> MaterialPalette:
         base_grime_strength=0.0,
         streak_strength=0.15,
     )
-    roof_copper = make_simple_weathered_metal("roof_copper_patina", (0.17, 0.34, 0.28), (0.28, 0.46, 0.38), rough=0.54, metal=0.52)
-    # St Paul's iconic weathered silvery blue-grey lead dome & Baroque cupola sheeting
-    lead_dome = make_simple_weathered_metal("stpauls_lead_dome", (0.21, 0.24, 0.27), (0.34, 0.37, 0.40), rough=0.56, metal=0.26)
+    roof_copper = make_simple_weathered_metal("roof_copper_patina", (0.14, 0.24, 0.20), (0.19, 0.42, 0.32), rough=0.62, metal=0.42, verdigris_mode=True)
+    # St Paul's iconic MATTE weathered chalky grey-white lead dome sheeting (NEVER glassy blue!)
+    lead_dome = make_weathered_lead_dome_mat("stpauls_lead_dome")
     # Weathered gilded bronze/gold leaf (St Paul's Ball & Cross, Golden Gallery, Bow dragon vane)
     gilded_gold = make_simple_weathered_metal("gilded_gold", (0.82, 0.62, 0.19), (0.64, 0.46, 0.14), rough=0.28, metal=0.92)
     # Warm sun-baked summer London churchyard lawn (St Paul's Churchyard & Bow Churchyard)
     churchyard_lawn = make_churchyard_lawn_mat("churchyard_lawn")
-    # St Paul's Cathedral close-range Portland stone shaders (rich chiaroscuro soot under cornices/arches
-    # + bleached sugary-white exposed ashlar & trim, separate from Clip A/B Portland shaders!)
+    # St Paul's Cathedral close-range Portland stone shaders (rich London chiaroscuro: black soot under
+    # cornices/pediments/arches + bright rain-washed sugary-white exposed ashlar & ledges!)
     stpauls_portland_wall = make_portland_ashlar_pbr(
         "stpauls_portland_wall",
-        base_rgb=(0.61, 0.58, 0.51),
-        ao_distance=2.8,
-        ao_soot_strength=0.62,
-        bleach_strength=0.34,
-        base_grime_height=2.2,
-        base_grime_strength=0.44,
-        streak_strength=0.46,
+        base_rgb=(0.60, 0.57, 0.50),
+        ao_distance=3.0,
+        ao_soot_strength=0.76,
+        bleach_strength=0.46,
+        base_grime_height=2.3,
+        base_grime_strength=0.48,
+        streak_strength=0.62,
         replaced_block_strength=0.14,
         ashlar_mortar_strength=0.22,
         block_scale=0.92,
     )
     stpauls_portland_trim = make_portland_ashlar_pbr(
         "stpauls_portland_trim",
-        base_rgb=(0.70, 0.67, 0.60),
-        ao_distance=2.2,
-        ao_soot_strength=0.52,
-        bleach_strength=0.36,
+        base_rgb=(0.71, 0.68, 0.61),
+        ao_distance=2.5,
+        ao_soot_strength=0.64,
+        bleach_strength=0.46,
         base_grime_height=1.6,
-        base_grime_strength=0.32,
-        streak_strength=0.34,
+        base_grime_strength=0.36,
+        streak_strength=0.46,
         replaced_block_strength=0.08,
         ashlar_mortar_strength=0.10,
         block_scale=1.05,
@@ -2191,14 +3337,15 @@ def build_materials() -> MaterialPalette:
     )
     # Rich perennial flowerbed planting soil + warm summer foliage base
     churchyard_flowerbed = make_foliage_mat("churchyard_flowerbed", (0.09, 0.16, 0.06), (0.28, 0.18, 0.24))
-    bronze_patina = make_simple_weathered_metal("bronze_patina", (0.10, 0.14, 0.11), (0.18, 0.28, 0.22), rough=0.42, metal=0.76)
+    bronze_patina = make_simple_weathered_metal("bronze_patina", (0.09, 0.085, 0.065), (0.14, 0.36, 0.27), rough=0.44, metal=0.80, verdigris_mode=True)
     bronze_satin = make_simple_weathered_metal("bronze_satin", (0.14, 0.12, 0.09), (0.18, 0.16, 0.12), rough=0.38, metal=0.82)
     dark_iron = make_simple_weathered_metal("dark_iron", (0.07, 0.075, 0.08), (0.14, 0.13, 0.12), rough=0.48, metal=0.78)
     cast_iron_grate = make_simple_weathered_metal("cast_iron_grate", (0.08, 0.082, 0.085), (0.16, 0.14, 0.12), rough=0.58, metal=0.72)
 
-    dark_glass = make_architectural_glass("dark_glass", (0.025, 0.036, 0.045), rough=0.06)
-    shopfront_glass = make_architectural_glass("shopfront_glass", (0.04, 0.042, 0.038), rough=0.05)
-    solar_tile = make_architectural_glass("solar_tile", (0.03, 0.042, 0.068), rough=0.14)
+    dark_glass = make_architectural_glass("dark_glass", (0.014, 0.020, 0.028), rough=0.030, is_shopfront=False, has_blinds=True, interior_emission=0.04)
+    cathedral_glass = make_architectural_glass("cathedral_glass", (0.011, 0.015, 0.020), rough=0.036, is_shopfront=False, has_blinds=False, interior_emission=0.0)
+    shopfront_glass = make_architectural_glass("shopfront_glass", (0.020, 0.022, 0.020), rough=0.026, is_shopfront=True, has_blinds=False, interior_emission=0.085)
+    solar_tile = make_architectural_glass("solar_tile", (0.018, 0.030, 0.052), rough=0.10, is_shopfront=False, has_blinds=False, interior_emission=0.0)
 
     # 2300 infill real PBR materials
     terracotta_wall = make_pbr_weathered_material(
@@ -2215,19 +3362,7 @@ def build_materials() -> MaterialPalette:
         base_grime_strength=0.32,
         streak_strength=0.22,
     )
-    reclaimed_brick = make_pbr_weathered_material(
-        "infill_reclaimed_brick_pbr",
-        "brick_wall_001",
-        scale=0.52,
-        tint=(0.72, 0.56, 0.47),
-        rough_mult=1.05,
-        normal_strength=0.95,
-        ao_soot_strength=0.40,
-        bleach_rgb=None,
-        base_grime_height=1.6,
-        base_grime_strength=0.36,
-        streak_strength=0.22,
-    )
+    reclaimed_brick = make_reclaimed_brick_pbr("infill_reclaimed_brick_pbr")
     warm_limestone = make_pbr_weathered_material(
         "infill_limestone_pbr",
         "white_sandstone_blocks_02",
@@ -2374,40 +3509,41 @@ def build_materials() -> MaterialPalette:
     sky_tower_frame = make_simple_mat("sky_tower_frame", (0.19, 0.18, 0.165), rough=0.78)
     sky_tower_core = make_simple_mat("sky_tower_core", (0.045, 0.05, 0.055), rough=0.88)
 
-    # 2300 Vertical City material suite (supertalls, PV skins, adaptive facades, sky parks, wind turbines)
+    # 2300 Vertical City material suite: rich distinct architectural materials (warm travertine,
+    # golden cedar-timber hybrid, brushed dark bronze, carbon-graphite, iridescent glossy PV skins)
     supertall_pv_skin = make_supertall_pv_skin("supertall_pv_skin")
     supertall_adaptive_warm = make_supertall_adaptive_facade(
         "supertall_adaptive_warm",
-        spandrel_rgb=(0.34, 0.315, 0.275),
-        shade_rgb=(0.24, 0.20, 0.155),
+        spandrel_rgb=(0.46, 0.39, 0.30),
+        shade_rgb=(0.34, 0.24, 0.15),
         floor_h=4.2,
         bay_w=3.2,
     )
     supertall_adaptive_cool = make_supertall_adaptive_facade(
         "supertall_adaptive_cool",
-        spandrel_rgb=(0.28, 0.30, 0.32),
-        shade_rgb=(0.15, 0.18, 0.21),
+        spandrel_rgb=(0.24, 0.27, 0.31),
+        shade_rgb=(0.14, 0.18, 0.22),
         floor_h=4.0,
         bay_w=3.0,
     )
     supertall_adaptive_timber = make_supertall_adaptive_facade(
         "supertall_adaptive_timber",
-        spandrel_rgb=(0.33, 0.26, 0.195),
-        shade_rgb=(0.22, 0.17, 0.12),
+        spandrel_rgb=(0.42, 0.27, 0.15),
+        shade_rgb=(0.28, 0.18, 0.10),
         floor_h=4.1,
         bay_w=3.1,
     )
     supertall_composite_dark = make_supertall_structure_mat(
-        "supertall_composite_dark", (0.10, 0.105, 0.115), (0.15, 0.155, 0.165), rough=0.52, metal=0.34
+        "supertall_composite_dark", (0.065, 0.072, 0.082), (0.105, 0.112, 0.125), rough=0.36, metal=0.44
     )
     supertall_mineral_pale = make_supertall_structure_mat(
-        "supertall_mineral_pale", (0.37, 0.355, 0.325), (0.45, 0.435, 0.40), rough=0.78, metal=0.04
+        "supertall_mineral_pale", (0.44, 0.40, 0.34), (0.54, 0.49, 0.42), rough=0.74, metal=0.04
     )
     supertall_timber_hybrid = make_supertall_structure_mat(
-        "supertall_timber_hybrid", (0.28, 0.21, 0.15), (0.36, 0.28, 0.20), rough=0.68, metal=0.06
+        "supertall_timber_hybrid", (0.34, 0.21, 0.11), (0.44, 0.29, 0.16), rough=0.58, metal=0.06
     )
     supertall_bronze_alloy = make_supertall_structure_mat(
-        "supertall_bronze_alloy", (0.18, 0.16, 0.13), (0.25, 0.22, 0.18), rough=0.46, metal=0.52
+        "supertall_bronze_alloy", (0.20, 0.15, 0.10), (0.30, 0.23, 0.15), rough=0.34, metal=0.68
     )
     supertall_forest_foliage = make_supertall_forest_mat("supertall_forest_foliage")
     supertall_turbine_white = make_simple_mat("supertall_turbine_white", (0.22, 0.23, 0.25), rough=0.44, metal=0.28)
@@ -2467,6 +3603,7 @@ def build_materials() -> MaterialPalette:
         portland_dark=portland_dark,
         portland_column=portland_column,
         portland_sculpture=portland_sculpture,
+        portland_verdigris_plinth=portland_verdigris_plinth,
         stpauls_portland_wall=stpauls_portland_wall,
         stpauls_portland_trim=stpauls_portland_trim,
         royal_exchange_inscription=royal_exchange_inscription,
@@ -2477,6 +3614,7 @@ def build_materials() -> MaterialPalette:
         poultry_trim=poultry_trim,
         york_stone=york_stone,
         granite_setts=granite_setts,
+        granite_kerb=granite_kerb,
         drainage_stone=drainage_stone,
         roof_slate=roof_slate,
         roof_copper=roof_copper,
@@ -2490,6 +3628,7 @@ def build_materials() -> MaterialPalette:
         dark_iron=dark_iron,
         cast_iron_grate=cast_iron_grate,
         dark_glass=dark_glass,
+        cathedral_glass=cathedral_glass,
         shopfront_glass=shopfront_glass,
         solar_tile=solar_tile,
         timber_fins=timber_fins,
