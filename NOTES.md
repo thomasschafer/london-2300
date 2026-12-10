@@ -4,28 +4,27 @@ Handover document covering project structure, how to run local and remote render
 
 ## Repository layout
 
-- `render.py`: CLI entry point for stills (`--presets`, `--extras`, or custom timestamps), low-res local preview clips, and headless frame ranges (supports Runpod NVIDIA OptiX/CUDA and multi-worker splitting). Animates street life and Walbrook water flow deterministically for any frame number.
+- `render.py`: CLI entry point for stills (`--presets`, `--extras`, or custom timestamps), low-res local preview clips, and headless frame ranges (supports Runpod NVIDIA OptiX/CUDA and multi-worker splitting). Renders linear float32 OpenEXR internally and runs `london2300/postprocess.py` on every frame (pass `--no-post` for raw AgX PNGs or `--keep-exr` to retain intermediate EXRs).
 - `london2300/config.py`: Project constants (`FPS = 30`, `1920x1080`, `CLIP_DURATION = 28.0 s`, local AEQD origin at Bank junction `51.51334, -0.08895`, June morning sun parameters `elevation 46°`, `azimuth 136°` SE).
 - `london2300/geo.py`: Fetches real OpenStreetMap footprints, streets, monuments, and Bank station entrances via tiled OSM v0.6 `/api/0.6/map.json` (with Overpass fallback), caches to `assets/osm/bank_junction_osm.json`, projects to local metres (`+X` East, `+Y` North, `+Z` Up), and filters underground station/tunnel geometry.
 - `london2300/scene_utils.py`: Blender Cycles setup, GPU auto-detection (`OPTIX > CUDA > METAL > CPU`), AgX colour management, 180-degree shutter motion blur, Mist/Depth pass setup, hole-aware `bmesh` polygon extrusion, fluted Corinthian column generator, dentilled classical entablature, recessed pediment, and UV-mapped architectural quad helpers.
 - `london2300/materials.py`: Downloads CC0 Poly Haven PBR textures & HDRI on first use into `assets/polyhaven/`, generates engraved inscription, clock-dial, and Bank station roundel textures via Pillow into `assets/generated/`, and provides:
-  - Pale creamy London Portland oolitic limestone shaders (light even in north-facing shade, with localized AO crevice soot, vertical rain-drip streaks, rain-bleached faces, and subtle ashlar-aligned replacement stones);
-  - Rectangular running-bond York-stone sandstone slabs (`1.15 m × 0.72 m`) with slab-to-slab warm buff variation, fine sandstone grain, slightly uneven slab height/riven bump, foot-traffic sheen, stains, and damp patches;
-  - Solid architectural 2300 eastern super-tall facades (visible horizontal stone floor plates & recessed shaded window bands + bronze-stone structural frame);
+  - Pale creamy London Portland oolitic limestone shaders with varied two-scale vertical rain-drip soot streaks under cornices/sills, darker sheltered AO crevices, base-of-wall splash grime, rain-bleached exposed patches, and subtle ashlar-aligned replacement stones;
+  - Large worn rectangular running-bond York-stone sandstone slabs (`1.15 m × 0.72 m`) with slab-to-slab warm buff variation, fine sandstone grain, slightly uneven slab height/riven bump, foot-traffic sheen, stains, and damp patches;
+  - Solid architectural 2300 eastern super-tall facades (visible horizontal stone floor plates & recessed shaded window bands + dark bronze-stone structural frame);
   - Street-layer materials: mottled flaking London plane bark, fissured Mediterranean bark, opaque sunlit botanical leaves (zero alpha-stack overhead), damp soil/mulch, translucent tensioned shade-sail fabric, animated running Walbrook water, feathered spilt-water puddles, architectural timber, satin bronze, cast iron, café finishes, and matte delivery-robot shell.
-- `london2300/lighting.py`: CC0 partly-cloudy sky HDRI (`kloofendal_48d_partly_cloudy_puresky`, auto-aligned to SE `136°` sun azimuth with elevated diffuse sky bounce for shaded facades) paired with a matched warm June morning Cycles `SUN` lamp (`1.35°` soft disc) plus zero-overhead Compositor aerial perspective Mist haze (preserving real HDRI sky clouds via Depth mask) and subtle clamped optical `Fog Glow`.
+- `london2300/lighting.py`: Warm, pale, humid June morning London sky (`kloofendal_48d_partly_cloudy_puresky` desaturated and blended with an elevation-dependent milky atmospheric horizon veil, auto-aligned to SE `136°` sun azimuth) paired with a matched warm June morning Cycles `SUN` lamp (`1.65°` soft hazy disc) plus zero-overhead Compositor linear Mist aerial perspective haze (`start = 42 m`, `depth = 520 m`, `haze_strength = 0.62`, preserving sky clouds via Depth mask) and subtle optical `Fog Glow`.
+- `london2300/postprocess.py`: Pure NumPy + SciPy + Pillow small-sensor head-cam / smart-glasses optical and sensor post-processing pipeline operating directly on linear HDR float32 Cycles output (identical on macOS and Linux GPU hosts, ~0.59 s/frame at 1080p):
+  - 24 mm wide-angle barrel distortion (`k1 = -0.026`) + subtle radial lateral edge chromatic aberration + natural `cos^4` corner vignetting + micro optical MTF softness;
+  - Lagging Auto-Exposure: causal 1st-order low-pass lag (`tau ~ 0.68 s`) between shaded Mansion House and bright sunlit Bank junction/sky (image-measured centre-weighted metering across `preview` sequences; calibrated trajectory-coupled deterministic AE curve for `still` and distributed `frames` renders);
+  - Signal-dependent CMOS photon shot noise + shadow read noise (per-frame deterministic temporal grain);
+  - Small-sensor consumer camera colour response, mild local shadow lift, smooth highlight roll-off with mild sky clipping/desaturation, halo-clamped ISP luma micro-sharpening, and 4:2:0-style chroma softening.
 - `london2300/streets.py`: Kerbless level shared-space streets from real OSM highways (worn York-stone rectangular slabs, narrowed granite-sett carriageway ribbons, dark drainage borders) and the recessed 3D daylit Walbrook stone rill near Mansion House (~1.1 m wide, 0.38 m deep, wet cobble bed, animated running water, bronze weir baffles, and 4 flush stone-and-bronze pedestrian footbridges).
-- `london2300/buildings.py`: 82 full-3D detailed nearby 2300 context buildings, 463 lightweight distant blocks, and 4 substantial, calm 275–405 m 2300 eastern super-tall towers (solid stone floor plates, recessed dark window bays, deeply carved green sky gardens, and disciplined structural diagrids expressed over the solid building volume).
-- `london2300/landmarks/`: Detailed walking-distance landmarks grounded on exact OSM footprints:
-  - `bank_of_england.py`: Soane's windowless Portland-stone curtain wall with coupled fluted Corinthian columns, Tivoli corners, and Baker's upper block with paired copper cupolas.
-  - `royal_exchange.py`: 8-column fluted Corinthian west portico, carved UV-mapped frieze inscription `"THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF"`, pediment relief, east clock tower, Wellington equestrian statue, and London Troops War Memorial.
-  - `mansion_house.py`: High rusticated podium with three front basement arches, twin sweeping balustraded staircases, 6-column fluted Palladian portico, dentilled entablature, and pediment relief.
-  - `no1_poultry.py`: Weathered banded pink/yellow sandstone wedge, recessed prow loggia, cylindrical clock tower with 10:30 AM dial, deep mullioned bays, and rooftop terrace garden.
-  - `midland_bank.py`: Sir Edwin Lutyens' Midland Bank (`27 Poultry` / "The Ned") and Sir Edwin Cooper's `1 Princes Street` along the north side of Mansion House Street & Poultry.
-- `london2300/foliage.py`: Instanced botanical urban forest — 17 mature trees (2 centuries-old London plane prototypes with flaking camo bark, Italian stone pines, holm oaks, gnarled Mediterranean olives) in 12 dressed stone rain gardens & planting beds with instanced sedge/lavender clumps and kerbside fallen plane leaves, casting real dappled shade without alpha-transparency slowdown.
-- `london2300/street_furniture.py`: 6 translucent hyperbolic-paraboloid tensioned fabric shade sails strung high across Poultry, 7 catenary street-lighting cable spans with minimalist dark-bronze luminaires, 5 Bank station heritage cast-iron/Portland-stone stairwell entrances with UV-mapped roundel posts grounded on real OSM exits, 10 slatted-timber & Portland benches, 28 City bollards, 3 drinking fountains with misting caps, 10 litter bins, 12 outdoor café bistro sets outside ground-floor awnings, linear drainage grates, inspection/manhole covers, Sheffield bike stands, and feathered spilt-water puddles.
-- `london2300/humans.py`: Adapted CC0 Quaternius Universal Base Characters loader (auto-downloads once from itch.io into `assets/quaternius/`), dressed for a warm June morning (light linen/cotton tops, summer dresses, skirts, shorts, chinos, trainers, optional woven sun hats and sun parasols) with anatomical bone posing and leg IK for walking, standing, sitting, and cycling.
-- `london2300/crowd.py`: Living street layer with deterministic per-frame animation & motion blur — 16 walking summer pedestrians, 7 seated people on benches & café chairs, 4 standing/chatting figures, 5 parked bicycles, 3 moving bicycles/wooden-box cargo bikes with cyclists, and 3 small, low matte 6-wheeled autonomous delivery robots.
+- `london2300/buildings.py`: 82 full-3D detailed nearby 2300 context buildings, 463 lightweight distant blocks, and 4 substantial, calm 275–405 m 2300 eastern super-tall towers.
+- `london2300/landmarks/`: Detailed walking-distance landmarks grounded on exact OSM footprints: Bank of England, Royal Exchange (+ carved inscription, pediment relief, Wellington statue & War Memorial), Mansion House, No 1 Poultry, and Lutyens' Midland Bank + 1 Princes Street.
+- `london2300/foliage.py`: Mature instanced urban forest — 17 trees across 5 high-density botanical prototypes (centuries-old 17.5–19 m London planes with ~68k realistically sized 15 cm leaves in dense overlapping foliage pads, Italian stone pines, holm oaks, gnarled olives) in 12 dressed-stone rain gardens casting crisp dappled morning shade.
+- `london2300/street_furniture.py`: 6 translucent hypar tensioned shade sails strung high across Poultry, 7 catenary street-lighting spans, 5 Bank station heritage stairwell entrances with `BANK` roundel posts grounded on real OSM exits, 10 benches, 27 bollards, 3 drinking fountains, 10 litter bins, 12 outdoor café bistro sets, drainage grates, inspection covers, bike stands, and feathered spilt-water puddles.
+- `london2300/humans.py` & `london2300/crowd.py`: Adapted CC0 Quaternius Universal Base Characters (auto-downloaded once from itch.io into `assets/quaternius/`, with static garment modifiers baked once at build time) dressed for a warm June morning, animated deterministically per frame with motion blur: 16 walkers, 7 seated patrons, 4 standing figures, 5 parked bikes, 3 moving bikes/cargo bikes with cyclists, and 3 low matte 6-wheeled autonomous delivery robots.
 - `london2300/camera.py`: 28-second first-person walking trajectory (`1.65 m` eye height, `24 mm` full-frame lens, `1.35–1.40 m/s` steady pace, non-sinusoidal step bob with heel-strike jolts, half-frequency lateral sway, coupled roll/pitch, slowed 140° turn from Royal Exchange to Mansion House, slight overshoot + idle drift, light EIS damping, and `f-1, f, f+1` motion-blur keyframing).
 - `london2300/build.py`: Top-level `build_scene(...)` assembling all modules into a `SceneState`.
 
@@ -35,32 +34,32 @@ Always wrap local Mac GPU renders in `~/Development/Personal/alignmentexplained/
 
 ### Local stills
 
-Render the 4 trajectory presets + architectural & street detail views into `renders/`:
+Render the 4 trajectory presets + street/architectural close-ups into `renders/`:
 
 ```zsh
 ~/Development/Personal/alignmentexplained/pipeline3d/gpu_queue.sh \
   .venv/bin/python render.py still --presets walbrook_detail poultry_canopies --samples 48 --scale 75
 ```
 
-Render all presets and all extra views (`midland_bank_poultry`, `royal_exchange_detail`, `walbrook_detail`, `poultry_canopies`):
+Render a single full-quality 1080p frame locally:
 
 ```zsh
 ~/Development/Personal/alignmentexplained/pipeline3d/gpu_queue.sh \
-  .venv/bin/python render.py still --presets --extras --samples 48 --scale 75
+  .venv/bin/python render.py still royal_exchange --samples 96 --scale 100 --out renders/bench_1080p
 ```
 
 ### Local low-res preview clip
 
-Renders every 2nd frame (15 fps rendered, encoded to 30 fps H.264 MP4):
+Renders every 3rd frame with true image-measured causal lagging auto-exposure and head-cam post-processing, encoded to 30 fps H.264 MP4:
 
 ```zsh
 ~/Development/Personal/alignmentexplained/pipeline3d/gpu_queue.sh \
-  .venv/bin/python render.py preview --step 2 --samples 8 --scale 32 --out renders/preview_chunk3.mp4
+  .venv/bin/python render.py preview --step 3 --samples 6 --scale 30 --out renders/preview_chunk4.mp4
 ```
 
 ### Headless remote NVIDIA GPU frame range (Runpod / Linux)
 
-Downloads OSM data, CC0 Poly Haven assets, and CC0 Quaternius Universal Base Characters automatically on first run and auto-detects `OPTIX > CUDA > METAL > CPU`:
+Downloads OSM data, CC0 Poly Haven assets, and CC0 Quaternius Universal Base Characters automatically on first run, auto-detects `OPTIX > CUDA > METAL > CPU`, and runs the full linear-HDR head-cam post-processing pipeline on every frame:
 
 ```bash
 .venv/bin/python render.py frames 0 840 --samples 96 --scale 100 --gpu OPTIX --resume --out frames/cut1
@@ -69,7 +68,7 @@ Downloads OSM data, CC0 Poly Haven assets, and CC0 Quaternius Universal Base Cha
 Encode rendered PNG frames to 1080p H.264 MP4 and a 720p mobile copy:
 
 ```bash
-ffmpeg -y -framerate 30 -i frames/cut1/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart renders/london2300_cut1_1080p.mp4
+ffmpeg -y -framerate 30 -i frames/cut1/%05d.png -c:v libx264 -pix_fmt yuv420p -crf 19 -movflags +faststart renders/london2300_cut1_1080p.mp4
 ffmpeg -y -i renders/london2300_cut1_1080p.mp4 -vf scale=1280:720 -c:v libx264 -pix_fmt yuv420p -crf 21 -movflags +faststart renders/london2300_cut1_720p.mp4
 ```
 
@@ -80,7 +79,7 @@ All third-party assets are CC0 or ODbL and downloaded automatically into gitigno
 - **OpenStreetMap** (ODbL, OpenStreetMap contributors): Building footprints, highways, monuments, and Bank station entrances via OSM v0.6 `/api/0.6/map.json`, cached in `assets/osm/bank_junction_osm.json`.
 - **Quaternius Universal Base Characters** (CC0, https://quaternius.itch.io/universal-base-characters): Rigged male/female base meshes, skin/normal textures, and hairstyles, extracted automatically into `assets/quaternius/universal-base-characters/`.
 - **Poly Haven HDRI** (CC0, https://polyhaven.com):
-  - `kloofendal_48d_partly_cloudy_puresky` (2k `.hdr`): partly-cloudy warm morning sky dome & bounce light.
+  - `kloofendal_48d_partly_cloudy_puresky` (2k `.hdr`): partly-cloudy morning sky dome (desaturated & blended with warm London horizon haze).
 - **Poly Haven PBR textures** (CC0, https://polyhaven.com, 1k `Diffuse`/`Rough`/`nor_gl`):
   - `concrete_wall_006`: fine stone micro-grain/normal base for Portland limestone, York-stone slabs, and No 1 Poultry stonework.
   - `cobblestone_floor_04`: shared-space granite setts and wet Walbrook river-cobble bed.
@@ -93,22 +92,21 @@ All third-party assets are CC0 or ODbL and downloaded automatically into gitigno
   - `bark_brown_02`: tree bark normal/roughness for London plane & Mediterranean trunks.
   - `brown_mud_leaves_01`: damp soil and leaf mulch inside planting beds and rain gardens.
 - **Generated textures** (Pillow, cached in `assets/generated/`):
-  - `royal_exchange_frieze_col_v2.png` & `royal_exchange_frieze_bump_v2.png` (carved `"THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF"` frieze matched to pale creamy Portland stone).
+  - `royal_exchange_frieze_col_v2.png` & `royal_exchange_frieze_bump_v2.png` (carved `"THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF"` frieze).
   - `no1_poultry_clock.png` & `royal_exchange_clock.png` (10:30 AM architectural clock dials).
   - `bank_station_roundel.png` (weathered heritage `BANK` Underground roundel plaque).
 
 ## Performance and state of work
 
-- **Completed (Chunk 1 + Chunk 2 + Chunk 3)**:
-  - Real OSM Bank junction + Poultry geography, 82 3D-detailed 2300 context buildings, 463 distant blocks, and 4 substantial eastern 2300 super-tall towers (solid floor plates & shaded window facades with expressed structural diagrids and carved green sky gardens).
-  - Walking-distance detailed landmarks in calibrated pale creamy London Portland stone (with streaky soot weathering and subtle ashlar replacement stones): Bank of England, Royal Exchange, Mansion House, No 1 Poultry, and Lutyens' Midland Bank + 1 Princes Street.
-  - Large worn rectangular York-stone sandstone slabs, granite-sett carriageways, and the recessed 3D daylit Walbrook stone channel with animated running water and 4 flush footbridges.
-  - Full 2300 street layer: 17 instanced trees (London planes + stone pines, holm oaks, olives) in 12 rain gardens casting dappled shade, 6 translucent hypar shade sails across Poultry, catenary street lighting, 5 Bank station stairwell entrances, benches, bollards, drinking fountains, litter bins, outdoor café seating, drainage grates, inspection covers, bike stands, and feathered spilt-water puddles.
-  - Living animated summer crowd (16 walkers, 7 seated, 4 standing, 5 parked bikes, 3 moving bikes/cargo bikes, 3 low delivery robots) kept at realistic mid-distance from the camera.
-- **Measured local render performance (M2 Pro Metal)**:
-  - Scene build + character rig load + static garment bake + BVH + first-frame compile: ~35 s once per process.
-  - 1440×810 @ 48 samples (stills): **27.4 – 34.8 s/frame**.
-  - 576×324 @ 6 samples (`--step 3`, 280 frames preview): **~2.18 s/frame** (~10.5 min total; baking static garment modifiers once at build time halved per-frame overhead).
-  - Expected Runpod RTX 4090 / L40S OptiX at 1920×1080 @ 96 samples: **~5 – 8 s/frame** (comfortably within the <10 s/frame budget; VRAM well under 8 GB thanks to full instancing of trees, grass clumps, furniture, bikes, and robots).
-- **Next chunk to build**:
-  - **Chunk 4 (Camera realism & final polish)**: Mild 24 mm barrel distortion, subtle edge chromatic aberration & vignette, lagging auto-exposure between shade and bright sky, fine sensor grain, subtle compression softness, and optional extension down Poultry/Cheapside toward St Mary-le-Bow & St Paul's.
+- **Completed (Chunks 1 – 4)**:
+  - Real OSM Bank junction + Poultry geography, detailed landmarks, 82 3D-detailed 2300 context buildings, 463 distant blocks, and 4 substantial eastern super-talls receding into humid summer haze.
+  - Mature dense-canopy London planes (~68k realistic 15 cm leaves per instanced prototype) & Mediterranean trees in rain gardens casting dappled morning shade; Poultry translucent hypar shade sails; recessed 3D daylit Walbrook with animated water & 4 footbridges; Bank station entrances, benches, bollards, drinking fountains, catenary lights, outdoor cafés, drainage grates, inspection covers, puddles, and animated summer crowd + bikes + cargo bikes + delivery robots.
+  - Full linear-HDR small-sensor head-cam post-processing pipeline (`postprocess.py`): 24 mm barrel distortion, subtle lateral edge CA, natural vignetting, causal lagging auto-exposure, photon + shadow read noise, small-sensor colour response with mild sky clipping, and ISP luma sharpening + 4:2:0 chroma softness.
+- **Measured local render performance (Apple M2 Pro Metal)**:
+  - Scene build + mature tree prototypes + character rig load/bake: ~35 s once per process.
+  - **Full-quality 1920×1080 @ 96 samples (`royal_exchange`)**: **87.9 s render** (first frame incl. ~14 s Metal BVH/kernel compile; ~74 s steady-state) **+ 0.59 s camera post-processing**.
+  - 1440×810 @ 48 samples (stills): **27.1 – 32.5 s/frame** steady-state + 0.32 s post.
+  - 576×324 @ 6 samples (`--step 3`, 280-frame preview): ~2.2 s/frame.
+  - **Expected Runpod NVIDIA RTX 4090 / L40S OptiX at 1920×1080 @ 96 samples**: **~6 – 8.5 s/frame** including 0.59 s post-processing (within the <10 s/frame budget; VRAM well under 8 GB).
+- **Ready for**:
+  - Full 840-frame 1080p Runpod OptiX render of Cut 1 (28 s Bank junction -> Poultry), or optional Cut 2 extension down Poultry/Cheapside toward St Mary-le-Bow & St Paul's.

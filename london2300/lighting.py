@@ -33,7 +33,7 @@ def setup_daylight(
     scene: bpy.types.Scene,
     sun_elevation_deg: float = SUN_ELEVATION_DEG,
     sun_azimuth_deg: float = SUN_AZIMUTH_DEG,
-    haze_strength: float = 0.36,
+    haze_strength: float = 0.62,
 ) -> bpy.types.World:
     """Configure a warm, hazy June morning sky with real clouds, bounce light, and aerial perspective.
 
@@ -69,21 +69,40 @@ def setup_daylight(
     env.image = img
     nt.links.new(mp.outputs["Vector"], env.inputs["Vector"])
 
-    # Warm the sky horizon slightly for a hazy June morning in London (+3-4C summer warmth)
+    # Warm, pale, humid London 2300 summer sky: desaturate the high-altitude HDRI and blend
+    # an elevation-dependent pale warm atmospheric horizon veil (preserving soft clouds overhead!)
     hue = nt.nodes.new("ShaderNodeHueSaturation")
-    hue.inputs["Saturation"].default_value = 0.88
-    hue.inputs["Value"].default_value = 1.0
+    hue.inputs["Saturation"].default_value = 0.56
+    hue.inputs["Value"].default_value = 1.12
     nt.links.new(env.outputs["Color"], hue.inputs["Color"])
 
+    # Elevation-dependent milky summer horizon haze (strongest near horizon z=0..0.38, fading toward zenith)
+    sep_sky = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep_sky.inputs["Vector"])
+    horiz_fac = nt.nodes.new("ShaderNodeMapRange")
+    horiz_fac.clamp = True
+    horiz_fac.inputs["From Min"].default_value = 0.02
+    horiz_fac.inputs["From Max"].default_value = 0.44
+    horiz_fac.inputs["To Min"].default_value = 0.62
+    horiz_fac.inputs["To Max"].default_value = 0.14
+    nt.links.new(sep_sky.outputs["Z"], horiz_fac.inputs["Value"])
+
+    sky_hazy = nt.nodes.new("ShaderNodeMix")
+    sky_hazy.data_type = "RGBA"
+    # Pale warm milky summer sky-haze tone
+    sky_hazy.inputs["B"].default_value = (1.32, 1.38, 1.44, 1.0)
+    nt.links.new(horiz_fac.outputs["Result"], sky_hazy.inputs["Factor"])
+    nt.links.new(hue.outputs["Color"], sky_hazy.inputs["A"])
+
     # Separate camera sky brightness vs diffuse/glossy bounce strength so shaded facades
-    # (Mansion House north front, Royal Exchange portico) glow with natural cool-blue June sky fill!
+    # (Mansion House north front, Royal Exchange portico) receive bright airy summer sky fill
     bg_cam = nt.nodes.new("ShaderNodeBackground")
-    bg_cam.inputs["Strength"].default_value = 1.38
-    nt.links.new(hue.outputs["Color"], bg_cam.inputs["Color"])
+    bg_cam.inputs["Strength"].default_value = 1.55
+    nt.links.new(sky_hazy.outputs["Result"], bg_cam.inputs["Color"])
 
     bg_illum = nt.nodes.new("ShaderNodeBackground")
-    bg_illum.inputs["Strength"].default_value = 1.95
-    nt.links.new(hue.outputs["Color"], bg_illum.inputs["Color"])
+    bg_illum.inputs["Strength"].default_value = 2.05
+    nt.links.new(sky_hazy.outputs["Result"], bg_illum.inputs["Color"])
 
     mix_sh = nt.nodes.new("ShaderNodeMixShader")
     nt.links.new(lp.outputs["Is Camera Ray"], mix_sh.inputs["Fac"])
@@ -103,30 +122,30 @@ def setup_daylight(
     from mathutils import Vector
 
     sun_data = bpy.data.lights.new("JuneMorningSun", "SUN")
-    sun_data.energy = 3.6
-    sun_data.color = (1.0, 0.94, 0.84)  # warm summer morning sunlight
-    sun_data.angle = math.radians(1.35)  # slightly hazy sun disc -> realistic soft shadow penumbra
+    sun_data.energy = 3.85
+    sun_data.color = (1.0, 0.945, 0.855)  # warm hazy summer morning sunlight
+    sun_data.angle = math.radians(1.65)   # slightly hazier sun disc -> softer summer shadow penumbra
     sun_obj = bpy.data.objects.new("JuneMorningSun", sun_data)
     scene.collection.objects.link(sun_obj)
     # Sun light emits along its local -Z axis -> point -Z from sun_dir_from toward origin
     sun_obj.rotation_euler = (-Vector(sun_dir_from)).to_track_quat("-Z", "Y").to_euler()
 
-    # Exposure calibrated for HDRI + Sun under AgX (keeps sunlit Portland creamy, shaded Mansion House airy)
+    # Exposure calibrated for linear HDR handoff (or AgX preview); postprocess.py handles camera AE & tone curve
     scene.view_settings.exposure = -0.58
 
-    # Configure Mist pass for realistic June morning aerial perspective (zero volumetric raymarch cost!)
-    # Foreground & immediate Bank junction landmarks (<70m) stay crisp and punchy;
-    # distant Poultry/Cheapside (120-300m) and 400-600m eastern super-talls wash smoothly into warm sky haze.
+    # Configure Mist pass for realistic humid June morning aerial perspective (zero volumetric raymarch cost!)
+    # Foreground Bank junction (<42m) stays crisp; Royal Exchange (~75m) gets a faint breath of warm air;
+    # Poultry/Cheapside (120-260m) softens gently; eastern 520-660m super-talls sit far back in pale summer haze.
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 65.0
-    world.mist_settings.depth = 680.0
-    world.mist_settings.falloff = "QUADRATIC"
+    world.mist_settings.start = 42.0
+    world.mist_settings.depth = 520.0
+    world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
     return world
 
 
-def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 0.36) -> None:
+def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 0.62) -> None:
     """Apply distance-based warm aerial perspective haze (preserving sky clouds) + subtle optical bloom."""
     scene.render.use_compositing = True
     scene.view_layers[0].use_pass_mist = True
@@ -167,29 +186,29 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(haze_scaled.outputs["Value"], haze_fac.inputs[0])
     nt.links.new(is_geo.outputs["Value"], haze_fac.inputs[1])
 
-    # Scene-referred warm hazy London summer horizon radiance (matched to HDRI sky blue-gold)
+    # Scene-referred pale warm hazy London summer horizon radiance (blends far towers cleanly into pale hazy sky)
     mix_haze = nt.nodes.new("ShaderNodeMix")
     mix_haze.data_type = "RGBA"
-    mix_haze.inputs["B"].default_value = (1.02, 1.18, 1.42, 1.0)
+    mix_haze.inputs["B"].default_value = (1.58, 1.64, 1.72, 1.0)
     nt.links.new(haze_fac.outputs["Value"], mix_haze.inputs["Factor"])
     nt.links.new(rl.outputs["Image"], mix_haze.inputs["A"])
 
-    # Subtle clamped optical haze glow (clamped so sweeping past the HDRI sun disc never blows out)
+    # Subtle clamped optical haze glow / lens veiling flare around bright sky edges
     glare = nt.nodes.new("CompositorNodeGlare")
     if "Type" in glare.inputs:
         glare.inputs["Type"].default_value = "Fog Glow"
         glare.inputs["Quality"].default_value = "Medium"
-        glare.inputs["Threshold"].default_value = 2.0
+        glare.inputs["Threshold"].default_value = 1.65
         glare.inputs["Clamp"].default_value = True
-        glare.inputs["Maximum"].default_value = 3.5
-        glare.inputs["Strength"].default_value = 0.08
-        glare.inputs["Size"].default_value = 0.55
+        glare.inputs["Maximum"].default_value = 4.0
+        glare.inputs["Strength"].default_value = 0.12
+        glare.inputs["Size"].default_value = 0.65
     else:
         glare.glare_type = "FOG_GLOW"
         glare.quality = "MEDIUM"
-        glare.threshold = 2.0
-        glare.mix = -0.90
-        glare.size = 6
+        glare.threshold = 1.65
+        glare.mix = -0.86
+        glare.size = 7
 
     nt.links.new(mix_haze.outputs["Result"], glare.inputs["Image"])
 

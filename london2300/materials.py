@@ -154,18 +154,18 @@ def _add_world_weathering_chain(
         nt.links.new(cur_col, mix_rep.inputs["A"])
         cur_col = mix_rep.outputs["Result"]
 
-    # 2. Rain-bleached sugary patches (exposed surfaces)
+    # 2. Rain-bleached sugary patches (exposed surfaces) & macro mottled stone variation
     if bleach_rgb is not None and bleach_strength > 0.0:
         b_noise = nt.nodes.new("ShaderNodeTexNoise")
-        b_noise.inputs["Scale"].default_value = 0.16
+        b_noise.inputs["Scale"].default_value = 0.14
         b_noise.inputs["Detail"].default_value = 6.0
         b_noise.inputs["Roughness"].default_value = 0.65
         nt.links.new(pos_out, b_noise.inputs["Vector"])
 
         b_fac = nt.nodes.new("ShaderNodeMapRange")
         b_fac.clamp = True
-        b_fac.inputs["From Min"].default_value = 0.50
-        b_fac.inputs["From Max"].default_value = 0.76
+        b_fac.inputs["From Min"].default_value = 0.46
+        b_fac.inputs["From Max"].default_value = 0.66
         b_fac.inputs["To Min"].default_value = 0.0
         b_fac.inputs["To Max"].default_value = bleach_strength
         nt.links.new(b_noise.outputs["Fac"], b_fac.inputs["Value"])
@@ -177,24 +177,42 @@ def _add_world_weathering_chain(
         nt.links.new(cur_col, mix_b.inputs["A"])
         cur_col = mix_b.outputs["Result"]
 
-    # 3. Vertical soot/rain streaks (authentic London Portland streaky drip weathering)
+    # 3. Vertical soot/rain-drip streaks (two-scale vertical noise tuned to Blender Perlin [0.35..0.68] range)
     if streak_strength > 0.0:
+        # Broad rain-wash / soot-drip bands across masonry facades
         s_map = nt.nodes.new("ShaderNodeMapping")
-        s_map.inputs["Scale"].default_value = (0.65, 0.65, 0.065)
+        s_map.inputs["Scale"].default_value = (0.75, 0.75, 0.075)
         nt.links.new(pos_out, s_map.inputs["Vector"])
         s_noise = nt.nodes.new("ShaderNodeTexNoise")
-        s_noise.inputs["Scale"].default_value = 2.1
-        s_noise.inputs["Detail"].default_value = 7.0
-        s_noise.inputs["Roughness"].default_value = 0.66
+        s_noise.inputs["Scale"].default_value = 2.4
+        s_noise.inputs["Detail"].default_value = 8.0
+        s_noise.inputs["Roughness"].default_value = 0.68
         nt.links.new(s_map.outputs["Vector"], s_noise.inputs["Vector"])
+
+        # Fine sharp runoff streaks (under sills, ledges & rustication channels)
+        f_map = nt.nodes.new("ShaderNodeMapping")
+        f_map.inputs["Scale"].default_value = (1.85, 1.85, 0.14)
+        nt.links.new(pos_out, f_map.inputs["Vector"])
+        f_noise = nt.nodes.new("ShaderNodeTexNoise")
+        f_noise.inputs["Scale"].default_value = 3.2
+        f_noise.inputs["Detail"].default_value = 7.0
+        f_noise.inputs["Roughness"].default_value = 0.70
+        nt.links.new(f_map.outputs["Vector"], f_noise.inputs["Vector"])
+
+        # Combine broad & fine streaks
+        s_comb = nt.nodes.new("ShaderNodeMix")
+        s_comb.data_type = "FLOAT"
+        s_comb.inputs["Factor"].default_value = 0.42
+        nt.links.new(s_noise.outputs["Fac"], s_comb.inputs["A"])
+        nt.links.new(f_noise.outputs["Fac"], s_comb.inputs["B"])
 
         s_fac = nt.nodes.new("ShaderNodeMapRange")
         s_fac.clamp = True
-        s_fac.inputs["From Min"].default_value = 0.50
-        s_fac.inputs["From Max"].default_value = 0.78
+        s_fac.inputs["From Min"].default_value = 0.45
+        s_fac.inputs["From Max"].default_value = 0.61
         s_fac.inputs["To Min"].default_value = 0.0
         s_fac.inputs["To Max"].default_value = streak_strength
-        nt.links.new(s_noise.outputs["Fac"], s_fac.inputs["Value"])
+        nt.links.new(s_comb.outputs["Result"], s_fac.inputs["Value"])
 
         mix_s = nt.nodes.new("ShaderNodeMix")
         mix_s.data_type = "RGBA"
@@ -203,7 +221,7 @@ def _add_world_weathering_chain(
         nt.links.new(cur_col, mix_s.inputs["A"])
         cur_col = mix_s.outputs["Result"]
 
-    # 4. Ambient Occlusion soot in sheltered recesses, cornices, porticoes, column flutes
+    # 4. Ambient Occlusion soot in sheltered recesses, under cornices, ledges, capitals & porticoes
     if ao_soot_strength > 0.0:
         ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
         ao.samples = 8
@@ -211,8 +229,8 @@ def _add_world_weathering_chain(
 
         ao_inv = nt.nodes.new("ShaderNodeMapRange")
         ao_inv.clamp = True
-        ao_inv.inputs["From Min"].default_value = 0.16
-        ao_inv.inputs["From Max"].default_value = 0.78
+        ao_inv.inputs["From Min"].default_value = 0.22
+        ao_inv.inputs["From Max"].default_value = 0.90
         ao_inv.inputs["To Min"].default_value = ao_soot_strength
         ao_inv.inputs["To Max"].default_value = 0.0
         nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
@@ -998,15 +1016,15 @@ def make_york_stone_paving(name: str = "york_stone_paving") -> bpy.types.Materia
     nt.links.new(slabs.outputs["Color"], col_grain.inputs["A"])
     nt.links.new(g_rng.outputs["Result"], col_grain.inputs["B"])
 
-    # Macro foot-traffic wear & subtle urban staining
+    # Macro foot-traffic wear & varied urban staining (tuned to Blender noise [0.35..0.68] range!)
     macro = nt.nodes.new("ShaderNodeTexNoise")
-    macro.inputs["Scale"].default_value = 0.09
+    macro.inputs["Scale"].default_value = 0.085
     macro.inputs["Detail"].default_value = 6.0
     macro.inputs["Roughness"].default_value = 0.65
     nt.links.new(pos, macro.inputs["Vector"])
 
     stains = nt.nodes.new("ShaderNodeTexNoise")
-    stains.inputs["Scale"].default_value = 0.55
+    stains.inputs["Scale"].default_value = 0.52
     stains.inputs["Detail"].default_value = 6.0
     stains.inputs["Roughness"].default_value = 0.72
     nt.links.new(pos, stains.inputs["Vector"])
@@ -1014,29 +1032,29 @@ def make_york_stone_paving(name: str = "york_stone_paving") -> bpy.types.Materia
     m_fac = nt.nodes.new("ShaderNodeMapRange")
     m_fac.clamp = True
     m_fac.inputs["From Min"].default_value = 0.44
-    m_fac.inputs["From Max"].default_value = 0.76
+    m_fac.inputs["From Max"].default_value = 0.64
     m_fac.inputs["To Min"].default_value = 0.0
-    m_fac.inputs["To Max"].default_value = 0.38
+    m_fac.inputs["To Max"].default_value = 0.44
     nt.links.new(macro.outputs["Fac"], m_fac.inputs["Value"])
 
     mix_macro = nt.nodes.new("ShaderNodeMix")
     mix_macro.data_type = "RGBA"
-    mix_macro.inputs["B"].default_value = (0.22, 0.21, 0.185, 1.0)
+    mix_macro.inputs["B"].default_value = (0.20, 0.19, 0.165, 1.0)
     nt.links.new(m_fac.outputs["Result"], mix_macro.inputs["Factor"])
     nt.links.new(col_grain.outputs["Result"], mix_macro.inputs["A"])
 
     # Smaller dark stains (coffee/leaf-tannin/scuffs)
     s_fac = nt.nodes.new("ShaderNodeMapRange")
     s_fac.clamp = True
-    s_fac.inputs["From Min"].default_value = 0.60
-    s_fac.inputs["From Max"].default_value = 0.82
+    s_fac.inputs["From Min"].default_value = 0.53
+    s_fac.inputs["From Max"].default_value = 0.67
     s_fac.inputs["To Min"].default_value = 0.0
-    s_fac.inputs["To Max"].default_value = 0.30
+    s_fac.inputs["To Max"].default_value = 0.34
     nt.links.new(stains.outputs["Fac"], s_fac.inputs["Value"])
 
     mix_st = nt.nodes.new("ShaderNodeMix")
     mix_st.data_type = "RGBA"
-    mix_st.inputs["B"].default_value = (0.14, 0.135, 0.12, 1.0)
+    mix_st.inputs["B"].default_value = (0.12, 0.115, 0.105, 1.0)
     nt.links.new(s_fac.outputs["Result"], mix_st.inputs["Factor"])
     nt.links.new(mix_macro.outputs["Result"], mix_st.inputs["A"])
 
@@ -1517,8 +1535,8 @@ def make_portland_ashlar_pbr(
         r_mul.outputs["Value"],
         ao_distance=ao_distance,
         ao_soot_strength=ao_soot_strength,
-        soot_rgb=(0.14, 0.135, 0.125),
-        bleach_rgb=(0.76, 0.74, 0.68),
+        soot_rgb=(0.11, 0.105, 0.095),
+        bleach_rgb=(0.78, 0.76, 0.70),
         bleach_strength=bleach_strength,
         base_grime_height=base_grime_height,
         base_grime_strength=base_grime_strength,
@@ -1547,55 +1565,56 @@ def make_portland_ashlar_pbr(
 
 def build_materials() -> MaterialPalette:
     """Create and return the shared PBR + London weathering + street-layer material palette."""
-    # Pale creamy off-white London Portland limestone with authentic streaky rain-soot weathering
-    # (light creamy limestone even in north shade, without clipping chalk-white in direct sun!)
+    # Pale creamy London Portland limestone with rich, authentic London weathering:
+    # pale creamy base (stays light in north-facing shade), crisp dark rain streaks under cornices/sills,
+    # sheltered AO crevice soot, ground-level splash staining, and rain-bleached exposed patches.
     portland_clean = make_portland_ashlar_pbr(
         "portland_clean",
-        base_rgb=(0.60, 0.57, 0.50),
-        ao_distance=1.5,
-        ao_soot_strength=0.36,
-        bleach_strength=0.22,
-        base_grime_height=1.35,
-        base_grime_strength=0.26,
-        streak_strength=0.26,
+        base_rgb=(0.64, 0.61, 0.54),
+        ao_distance=2.0,
+        ao_soot_strength=0.46,
+        bleach_strength=0.26,
+        base_grime_height=1.65,
+        base_grime_strength=0.36,
+        streak_strength=0.36,
         replaced_block_strength=0.07,
-        ashlar_mortar_strength=0.14,
+        ashlar_mortar_strength=0.16,
     )
     portland_weathered = make_portland_ashlar_pbr(
         "portland_weathered",
-        base_rgb=(0.56, 0.53, 0.46),
-        ao_distance=2.0,
-        ao_soot_strength=0.48,
-        bleach_strength=0.30,
-        base_grime_height=1.60,
-        base_grime_strength=0.34,
-        streak_strength=0.42,
+        base_rgb=(0.58, 0.55, 0.48),
+        ao_distance=2.4,
+        ao_soot_strength=0.56,
+        bleach_strength=0.34,
+        base_grime_height=1.95,
+        base_grime_strength=0.44,
+        streak_strength=0.48,
         replaced_block_strength=0.08,
-        ashlar_mortar_strength=0.16,
+        ashlar_mortar_strength=0.18,
     )
     portland_dark = make_portland_ashlar_pbr(
         "portland_dark",
-        base_rgb=(0.44, 0.42, 0.37),
-        ao_distance=1.7,
-        ao_soot_strength=0.42,
-        bleach_strength=0.14,
-        base_grime_height=1.65,
-        base_grime_strength=0.34,
-        streak_strength=0.28,
+        base_rgb=(0.47, 0.45, 0.39),
+        ao_distance=2.1,
+        ao_soot_strength=0.52,
+        bleach_strength=0.18,
+        base_grime_height=2.0,
+        base_grime_strength=0.46,
+        streak_strength=0.38,
         replaced_block_strength=0.05,
-        ashlar_mortar_strength=0.20,
+        ashlar_mortar_strength=0.22,
         block_scale=0.88,
     )
     # Smooth carved creamy Portland stone for fluted columns, capitals & sculptures
     portland_column = make_portland_ashlar_pbr(
         "portland_column",
-        base_rgb=(0.63, 0.60, 0.53),
-        ao_distance=0.85,
-        ao_soot_strength=0.34,
-        bleach_strength=0.24,
-        base_grime_height=1.2,
-        base_grime_strength=0.24,
-        streak_strength=0.28,
+        base_rgb=(0.65, 0.62, 0.55),
+        ao_distance=1.1,
+        ao_soot_strength=0.44,
+        bleach_strength=0.28,
+        base_grime_height=1.45,
+        base_grime_strength=0.32,
+        streak_strength=0.36,
         replaced_block_strength=0.0,
         ashlar_mortar_strength=0.0,
     )

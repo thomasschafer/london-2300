@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Render a frame range on a rented Runpod GPU, copy the frames back, then delete the pod.
+
+  python3 runpod_render.py 0 840 --out frames/cut1 [--samples 96] [--max-minutes 120] [--gpus "A,B"]
+
+Frames are `render.py frames` output (one PNG per frame, named by frame number), copied into --out. The code and the
+local asset cache (assets/: OSM data, Poly Haven textures, Quaternius characters) are uploaded together, so the pod
+downloads nothing but Python packages. Needs runpodctl configured (`runpodctl doctor`). The pod is deleted when the
+script ends, however it ends, after copying back whatever frames exist (rerun with the same range and --out to
+resume: frames already present locally are skipped on the pod too). Check `runpodctl pod list` is empty if this
+script was killed.
+"""
+import argparse, json, os, subprocess, tarfile, tempfile, time
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+IMAGE = 'runpod/pytorch:1.0.3-cu1281-torch291-ubuntu2404'
+# tried in order until one is available: good ray-tracing performance per dollar first
+GPUS = ['NVIDIA RTX PRO 4000 Blackwell', 'NVIDIA A40', 'NVIDIA GeForce RTX 4090', 'NVIDIA RTX PRO 4500 Blackwell',
+        'NVIDIA L40S']
+KEY = os.path.expanduser('~/.runpod/ssh/runpodctl-ssh-key')
+BUNDLE = ['render.py', 'london2300', 'assets']
+SETUP = ('export LC_ALL=C.UTF-8 LANG=C.UTF-8; set -e; '
+         'apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libxrender1 libxi6 '
+         'libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1 libxfixes3 ffmpeg >/dev/null; '
+         'mkdir -p /root/l2300 && tar xzf /root/bundle.tgz -C /root/l2300 && cd /root/l2300 && '
+         'uv venv -q -p 3.11 .venv && uv pip install -q -p .venv/bin/python bpy==5.0.1 numpy scipy pillow shapely '
+         'pyproj requests && .venv/bin/python -c "import bpy; print(\'bpy\', bpy.app.version_string)"')
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, text=True, **kw)
+
+
+def delete_strays(name):
+    """Delete leftover pods named `name`, i.e. made by this run (a failed --wait keeps the pod, and it would keep
+    billing). Each run has its own name, so parallel runs never delete each other's pods."""
+    pods = json.loads(subprocess.run(['runpodctl', 'pod', 'list'], text=True, capture_output=True, check=True).stdout)
+    for p in pods:
+        if p.get('name') == name:
+            run(['runpodctl', 'pod', 'delete', p['id']], capture_output=True)
+            print(f'deleted stray pod {p["id"]}', flush=True)
+
+
+def bundle(skip_frames):
+    out = os.path.join(tempfile.mkdtemp(), 'bundle.tgz')
+    with tarfile.open(out, 'w:gz') as t:
+        for p in BUNDLE:
+            t.add(os.path.join(ROOT, p), arcname=p,
+                  filter=lambda i: None if '__pycache__' in i.name or i.name.endswith('.blend1') else i)
+        # empty placeholder files for frames we already have, so --resume skips them on the pod
+        for name in skip_frames:
+            info = tarfile.TarInfo(f'out/{name}')
+            t.addfile(info)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('f0', type=int); ap.add_argument('f1', type=int, help='end frame (exclusive)')
+    ap.add_argument('--out', required=True, help='local directory for the frames')
+    ap.add_argument('--samples', type=int, default=96)
+    ap.add_argument('--scale', type=int, default=100)
+    ap.add_argument('--extra', default='', help='extra arguments for render.py frames')
+    ap.add_argument('--max-minutes', type=float, default=120, help='stop rendering after this long, to cap spend')
+    ap.add_argument('--gpus', default=','.join(GPUS), help='comma-separated GPU ids to try in order')
+    a = ap.parse_args()
+    dest = os.path.abspath(a.out); os.makedirs(dest, exist_ok=True)
+    have = sorted(f for f in os.listdir(dest) if f.endswith('.png') and os.path.getsize(os.path.join(dest, f)))
+    tgz = bundle(have)
+    print(f'bundle {os.path.getsize(tgz) / 1e6:.0f} MB; {len(have)} frames already local', flush=True)
+
+    pod_name = f'l2300-render-{os.getpid()}'
+    pod, errors = None, []
+    for gpu in a.gpus.split(','):
+        out = subprocess.run(['runpodctl', 'pod', 'create', '--name', pod_name, '--image', IMAGE, '--gpu-id', gpu,
+                              '--container-disk-in-gb', '30', '--ports', '22/tcp', '--wait', '--wait-timeout', '10m'],
+                             text=True, capture_output=True)
+        text = out.stdout[out.stdout.index('{'):] if '{' in out.stdout else ''
+        if not out.returncode and text and 'error' not in json.loads(text):
+            pod = json.loads(text)
+            break
+        errors.append(f'{gpu}: {(out.stdout + out.stderr).strip()[-200:]}')
+        delete_strays(pod_name)
+    if not pod:
+        raise SystemExit('no GPU available:\n' + '\n'.join(errors))
+    pod_id, ip, port = pod['id'], pod['ssh']['ip'], str(pod['ssh']['port'])
+    print(f'pod {pod_id} ({pod["machine"]["gpuId"]}, ${pod["costPerHr"]}/h) at {ip}:{port}', flush=True)
+    ssh = ['ssh', '-i', KEY, '-p', port, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30',
+           f'root@{ip}']
+    started = time.time()
+    try:
+        run(['scp', '-i', KEY, '-P', port, '-o', 'StrictHostKeyChecking=accept-new', '-q', tgz,
+             f'root@{ip}:/root/bundle.tgz'])
+        run(ssh + [SETUP])
+        budget = max(60, int(a.max_minutes * 60 - (time.time() - started)))
+        print(f'rendering frames {a.f0}-{a.f1} (time cap {budget // 60} min)', flush=True)
+        r = subprocess.run(ssh + [
+            f'export LC_ALL=C.UTF-8; cd /root/l2300 && '
+            f'timeout {budget} .venv/bin/python render.py frames {a.f0} {a.f1} --samples {a.samples} '
+            f'--scale {a.scale} --gpu OPTIX --out out --resume {a.extra} 2>&1 '
+            f'| grep --line-buffered -E "rendering on|^frame|Rendered|Error|Traceback|s/frame"'], text=True)
+        if r.returncode:
+            print(f'render exited with {r.returncode} (124 means the time cap was hit)', flush=True)
+    finally:
+        try:
+            with subprocess.Popen(ssh + ['cd /root/l2300/out 2>/dev/null && find . -name "*.png" -size +0 '
+                                         '| tar cf - -T -'], stdout=subprocess.PIPE) as p:
+                run(['tar', 'xf', '-', '-C', dest], stdin=p.stdout)
+        finally:
+            run(['runpodctl', 'pod', 'delete', pod_id], capture_output=True)
+            mins = (time.time() - started) / 60
+            n = len([f for f in os.listdir(dest) if f.endswith('.png')])
+            print(f'pod {pod_id} deleted after {mins:.1f} min (about ${pod["costPerHr"] * mins / 60:.2f}); '
+                  f'{n} frames in {os.path.relpath(dest, ROOT)}', flush=True)
+
+
+if __name__ == '__main__':
+    main()

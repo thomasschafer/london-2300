@@ -5,11 +5,11 @@ Supports:
   1. Key stills or arbitrary timestamps (local or remote):
        .venv/bin/python render.py still --presets --samples 48 --scale 75
        .venv/bin/python render.py still 1.2 6.4 25.2 --samples 64 --scale 100
-  2. Low-res local preview clip (encodes to H.264 MP4 via ffmpeg):
-       .venv/bin/python render.py preview --step 3 --samples 12 --scale 35
+  2. Low-res local preview clip with true image-measured lagging auto-exposure & camera post:
+       .venv/bin/python render.py preview --step 3 --samples 6 --scale 30 --out renders/preview_chunk4.mp4
   3. Full-quality headless frame ranges (designed for Runpod NVIDIA OptiX/CUDA or multi-worker):
-       .venv/bin/python render.py frames 0 780 --samples 96 --scale 100 --gpu AUTO
-       .venv/bin/python render.py frames --t0 0 --t1 26 --gpu OPTIX --out frames/cut1
+       .venv/bin/python render.py frames 0 840 --samples 96 --scale 100 --gpu AUTO
+       .venv/bin/python render.py frames --t0 0 --t1 28 --gpu OPTIX --out frames/cut1
 
 Environment variable overrides (compatible with pipeline3d conventions):
   GPU (AUTO|OPTIX|CUDA|METAL|CPU|1), SAMPLES, SCALE, STEP, WORKER, WORKERS.
@@ -21,7 +21,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 import time
 
 import bpy
@@ -30,6 +29,15 @@ from london2300.build import build_scene
 from london2300.camera import EXTRA_VIEWS, KEY_MOMENTS, pose_camera_at_frame, pose_camera_static
 from london2300.config import CLIP_DURATION, FPS, FRAMES_DIR, RENDERS_DIR
 from london2300.crowd import animate_street_life
+from london2300.postprocess import (
+    DEFAULT_POST_CONFIG,
+    _measure_scene_ev_target,
+    compute_lagged_ae_sequence,
+    compute_trajectory_ae_ev,
+    load_exr_via_bpy,
+    process_hdr_frame,
+    save_rgb_png,
+)
 from london2300.streets import animate_walbrook
 
 
@@ -43,7 +51,19 @@ def _env_str(name: str, default: str) -> str:
     return val if val is not None and val != "" else default
 
 
-def _render_frame(state, frame: int, filepath: str, motion_blur: bool = True) -> float:
+def _set_output_format(scene: bpy.types.Scene, use_exr: bool) -> None:
+    if use_exr:
+        scene.render.image_settings.file_format = "OPEN_EXR"
+        scene.render.image_settings.color_mode = "RGB"
+        scene.render.image_settings.color_depth = "32"
+        scene.render.image_settings.exr_codec = "ZIP"
+    else:
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGB"
+        scene.render.image_settings.color_depth = "8"
+
+
+def _render_raw_frame(state, frame: int, filepath: str, motion_blur: bool = True) -> float:
     animate_street_life(state.street_life, state.scene, frame, fps=FPS, motion_blur=motion_blur)
     animate_walbrook(state.materials, frame / float(FPS))
     pose_camera_at_frame(state.scene, state.camera, state.trajectory, frame, fps=FPS, keyframe_motion_blur=motion_blur)
@@ -51,6 +71,35 @@ def _render_frame(state, frame: int, filepath: str, motion_blur: bool = True) ->
     t0 = time.time()
     bpy.ops.render.render(write_still=True)
     return time.time() - t0
+
+
+def _render_frame_with_post(
+    state,
+    frame: int,
+    out_png_path: str,
+    motion_blur: bool = True,
+    apply_post: bool = True,
+    keep_exr: bool = False,
+) -> tuple[float, float]:
+    """Render `frame` and apply the linear-HDR smart-glasses camera post-processing pipeline.
+    Returns `(render_sec, post_sec)`."""
+    if not apply_post:
+        _set_output_format(state.scene, use_exr=False)
+        return _render_raw_frame(state, frame, out_png_path, motion_blur=motion_blur), 0.0
+
+    _set_output_format(state.scene, use_exr=True)
+    exr_path = os.path.splitext(out_png_path)[0] + ".exr"
+    dt_ren = _render_raw_frame(state, frame, exr_path, motion_blur=motion_blur)
+
+    t_p0 = time.time()
+    hdr = load_exr_via_bpy(exr_path)
+    ae_ev = compute_trajectory_ae_ev(frame / float(FPS))
+    rgb_u8 = process_hdr_frame(hdr, frame_seed=frame, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+    save_rgb_png(rgb_u8, out_png_path)
+    if not keep_exr and os.path.exists(exr_path):
+        os.remove(exr_path)
+    dt_post = time.time() - t_p0
+    return dt_ren, dt_post
 
 
 def cmd_still(args: argparse.Namespace) -> None:
@@ -79,22 +128,55 @@ def cmd_still(args: argparse.Namespace) -> None:
         gpu_mode=args.gpu,
         motion_blur=not args.no_motion_blur,
     )
-    for filename, target in targets:
+    apply_post = not args.no_post
+
+    for idx, (filename, target) in enumerate(targets):
         out_path = os.path.join(args.out, filename)
         if isinstance(target, tuple):
-            # Pose street life at a lively mid-clip timestamp (t=12s) for static detail views
             animate_street_life(state.street_life, state.scene, int(round(12.0 * FPS)), fps=FPS, motion_blur=False)
             animate_walbrook(state.materials, 12.0)
             pose_camera_static(state.scene, state.camera, *target)
-            state.scene.render.filepath = out_path
-            t0 = time.time()
-            bpy.ops.render.render(write_still=True)
-            dt = time.time() - t0
-            print(f"still {filename} (static view): {dt:.1f}s -> {out_path}", flush=True)
+            if apply_post:
+                _set_output_format(state.scene, use_exr=True)
+                exr_path = os.path.splitext(out_path)[0] + ".exr"
+                state.scene.render.filepath = exr_path
+                t0 = time.time()
+                bpy.ops.render.render(write_still=True)
+                dt_ren = time.time() - t0
+                tp0 = time.time()
+                hdr = load_exr_via_bpy(exr_path)
+                ae_ev = _measure_scene_ev_target(hdr, DEFAULT_POST_CONFIG.base_ev)
+                rgb_u8 = process_hdr_frame(hdr, frame_seed=1000 + idx, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+                save_rgb_png(rgb_u8, out_path)
+                if not args.keep_exr and os.path.exists(exr_path):
+                    os.remove(exr_path)
+                dt_post = time.time() - tp0
+                print(
+                    f"still {filename} (static view, AE={ae_ev:+.2f}EV): {dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
+                    flush=True,
+                )
+            else:
+                _set_output_format(state.scene, use_exr=False)
+                state.scene.render.filepath = out_path
+                t0 = time.time()
+                bpy.ops.render.render(write_still=True)
+                print(f"still {filename} (static view, raw): {time.time() - t0:.1f}s -> {out_path}", flush=True)
         else:
             frame = int(round(target * FPS))
-            dt = _render_frame(state, frame, out_path, motion_blur=not args.no_motion_blur)
-            print(f"still {filename} (t={target:.2f}s, f={frame}): {dt:.1f}s -> {out_path}", flush=True)
+            dt_ren, dt_post = _render_frame_with_post(
+                state,
+                frame,
+                out_path,
+                motion_blur=not args.no_motion_blur,
+                apply_post=apply_post,
+                keep_exr=args.keep_exr,
+            )
+            ae_ev = compute_trajectory_ae_ev(target) if apply_post else 0.0
+            print(
+                f"still {filename} (t={target:.2f}s, f={frame}, AE={ae_ev:+.2f}EV): "
+                f"{dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
+                flush=True,
+            )
 
 
 def cmd_frames(args: argparse.Namespace) -> None:
@@ -118,6 +200,7 @@ def cmd_frames(args: argparse.Namespace) -> None:
     step = max(1, args.step)
     worker = args.worker
     workers = max(1, args.workers)
+    apply_post = not args.no_post
 
     total = 0
     t_start = time.time()
@@ -125,9 +208,16 @@ def cmd_frames(args: argparse.Namespace) -> None:
         out_path = os.path.join(args.out, f"{f:05d}.png")
         if args.resume and os.path.exists(out_path):
             continue
-        dt = _render_frame(state, f, out_path, motion_blur=not args.no_motion_blur)
+        dt_ren, dt_post = _render_frame_with_post(
+            state,
+            f,
+            out_path,
+            motion_blur=not args.no_motion_blur,
+            apply_post=apply_post,
+            keep_exr=args.keep_exr,
+        )
         total += 1
-        print(f"frame {f:05d} (t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
+        print(f"frame {f:05d} (t={f / FPS:.2f}s): {dt_ren:.2f}s render + {dt_post:.2f}s post", flush=True)
 
     elapsed = time.time() - t_start
     avg = elapsed / max(total, 1)
@@ -143,6 +233,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
     f0 = int(round(args.t0 * FPS))
     f1 = int(round(args.t1 * FPS))
     step = max(1, args.step)
+    apply_post = not args.no_post
 
     state = build_scene(
         samples=args.samples,
@@ -153,11 +244,46 @@ def cmd_preview(args: argparse.Namespace) -> None:
 
     frames_list = list(range(f0, f1, step))
     t_start = time.time()
-    for idx, f in enumerate(frames_list):
-        out_path = os.path.join(tmp_dir, f"{idx:05d}.png")
-        dt = _render_frame(state, f, out_path, motion_blur=not args.no_motion_blur)
-        if idx % 10 == 0 or idx == len(frames_list) - 1:
-            print(f"preview {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
+
+    if apply_post:
+        # Pass 1: Render linear float32 EXRs and measure per-frame scene brightness for true causal AE lag
+        _set_output_format(state.scene, use_exr=True)
+        ev_targets: list[float] = []
+        exr_paths: list[str] = []
+        for idx, f in enumerate(frames_list):
+            exr_path = os.path.join(tmp_dir, f"{idx:05d}.exr")
+            dt = _render_raw_frame(state, f, exr_path, motion_blur=not args.no_motion_blur)
+            hdr = load_exr_via_bpy(exr_path)
+            ev_targets.append(_measure_scene_ev_target(hdr, DEFAULT_POST_CONFIG.base_ev))
+            exr_paths.append(exr_path)
+            if idx % 15 == 0 or idx == len(frames_list) - 1:
+                print(
+                    f"preview render {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s, "
+                    f"target_AE={ev_targets[-1]:+.2f}EV",
+                    flush=True,
+                )
+
+        # Pass 2: Causal 1st-order lagged auto-exposure across the full clip + optical/sensor camera pipeline
+        dt_step = step / float(FPS)
+        ev_lagged = compute_lagged_ae_sequence(ev_targets, dt=dt_step, tau_sec=0.68)
+        t_post0 = time.time()
+        for idx, (f, exr_path, ae_ev) in enumerate(zip(frames_list, exr_paths, ev_lagged)):
+            hdr = load_exr_via_bpy(exr_path)
+            rgb_u8 = process_hdr_frame(hdr, frame_seed=f, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+            save_rgb_png(rgb_u8, os.path.join(tmp_dir, f"{idx:05d}.png"))
+            os.remove(exr_path)
+        print(
+            f"Camera post-processed {len(frames_list)} preview frames in {time.time() - t_post0:.1f}s "
+            f"(AE range {min(ev_lagged):+.2f}..{max(ev_lagged):+.2f} EV)",
+            flush=True,
+        )
+    else:
+        _set_output_format(state.scene, use_exr=False)
+        for idx, f in enumerate(frames_list):
+            out_path = os.path.join(tmp_dir, f"{idx:05d}.png")
+            dt = _render_raw_frame(state, f, out_path, motion_blur=not args.no_motion_blur)
+            if idx % 15 == 0 or idx == len(frames_list) - 1:
+                print(f"preview {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
 
     in_fps = FPS / float(step)
     ffmpeg_cmd = [
@@ -168,7 +294,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
         "-r", str(FPS),
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
-        "-crf", "20",
+        "-crf", "21",
         "-movflags", "+faststart",
         args.out,
     ]
@@ -179,7 +305,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="London 2300 headless Cycles renderer")
+    p = argparse.ArgumentParser(description="London 2300 headless Cycles renderer + head-cam post pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_common(sp: argparse.ArgumentParser, default_samples: int, default_scale: int):
@@ -187,11 +313,13 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--scale", type=int, default=_env_int("SCALE", default_scale))
         sp.add_argument("--gpu", default=_env_str("GPU", "AUTO"), help="AUTO|OPTIX|CUDA|METAL|CPU")
         sp.add_argument("--no-motion-blur", action="store_true")
+        sp.add_argument("--no-post", action="store_true", help="Skip head-cam optical/sensor post-processing")
+        sp.add_argument("--keep-exr", action="store_true", help="Keep intermediate linear float32 EXR files")
 
     sp_still = sub.add_parser("still", help="Render one or more stills at chosen moments")
-    sp_still.add_argument("times", nargs="*", help="Timestamps in seconds or preset names (bank_of_england, royal_exchange, mansion_house, poultry, midland_bank_poultry, royal_exchange_detail)")
+    sp_still.add_argument("times", nargs="*", help="Timestamps in seconds or preset/extra names")
     sp_still.add_argument("--presets", action="store_true", help="Render all 4 key trajectory preset stills")
-    sp_still.add_argument("--extras", action="store_true", help="Render extra architectural detail stills (Midland Bank/Poultry & Royal Exchange closeup)")
+    sp_still.add_argument("--extras", action="store_true", help="Render extra architectural & street detail stills")
     sp_still.add_argument("--out", default=RENDERS_DIR)
     add_common(sp_still, default_samples=48, default_scale=75)
     sp_still.set_defaults(func=cmd_still)
@@ -213,9 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_prev.add_argument("--t0", type=float, default=0.0)
     sp_prev.add_argument("--t1", type=float, default=CLIP_DURATION)
     sp_prev.add_argument("--step", type=int, default=_env_int("STEP", 3))
-    sp_prev.add_argument("--out", default=os.path.join(RENDERS_DIR, "preview_chunk1.mp4"))
+    sp_prev.add_argument("--out", default=os.path.join(RENDERS_DIR, "preview_chunk4.mp4"))
     sp_prev.add_argument("--keep-frames", action="store_true")
-    add_common(sp_prev, default_samples=12, default_scale=35)
+    add_common(sp_prev, default_samples=6, default_scale=30)
     sp_prev.set_defaults(func=cmd_preview)
 
     return p

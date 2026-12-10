@@ -682,8 +682,8 @@ def build_street_furniture(
         ((-20.2, 9.6), (-26.5, 9.8), 4),
         # Along Cornhill south footway
         ((30.5, -3.4), (42.0, -4.8), 6),
-        # Along Mansion House east flank near Walbrook
-        ((-15.0, -5.0), (-21.0, -3.2), 4),
+        # Along Mansion House east flank near Walbrook (cleanly clear of central footbridge!)
+        ((-14.6, -5.8), (-19.6, -4.4), 3),
         # Along Poultry mouth south corner
         ((-59.5, 1.5), (-65.0, 3.2), 4),
     ]
