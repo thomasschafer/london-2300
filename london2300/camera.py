@@ -459,10 +459,17 @@ def pose_camera_at_frame(
         # Clear previous animation data cleanly so single-frame renders don't accumulate stale keys
         if cam_obj.animation_data:
             cam_obj.animation_data_clear()
+        prev_rot = None
         for df in (-1, 0, 1):
             f = frame + df
             t = max(0.0, min(traj.duration, f / float(fps)))
             loc, rot = traj.sample(t)
+            # to_euler() can return a different but equivalent Euler solution between neighbouring keys (angles
+            # wrapped across +-180 degrees, or the flipped X/Y/Z solution), and Cycles would then blur the camera
+            # through the long way round within the shutter; converting against the previous key picks the closest
+            if prev_rot is not None:
+                rot = rot.to_matrix().to_euler("XYZ", prev_rot)
+            prev_rot = rot
             cam_obj.location = loc
             cam_obj.rotation_euler = rot
             cam_obj.keyframe_insert(data_path="location", frame=f)
