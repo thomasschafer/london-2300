@@ -806,6 +806,108 @@ def make_foliage_mat(name: str, rgb1: tuple[float, float, float], rgb2: tuple[fl
     return m
 
 
+def make_churchyard_lawn_mat(name: str = "churchyard_lawn") -> bpy.types.Material:
+    """Sun-dappled summer London park turf for St Paul's Churchyard lawns (Clip C only).
+    Combines macro dry/lush grass patches, subtle mowing variation, fine blade-scale noise,
+    contact AO darkening along kerbs/blankets/trees, and crisp multi-scale grass bump."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    # Macro summer lawn patches (lush green vs slightly sun-warmed dry June patches)
+    macro = nt.nodes.new("ShaderNodeTexNoise")
+    macro.inputs["Scale"].default_value = 0.22
+    macro.inputs["Detail"].default_value = 5.0
+    macro.inputs["Roughness"].default_value = 0.65
+    nt.links.new(pos, macro.inputs["Vector"])
+
+    # Medium turf clumping
+    med = nt.nodes.new("ShaderNodeTexNoise")
+    med.inputs["Scale"].default_value = 2.6
+    med.inputs["Detail"].default_value = 7.0
+    med.inputs["Roughness"].default_value = 0.72
+    nt.links.new(pos, med.inputs["Vector"])
+
+    # Fine individual grass-blade grain
+    fine = nt.nodes.new("ShaderNodeTexNoise")
+    fine.inputs["Scale"].default_value = 24.0
+    fine.inputs["Detail"].default_value = 10.0
+    fine.inputs["Roughness"].default_value = 0.85
+    nt.links.new(pos, fine.inputs["Vector"])
+
+    # Base lush turf vs sun-warmed olive-straw grass
+    mix_macro = nt.nodes.new("ShaderNodeMix")
+    mix_macro.data_type = "RGBA"
+    mix_macro.inputs["A"].default_value = (0.075, 0.155, 0.042, 1.0)
+    mix_macro.inputs["B"].default_value = (0.185, 0.215, 0.075, 1.0)
+    macro_ramp = nt.nodes.new("ShaderNodeMapRange")
+    macro_ramp.clamp = True
+    macro_ramp.inputs["From Min"].default_value = 0.34
+    macro_ramp.inputs["From Max"].default_value = 0.72
+    nt.links.new(macro.outputs["Fac"], macro_ramp.inputs["Value"])
+    nt.links.new(macro_ramp.outputs["Result"], mix_macro.inputs["Factor"])
+
+    # High-frequency blade-to-blade colour speckle (breaks up CG smoothness completely!)
+    mix_blade = nt.nodes.new("ShaderNodeMix")
+    mix_blade.data_type = "RGBA"
+    mix_blade.inputs["B"].default_value = (0.048, 0.095, 0.028, 1.0)
+    blade_fac = nt.nodes.new("ShaderNodeMapRange")
+    blade_fac.clamp = True
+    blade_fac.inputs["From Min"].default_value = 0.25
+    blade_fac.inputs["From Max"].default_value = 0.75
+    blade_fac.inputs["To Min"].default_value = 0.0
+    blade_fac.inputs["To Max"].default_value = 0.52
+    nt.links.new(fine.outputs["Fac"], blade_fac.inputs["Value"])
+    nt.links.new(blade_fac.outputs["Result"], mix_blade.inputs["Factor"])
+    nt.links.new(mix_macro.outputs["Result"], mix_blade.inputs["A"])
+
+    # Contact AO darkening around stone kerbs, picnic blankets, benches & tree trunks
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 1.4
+    ao_inv = nt.nodes.new("ShaderNodeMapRange")
+    ao_inv.clamp = True
+    ao_inv.inputs["From Min"].default_value = 0.20
+    ao_inv.inputs["From Max"].default_value = 0.92
+    ao_inv.inputs["To Min"].default_value = 0.55
+    ao_inv.inputs["To Max"].default_value = 0.0
+    nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
+
+    mix_ao = nt.nodes.new("ShaderNodeMix")
+    mix_ao.data_type = "RGBA"
+    mix_ao.inputs["B"].default_value = (0.035, 0.062, 0.022, 1.0)
+    nt.links.new(ao_inv.outputs["Result"], mix_ao.inputs["Factor"])
+    nt.links.new(mix_blade.outputs["Result"], mix_ao.inputs["A"])
+    nt.links.new(mix_ao.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Matte grass roughness with subtle variation
+    rough_map = nt.nodes.new("ShaderNodeMapRange")
+    rough_map.clamp = True
+    rough_map.inputs["From Min"].default_value = 0.25
+    rough_map.inputs["From Max"].default_value = 0.75
+    rough_map.inputs["To Min"].default_value = 0.76
+    rough_map.inputs["To Max"].default_value = 0.94
+    nt.links.new(med.outputs["Fac"], rough_map.inputs["Value"])
+    nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
+
+    if "Subsurface Weight" in bsdf.inputs:
+        bsdf.inputs["Subsurface Weight"].default_value = 0.14
+
+    # Combined medium + fine grass blade bump so raking morning sunlight catches turf grain
+    h_mix = nt.nodes.new("ShaderNodeMath")
+    h_mix.operation = "MULTIPLY_ADD"
+    h_mix.inputs[1].default_value = 0.65
+    nt.links.new(fine.outputs["Fac"], h_mix.inputs[0])
+    nt.links.new(med.outputs["Fac"], h_mix.inputs[2])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.72
+    bump.inputs["Distance"].default_value = 0.06
+    nt.links.new(h_mix.outputs["Value"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
 def make_awning_mat(name: str, rgb: tuple[float, float, float]) -> bpy.types.Material:
     """Matte woven sun-shading fabric for ground-floor café/shopfront awnings."""
     m, nt, bsdf = _new_principled(name)
@@ -895,6 +997,8 @@ class MaterialPalette:
     portland_dark: bpy.types.Material
     portland_column: bpy.types.Material
     portland_sculpture: bpy.types.Material
+    stpauls_portland_wall: bpy.types.Material
+    stpauls_portland_trim: bpy.types.Material
     royal_exchange_inscription: bpy.types.Material
     poultry_clock: bpy.types.Material
     royal_exchange_clock: bpy.types.Material
@@ -909,6 +1013,8 @@ class MaterialPalette:
     lead_dome: bpy.types.Material
     gilded_gold: bpy.types.Material
     churchyard_lawn: bpy.types.Material
+    churchyard_path: bpy.types.Material
+    churchyard_flowerbed: bpy.types.Material
     bronze_patina: bpy.types.Material
     bronze_satin: bpy.types.Material
     dark_iron: bpy.types.Material
@@ -1683,7 +1789,47 @@ def build_materials() -> MaterialPalette:
     # Weathered gilded bronze/gold leaf (St Paul's Ball & Cross, Golden Gallery, Bow dragon vane)
     gilded_gold = make_simple_weathered_metal("gilded_gold", (0.82, 0.62, 0.19), (0.64, 0.46, 0.14), rough=0.28, metal=0.92)
     # Warm sun-baked summer London churchyard lawn (St Paul's Churchyard & Bow Churchyard)
-    churchyard_lawn = make_foliage_mat("churchyard_lawn", (0.10, 0.19, 0.065), (0.18, 0.25, 0.095))
+    churchyard_lawn = make_churchyard_lawn_mat("churchyard_lawn")
+    # St Paul's Cathedral close-range Portland stone shaders (rich chiaroscuro soot under cornices/arches
+    # + bleached sugary-white exposed ashlar & trim, separate from Clip A/B Portland shaders!)
+    stpauls_portland_wall = make_portland_ashlar_pbr(
+        "stpauls_portland_wall",
+        base_rgb=(0.61, 0.58, 0.51),
+        ao_distance=2.8,
+        ao_soot_strength=0.62,
+        bleach_strength=0.34,
+        base_grime_height=2.2,
+        base_grime_strength=0.44,
+        streak_strength=0.46,
+        replaced_block_strength=0.14,
+        ashlar_mortar_strength=0.22,
+        block_scale=0.92,
+    )
+    stpauls_portland_trim = make_portland_ashlar_pbr(
+        "stpauls_portland_trim",
+        base_rgb=(0.70, 0.67, 0.60),
+        ao_distance=2.2,
+        ao_soot_strength=0.52,
+        bleach_strength=0.36,
+        base_grime_height=1.6,
+        base_grime_strength=0.32,
+        streak_strength=0.34,
+        replaced_block_strength=0.08,
+        ashlar_mortar_strength=0.10,
+        block_scale=1.05,
+    )
+    # Warm buff bound-gravel / dressed stone garden walkway inside St Paul's Churchyard
+    churchyard_path = make_worn_paving_pbr(
+        "churchyard_path",
+        "concrete_wall_006",
+        scale=0.65,
+        tint=(0.66, 0.61, 0.51),
+        stain_rgb=(0.45, 0.41, 0.34),
+        rough_range=(0.68, 0.90),
+        normal_strength=0.72,
+    )
+    # Rich perennial flowerbed planting soil + warm summer foliage base
+    churchyard_flowerbed = make_foliage_mat("churchyard_flowerbed", (0.09, 0.16, 0.06), (0.28, 0.18, 0.24))
     bronze_patina = make_simple_weathered_metal("bronze_patina", (0.10, 0.14, 0.11), (0.18, 0.28, 0.22), rough=0.42, metal=0.76)
     bronze_satin = make_simple_weathered_metal("bronze_satin", (0.14, 0.12, 0.09), (0.18, 0.16, 0.12), rough=0.38, metal=0.82)
     dark_iron = make_simple_weathered_metal("dark_iron", (0.07, 0.075, 0.08), (0.14, 0.13, 0.12), rough=0.48, metal=0.78)
@@ -1910,6 +2056,8 @@ def build_materials() -> MaterialPalette:
         portland_dark=portland_dark,
         portland_column=portland_column,
         portland_sculpture=portland_sculpture,
+        stpauls_portland_wall=stpauls_portland_wall,
+        stpauls_portland_trim=stpauls_portland_trim,
         royal_exchange_inscription=royal_exchange_inscription,
         poultry_clock=poultry_clock,
         royal_exchange_clock=royal_exchange_clock,
@@ -1924,6 +2072,8 @@ def build_materials() -> MaterialPalette:
         lead_dome=lead_dome,
         gilded_gold=gilded_gold,
         churchyard_lawn=churchyard_lawn,
+        churchyard_path=churchyard_path,
+        churchyard_flowerbed=churchyard_flowerbed,
         bronze_patina=bronze_patina,
         bronze_satin=bronze_satin,
         dark_iron=dark_iron,

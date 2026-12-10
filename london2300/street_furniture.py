@@ -835,51 +835,55 @@ def build_street_furniture(
             (-369.0, 80.8, 165.0),
         ]
     elif clip_u == "C":
-        # West Cheapside, New Change & St Paul's Churchyard furniture
+        # St Paul's Churchyard garden benches (grounded along real OSM paths!), outer plaza & Paternoster furniture
         bench_locs = [
-            (-502.0, 134.8, -15.0),  # West Cheapside north footway
-            (-520.0, 117.0, 135.0),  # One New Change west corner
-            (-530.5, 107.5, 112.0),  # New Change east side facing St Paul's!
-            (-535.5, 93.5, 108.0),   # New Change facing St Paul's Apse
-            (-557.0, 126.0, -14.0),  # St Paul's Churchyard NE edge facing Cathedral!
-            (-572.0, 122.8, -8.0),   # St Paul's Churchyard north walk facing Dome!
-            (-586.0, 121.0, -6.0),   # St Paul's Churchyard north walk
-            (-602.0, 119.0, -6.0),   # Paternoster / Churchyard north walk
-            (-568.0, 95.0, 188.0),   # Churchyard garden walk
+            # Lining the curved NE churchyard garden path (way/126465543 & way/1256749260) facing the lawns & path!
+            (-575.5, 107.6, -12.0),   # North side of garden path just inside NE gate
+            (-583.0, 107.8, -4.0),    # North side under plane canopy facing St Paul's!
+            (-590.5, 108.4, -6.0),    # North side facing middle lawn & St Paul's Dome
+            (-597.8, 106.8, -14.0),   # Near St Paul's Cross facing Cathedral!
+            (-606.5, 105.6, -8.0),    # Beside St Paul's Cross north path
+            (-577.5, 101.6, 168.0),   # South side of path bordering lawn 1216264603
+            (-595.5, 101.2, 162.0),   # South side bordering lawn 1216264603 facing north path
+            # Along east garden path curving beside the East Apse (real OSM bench positions!)
+            (-574.0, 96.8, 122.0),    # East garden walk facing East Apse
+            (-577.8, 90.2, 132.0),    # East garden walk facing Cathedral
+            (-589.5, 85.2, 148.0),    # Real OSM bench (10812449359) facing Choir
+            (-593.5, 80.2, 142.0),    # Real OSM bench (10812449360) facing Choir
+            # Outer St Paul's Churchyard north walk & New Change
+            (-561.5, 121.8, -8.0),    # Just outside NE gate facing churchyard railings
+            (-586.0, 120.8, -6.0),    # St Paul's Churchyard north walk
+            (-614.0, 117.5, -5.0),    # Paternoster / north churchyard walk
         ]
         fountain_locs = [
-            (-526.2, 117.8, 140.0),  # One New Change plaza
-            (-561.2, 123.0, -12.0),  # St Paul's Churchyard NE
-            (-596.0, 119.5, -6.0),   # St Paul's Churchyard north
+            (-566.5, 124.5, -10.0),   # Near real OSM drinking water outside NE Gate
+            (-571.2, 110.8, -15.0),   # Set cleanly back off the path inside NE Churchyard Gate
+            (-602.5, 106.2, -10.0),   # Beside St Paul's Cross path
         ]
         bin_locs = [
-            (-499.5, 134.2), (-522.5, 116.2), (-532.0, 105.0), (-559.2, 125.5),
-            (-574.5, 122.5), (-588.5, 120.8), (-604.5, 118.8), (-537.5, 91.5),
+            (-574.2, 108.6), (-585.5, 108.2), (-600.2, 106.2), (-575.5, 95.0),
+            (-591.5, 84.0), (-563.8, 121.6), (-588.5, 120.6), (-616.5, 117.4),
         ]
         bollard_runs = [
-            # Defining pedestrian threshold across New Change toward St Paul's Churchyard
-            ((-536.0, 115.5), (-546.0, 106.5), 5),
-            # Along St Paul's Churchyard NE edge
-            ((-554.0, 112.0), (-566.0, 109.5), 5),
-            # Framing Cheapside House / Foster Lane corner
-            ((-506.0, 136.5), (-516.0, 141.0), 4),
-            # Along St Paul's Churchyard north garden edge
-            ((-572.0, 112.0), (-590.0, 110.5), 6),
+            # Defining pedestrian threshold along the north edge approaching the NE Churchyard Gate
+            ((-552.0, 122.2), (-560.5, 121.6), 4),
+            # Along New Change east edge bordering One New Change garden
+            ((-536.0, 119.5), (-544.0, 108.0), 5),
+            # Along St Paul's Churchyard north walk outside railings
+            ((-572.0, 121.5), (-594.0, 120.0), 6),
         ]
         cafe_locs = [
-            # Outside One New Change & west Cheapside shopfronts
-            (-489.0, 116.2, 165.0),
-            (-497.0, 118.6, 165.0),
-            (-506.0, 121.2, 165.0),
+            # Outside west Cheapside corner block & Paternoster Square facing the churchyard railings
+            (-572.0, 131.0, -18.0),
+            (-578.5, 130.5, -10.0),
+            (-585.5, 129.5, -8.0),
+            (-608.0, 120.8, -6.0),
+            (-614.5, 120.2, -6.0),
+            (-621.0, 119.5, -6.0),
+            # Outside One New Change & west Cheapside
+            (-512.0, 122.5, 165.0),
             (-524.5, 112.0, 132.0),
             (-529.0, 106.0, 112.0),
-            # Outside Cheapside House / 150 Cheapside / Paternoster corner
-            (-494.0, 133.2, -15.0),
-            (-509.0, 140.5, -24.0),
-            (-571.0, 131.5, -20.0),
-            (-578.0, 131.0, -10.0),
-            (-612.0, 119.8, -6.0),
-            (-618.0, 119.2, -6.0),
         ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")

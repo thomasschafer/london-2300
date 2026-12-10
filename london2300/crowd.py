@@ -382,59 +382,63 @@ def build_crowd_and_vehicles(
             ([(-342.0, 76.5), (-378.0, 86.5), (-416.0, 97.2)], 1.18),
         ]
     elif clip_u == "C":
-        # Clip C camera walks (-514, 130.5) -> (-545, 120.5) toward St Paul's Cathedral.
-        # Populate New Change, west Cheapside & St Paul's Churchyard at 12-70m ahead!
+        # Clip C camera walks (-564.8, 114.8) -> (-567.2, 112.4) -> (-572.1, 105.0) -> (-589.7, 105.8) -> (-598, 103.6).
+        # Busy summer morning in St Paul's Churchyard: walkers on garden paths & north walk,
+        # people relaxing on benches & sunlit lawns, standing visitors, cyclists & robots outside the railings!
         walker_specs = [
-            # Crossing New Change & west Cheapside plaza ahead of camera (16-45m, cleanly separated from standing pair!)
-            ([(-536.0, 103.5), (-558.0, 108.5), (-590.0, 111.0)], 1.28, "f", True),  # cream parasol!
-            ([(-550.0, 104.0), (-576.0, 111.0), (-608.0, 114.0)], 1.32, "m", False),
-            ([(-584.0, 118.0), (-556.0, 114.5), (-532.0, 106.5)], 1.24, "f", False),
-            ([(-596.0, 115.0), (-566.0, 112.0), (-542.0, 102.0)], 1.30, "m", False),
-            # St Paul's Churchyard north walk & Paternoster Square mouth (30-75m!)
-            ([(-564.0, 125.0), (-596.0, 119.5), (-632.0, 114.0)], 1.26, "m", False),
-            ([(-624.0, 115.5), (-590.0, 120.5), (-562.0, 124.5)], 1.28, "f", False),
-            ([(-572.0, 104.0), (-604.0, 107.0), (-638.0, 108.0)], 1.22, "f", True),  # parasol near cathedral garden!
-            ([(-630.0, 106.0), (-596.0, 103.5), (-568.0, 99.0)], 1.25, "m", False),
-            # New Change north-south walkers flanking One New Change & Cathedral School
-            ([(-538.0, 136.0), (-546.0, 106.0), (-544.0, 76.0)], 1.30, "m", False),
-            ([(-548.0, 78.0), (-549.0, 106.0), (-544.0, 134.0)], 1.26, "f", False),
-            ([(-562.0, 92.0), (-566.0, 118.0), (-570.0, 134.0)], 1.22, "m", False),
-            ([(-568.0, 132.0), (-564.0, 108.0), (-562.0, 84.0)], 1.24, "f", False),
-            # Deeper Churchyard & Paternoster Square life
-            ([(-582.0, 112.0), (-618.0, 110.5)], 1.28, "f", False),
-            ([(-615.0, 117.0), (-580.0, 122.0)], 1.32, "m", False),
-            ([(-554.0, 94.0), (-582.0, 96.0)], 1.20, "f", False),
-            ([(-534.0, 140.0), (-564.0, 135.0)], 1.26, "m", False),
+            # Strolling ahead along the main NE churchyard garden path (stays >= 11m ahead of camera!)
+            ([(-581.0, 103.8), (-596.0, 104.8), (-618.0, 102.4), (-646.0, 101.8)], 1.28, "f", True),   # cream parasol!
+            ([(-585.5, 105.6), (-604.0, 102.8), (-628.0, 101.8), (-654.0, 102.0)], 1.32, "m", False),
+            ([(-591.0, 104.6), (-606.0, 96.5), (-618.0, 94.0)], 1.22, "f", False),
+            ([(-638.0, 102.2), (-612.0, 102.6), (-600.0, 103.6)], 1.24, "m", False),
+            # Curving east-south garden path (way/1256749260 -> way/100684533) past the East Apse!
+            ([(-573.5, 99.0), (-579.0, 89.5), (-588.5, 81.5), (-602.0, 92.5)], 1.26, "f", False),
+            ([(-588.0, 82.0), (-578.5, 90.0), (-572.5, 99.5)], 1.22, "m", False),
+            ([(-584.5, 68.0), (-588.5, 81.5), (-603.0, 94.5)], 1.28, "f", True),  # parasol near Choir!
+            ([(-604.0, 93.5), (-589.0, 82.0), (-583.0, 62.0)], 1.25, "m", False),
+            # North churchyard path around St Paul's Cross & North Transept
+            ([(-603.5, 96.5), (-613.0, 101.4), (-642.0, 101.8), (-656.0, 102.0)], 1.30, "m", False),
+            ([(-655.0, 102.2), (-628.0, 101.8), (-605.0, 102.2)], 1.26, "f", False),
+            ([(-612.0, 102.8), (-603.5, 94.5), (-591.0, 83.5)], 1.20, "f", False),
+            ([(-648.0, 101.5), (-618.0, 101.8)], 1.24, "m", False),
+            # Outer St Paul's Churchyard north pedestrian walk (outside the wrought-iron railings!)
+            ([(-566.0, 120.2), (-600.0, 118.2), (-642.0, 114.5)], 1.32, "m", False),
+            ([(-638.0, 115.2), (-598.0, 118.8), (-562.0, 120.5)], 1.28, "f", True),  # parasol outside railings!
+            ([(-578.0, 119.5), (-616.0, 116.5), (-654.0, 113.8)], 1.26, "f", False),
+            ([(-626.0, 116.0), (-588.0, 119.2), (-558.0, 120.8)], 1.30, "m", False),
+            # New Change & east churchyard perimeter (kept cleanly east/north of start point (-557.5, 118.2))
+            ([(-550.0, 102.0), (-553.0, 116.0), (-558.0, 134.0)], 1.28, "m", False),
+            ([(-564.0, 134.0), (-568.0, 122.0), (-590.0, 119.8)], 1.24, "f", False),
+            ([(-572.0, 124.0), (-604.0, 121.0)], 1.26, "f", False),
+            ([(-608.0, 119.5), (-576.0, 122.0)], 1.30, "m", False),
         ]
-        chosen_indices = [1, 2, 4, 5, 6, 10, 14]
+        chosen_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11]
         standing_specs = [
-            (-558.5, 114.2, -1.9, "f"),  # visitor looking toward St Paul's Dome
-            (-557.6, 114.8, -2.2, "m"),  # companion admiring St Paul's
-            (-562.2, 122.0, 0.5, "f"),   # near Churchyard drinking fountain
-            (-575.5, 112.5, -2.0, "m"),  # admiring East Apse & North Transept
+            (-604.2, 97.6, -2.2, "f"),   # visitor admiring St Paul's Cross & Dome
+            (-603.4, 98.3, 1.0, "m"),    # companion chatting beside St Paul's Cross
+            (-575.0, 100.6, -1.6, "f"),  # admiring East Apse along garden path
+            (-585.8, 86.4, -2.0, "m"),   # taking in the carved Choir flank
+            (-584.9, 86.9, 0.9, "f"),    # chatting pair near east lawn
+            (-616.0, 101.8, -2.6, "m"),  # visitor gazing up at North Transept portico
         ]
         parked_base = [
-            (-506.0, 138.8, 75.0, 0),
-            (-505.0, 138.6, 78.0, 1),
             (-555.0, 126.8, 78.0, 2),
             (-554.0, 126.6, 82.0, 0),
+            (-569.0, 122.8, 86.0, 1),
+            (-570.0, 122.7, 88.0, 0),
             (-536.2, 98.0, 18.0, 1),
         ]
         moving_bike_specs = [
-            # Cargo bike gliding south->north along New Change well ahead of camera
-            (3, [(-540.0, 68.0), (-550.0, 108.0), (-552.0, 146.0)], 3.2, "m"),
-            # Commuter cyclist gliding west from Cheapside toward St Paul's Churchyard
-            (2, [(-532.0, 124.0), (-562.0, 116.5), (-612.0, 112.5)], 3.0, "f"),
-            # Second cargo bike crossing north->south down New Change
-            (3, [(-554.0, 148.0), (-552.0, 112.0), (-542.0, 72.0)], 3.1, "m"),
+            # Cyclists & cargo bikes glide cleanly along the outer St Paul's Churchyard walk & New Change (outside the railings!)
+            (3, [(-548.0, 82.0), (-555.0, 118.0), (-562.0, 148.0)], 3.2, "m"),
+            (2, [(-562.0, 120.8), (-604.0, 117.8), (-656.0, 113.5)], 3.1, "f"),
+            (3, [(-652.0, 114.2), (-602.0, 118.5), (-556.0, 121.0)], 3.0, "m"),
         ]
         robot_specs = [
-            # Robot 0: rolling calmly across New Change plaza toward St Paul's Churchyard
-            ([(-534.0, 115.0), (-562.0, 113.5), (-596.0, 112.0)], 1.20),
-            # Robot 1: rolling south along One New Change west frontage
-            ([(-526.0, 118.0), (-538.0, 102.0), (-542.0, 82.0)], 1.22),
-            # Robot 2: rolling east along St Paul's Churchyard north edge
-            ([(-612.0, 117.5), (-580.0, 120.0), (-554.0, 125.0)], 1.18),
+            # Delivery robots operate cleanly on the outer City pavements (New Change & north churchyard walk)
+            ([(-552.0, 121.5), (-586.0, 119.5), (-628.0, 116.0)], 1.20),
+            ([(-622.0, 117.0), (-584.0, 120.0), (-552.0, 122.5)], 1.18),
+            ([(-546.0, 92.0), (-553.0, 116.0), (-558.0, 138.0)], 1.22),
         ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")
@@ -483,6 +487,58 @@ def build_crowd_and_vehicles(
             collection=coll,
         )
         humans.pose_standing(hum, variant=sti)
+
+    # Clip C summer churchyard lawn sitters + woven picnic blankets on the sunlit real OSM lawns!
+    if clip_u == "C":
+        blanket_specs = [
+            # (x, y, rot_deg, mat_idx) set naturally inside lawns 1216264603, 1216264602, 1216264604, 1216264605
+            (-589.5, 95.8, 22.0, 0),
+            (-566.5, 95.0, -18.0, 1),
+            (-608.5, 89.5, 12.0, 2),
+            (-583.5, 112.2, -8.0, 0),
+        ]
+        for bi, (bx, by, rdeg, mi) in enumerate(blanket_specs):
+            bm_bl = bmesh.new()
+            _bm_box(bm_bl, 1.85, 1.45, 0.02, 0.0, 0.0, 0.01, mat_idx=0)
+            bmesh.ops.recalc_face_normals(bm_bl, faces=bm_bl.faces)
+            mesh_bl = bpy.data.meshes.new(f"LawnBlanket_{bi}")
+            bm_bl.to_mesh(mesh_bl)
+            bm_bl.free()
+            mesh_bl.materials.append(mats.awnings[mi % len(mats.awnings)])
+            obj_bl = bpy.data.objects.new(f"LawnBlanket_{bi}", mesh_bl)
+            obj_bl.location = (bx, by, 0.125)
+            obj_bl.rotation_euler = (0.0, 0.0, math.radians(rdeg))
+            link_obj(obj_bl, coll)
+
+        # 10 Londoners sitting/lounging in pairs on the sunlit St Paul's Churchyard lawns (z = 0.12 m)
+        lawn_sitters = [
+            # Middle NE lawn (1216264603) at comfortable midground distance (~10-12 m from path)
+            (-589.0, 95.5, 2.4, "f"),
+            (-590.1, 96.1, -0.7, "m"),
+            (-594.8, 94.8, 1.6, "f"),
+            (-595.9, 94.5, -1.5, "f"),
+            # East lawn (1216264602) visible as we step through the NE Gate!
+            (-566.1, 94.7, 2.1, "m"),
+            (-567.0, 95.4, -0.9, "f"),
+            # Lawn near Choir & St Paul's Cross (1216264604)
+            (-608.2, 89.2, 1.8, "f"),
+            (-609.2, 89.9, -1.2, "m"),
+            # North lawn (1216264605) under the London planes
+            (-583.2, 111.9, 0.3, "m"),
+            (-584.3, 112.4, -2.5, "f"),
+        ]
+        for li, (lx, ly, hdg, sex) in enumerate(lawn_sitters):
+            hum = humans.build_human(
+                f"LawnSitter_{li:02d}",
+                seed=900 + seed_off + li * 31,
+                loc=(lx, ly, 0.12),
+                heading=hdg,
+                sex=sex,
+                height=rng.uniform(0.95, 1.04),
+                allow_hat=(li % 3 == 0),
+                collection=coll,
+            )
+            humans.pose_sitting_lawn(hum, variant=li)
 
     bike_sage = _build_bicycle_mesh("Proto_Bike_Sage", (0.14, 0.28, 0.22), mats, is_cargo=False)
     bike_navy = _build_bicycle_mesh("Proto_Bike_Navy", (0.08, 0.14, 0.26), mats, is_cargo=False)

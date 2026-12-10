@@ -663,43 +663,46 @@ def build_foliage(
             ("Tree_Olive_CheapUnderSailN", proto_olive, -378.0, 98.2, 0.92, 195.0),
         ]
     elif clip_u == "C":
-        # West Cheapside, New Change & St Paul's Churchyard urban forest
-        # Flanking the sightline cleanly so St Paul's Dome, Drum Colonnade, Lantern & West Towers stay clear!
+        # West Cheapside, New Change & real OSM St Paul's Churchyard urban forest!
+        # Grounded on real OSM churchyard tree coordinates so mature London planes arch over the
+        # NE gate and north/east lawns, framing the cathedral approach while keeping the Dome & Drum clear.
         beds = [
-            ("RainGarden_WCheap_N1", -478.0, 126.8, 4.6, 1.8, -15.0, 0.22),
-            ("RainGarden_WCheap_S1", -482.0, 114.6, 4.6, 1.8, -15.0, 0.22),
             ("RainGarden_WCheap_N2", -504.0, 136.0, 4.8, 1.9, -15.0, 0.22),
-            ("RainGarden_ONC_Corner", -522.0, 114.5, 4.8, 2.0, -42.0, 0.22),
-            ("RainGarden_NewChg_E", -533.5, 102.5, 5.2, 2.0, -72.0, 0.22),
-            ("RainGarden_NewChg_S", -538.0, 86.5, 5.4, 2.2, -76.0, 0.24),
-            ("RainGarden_StPaulsStn_N", -534.0, 146.5, 5.2, 2.2, -16.0, 0.24),
-            ("RainGarden_Pater_Mouth", -564.0, 131.5, 5.4, 2.2, -12.0, 0.24),
-            ("RainGarden_Chyd_NE_N", -592.0, 125.0, 5.2, 2.2, -5.0, 0.24),
-            ("RainGarden_Chyd_Mid_N", -622.0, 117.5, 5.0, 2.0, -5.0, 0.24),
-            ("RainGarden_Chyd_LawnsE", -574.0, 81.0, 5.2, 2.2, 6.0, 0.24),
-            ("RainGarden_Chyd_LawnsN", -606.0, 96.5, 4.6, 2.0, 6.0, 0.22),
+            ("RainGarden_ONC_GardenW", -526.0, 114.5, 5.0, 2.2, -38.0, 0.22),
+            ("RainGarden_NewChg_E", -538.4, 101.4, 5.2, 2.0, -72.0, 0.22),
+            ("RainGarden_StPaulsStn_N", -534.0, 143.5, 5.2, 2.2, -16.0, 0.24),
+            ("RainGarden_Pater_GateR", -568.5, 121.5, 4.8, 2.0, -10.0, 0.22),
+            ("RainGarden_Chyd_GateL", -561.0, 107.2, 4.8, 2.0, -35.0, 0.20),
+            ("RainGarden_Chyd_EastLawn", -556.0, 96.5, 5.2, 2.2, -20.0, 0.20),
+            ("RainGarden_Chyd_North1", -576.0, 113.5, 5.0, 2.0, -6.0, 0.20),
+            ("RainGarden_Chyd_North2", -592.5, 112.5, 5.0, 2.0, -6.0, 0.20),
+            ("RainGarden_Chyd_North3", -617.5, 109.5, 5.0, 2.0, -5.0, 0.20),
+            ("RainGarden_Chyd_SouthApse", -571.5, 76.5, 5.0, 2.2, 12.0, 0.20),
+            ("RainGarden_Chyd_MidLawn", -586.5, 92.0, 4.4, 1.9, -12.0, 0.18),
         ]
         trees = [
-            # Grand centuries-old London planes flanking New Change, Paternoster mouth & St Paul's Churchyard
-            ("Tree_LondonPlane_StPaulsStn", proto_plane_a, -534.0, 146.5, 0.98, 22.0),
-            ("Tree_LondonPlane_PaterMouth", proto_plane_b, -564.5, 131.8, 0.96, 130.0),
-            ("Tree_LondonPlane_NewChgS", proto_plane_a, -538.5, 86.5, 0.94, 210.0),
-            ("Tree_LondonPlane_ChydNE", proto_plane_b, -592.5, 125.2, 0.95, 55.0),
-            ("Tree_LondonPlane_ChydFarN", proto_plane_a, -622.5, 117.5, 0.96, 175.0),
-            ("Tree_LondonPlane_ChydSE", proto_plane_b, -574.0, 80.5, 0.92, 290.0),
-            # Mediterranean Stone Pines
-            ("Tree_StonePine_WCheapN2", proto_pine, -504.0, 136.0, 0.92, 48.0),
-            ("Tree_StonePine_NewChgE", proto_pine, -533.5, 102.5, 0.88, 165.0),
-            ("Tree_StonePine_ChydW", proto_pine, -650.0, 113.5, 0.96, 88.0),
-            # Mature Holm Oaks
-            ("Tree_HolmOak_WCheapN1", proto_holm, -478.0, 126.8, 0.88, 15.0),
-            ("Tree_HolmOak_WCheapS1", proto_holm, -482.0, 114.6, 0.86, 120.0),
-            ("Tree_HolmOak_ChydLawnN", proto_holm, -606.0, 96.5, 0.85, 240.0),
-            ("Tree_HolmOak_ChydApseS", proto_holm, -568.0, 52.0, 0.92, 310.0),
-            # Gnarled Mediterranean Olives (low sculptural foreground accents)
-            ("Tree_Olive_ONCCorner", proto_olive, -522.0, 114.5, 0.95, 35.0),
-            ("Tree_Olive_ChydGateE", proto_olive, -558.0, 104.5, 0.90, 150.0),
-            ("Tree_Olive_PaterN", proto_olive, -578.0, 127.0, 0.92, 260.0),
+            # Grand centuries-old London planes framing the NE Churchyard Gate & both flanks of the garden walk!
+            ("Tree_LondonPlane_GateLeft", proto_plane_a, -561.2, 107.0, 0.94, 28.0),
+            ("Tree_LondonPlane_EastLawn", proto_plane_b, -555.8, 96.5, 0.96, 145.0),
+            ("Tree_LondonPlane_GateRight", proto_plane_a, -568.8, 121.8, 0.96, 210.0),
+            ("Tree_LondonPlane_NorthLawn1", proto_plane_b, -576.2, 113.6, 0.92, 65.0),
+            ("Tree_LondonPlane_NorthLawn2", proto_plane_a, -592.8, 112.6, 0.94, 185.0),
+            ("Tree_LondonPlane_NorthLawn3", proto_plane_b, -617.5, 109.8, 0.96, 305.0),
+            ("Tree_LondonPlane_NorthFar", proto_plane_a, -632.0, 107.5, 0.96, 40.0),
+            ("Tree_LondonPlane_ApseEast", proto_plane_b, -571.5, 76.8, 0.92, 260.0),
+            ("Tree_LondonPlane_StPaulsStn", proto_plane_a, -534.0, 143.5, 0.96, 12.0),
+            # Mediterranean Stone Pines (framing New Change & outer churchyard corners)
+            ("Tree_StonePine_NewChgE", proto_pine, -538.4, 101.4, 0.92, 165.0),
+            ("Tree_StonePine_ChydWest", proto_pine, -644.0, 105.5, 0.95, 88.0),
+            ("Tree_StonePine_PaterN", proto_pine, -584.0, 125.0, 0.90, 215.0),
+            # Mature Holm Oaks (mid-height canopy framing lawn edges without hiding St Paul's Drum!)
+            ("Tree_HolmOak_ChydLawnW", proto_holm, -634.0, 94.0, 0.88, 240.0),
+            ("Tree_HolmOak_ChydApseS", proto_holm, -570.5, 60.5, 0.92, 310.0),
+            ("Tree_HolmOak_WCheapN", proto_holm, -524.0, 140.5, 0.88, 115.0),
+            # Gnarled Mediterranean Olives (low ~5m sculptural trees right inside the churchyard lawns — zero Dome occlusion!)
+            ("Tree_Olive_ONCGarden", proto_olive, -526.0, 114.5, 0.96, 35.0),
+            ("Tree_Olive_MidLawn", proto_olive, -586.5, 92.2, 0.94, 150.0),
+            ("Tree_Olive_CrossLawn", proto_olive, -614.5, 86.5, 0.92, 260.0),
         ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")
@@ -719,6 +722,34 @@ def build_foliage(
         fallen_spots.append((tx, ty))
 
     _add_fallen_leaves(fallen_spots[:8], mats, coll, rng)
+
+    # Clip C: scatter instanced perennial lavender & ornamental grass tufts along the real St Paul's Churchyard flower borders!
+    if clip_u == "C":
+        border_runs = (
+            # North border of middle lawn (1216264603) directly bordering our Clip C garden walk
+            ((-575.5, 102.6), (-599.5, 100.8), 26),
+            # East/north border of east lawn (1216264602) right inside the NE Gate
+            ((-563.8, 108.5), (-571.8, 101.2), 14),
+            ((-568.5, 98.5), (-576.0, 86.5), 14),
+            # South border of north lawn (1216264605) along north edge of our walk
+            ((-571.8, 109.2), (-604.0, 108.2), 28),
+            # West edge of middle lawn facing St Paul's Cross
+            ((-600.2, 100.0), (-595.0, 88.0), 12),
+        )
+        t_idx = 0
+        for (x0, y0), (x1, y1), count in border_runs:
+            for k in range(count):
+                u = (k + 0.5) / count
+                wx = x0 + (x1 - x0) * u + rng.uniform(-0.32, 0.32)
+                wy = y0 + (y1 - y0) * u + rng.uniform(-0.32, 0.32)
+                gmesh = grass_meshes[1] if (k % 2 == 0) else rng.choice(grass_meshes)
+                gobj = bpy.data.objects.new(f"ChurchyardBorderTuft_{t_idx}", gmesh)
+                gobj.location = (wx, wy, 0.14)
+                gobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
+                sc = rng.uniform(0.85, 1.32)
+                gobj.scale = (sc, sc, rng.uniform(0.75, 1.18))
+                link_obj(gobj, coll)
+                t_idx += 1
 
     print(f"Built {len(trees)} mature instanced 2300 trees and {len(beds)} rain gardens / planting beds (clip {clip_u})", flush=True)
     return coll, obstacles

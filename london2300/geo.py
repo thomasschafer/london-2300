@@ -71,6 +71,8 @@ class OsmData:
     streets: list[OsmStreet]
     monuments: list[dict[str, Any]]
     subway_entrances: list[dict[str, Any]]
+    grass_polys: list[dict[str, Any]] = field(default_factory=list)
+    barrier_lines: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _build_overpass_query(bbox: tuple[float, float, float, float]) -> str:
@@ -325,6 +327,8 @@ def load_osm_data(force: bool = False, include_west: bool = False) -> OsmData:
     buildings: list[OsmBuilding] = []
     building_parts: list[OsmBuilding] = []
     streets: list[OsmStreet] = []
+    grass_polys: list[dict[str, Any]] = []
+    barrier_lines: list[dict[str, Any]] = []
     relation_member_way_ids: set[int] = set()
 
     # Parse multipolygon building relations first
@@ -396,6 +400,14 @@ def load_osm_data(force: bool = False, include_west: bool = False) -> OsmData:
                 c = poly.centroid
                 monuments.append({"id": wid, "xy": (c.x, c.y), "name": tags.get("name", ""), "tags": tags, "polygon": poly})
 
+        if include_west:
+            if tags.get("landuse") in ("grass", "flowerbed") or tags.get("leisure") == "garden":
+                poly = _make_polygon(coords) if len(coords) >= 3 else None
+                if poly is not None:
+                    grass_polys.append({"id": wid, "kind": tags.get("landuse") or tags.get("leisure"), "polygon": poly, "tags": tags})
+            if tags.get("barrier") in ("fence", "wall") and len(coords) >= 2:
+                barrier_lines.append({"id": wid, "kind": tags["barrier"], "line": LineString(coords), "tags": tags})
+
         if "highway" in tags:
             hw = tags["highway"]
             if hw not in ("elevator", "corridor", "proposed", "construction"):
@@ -444,6 +456,8 @@ def load_osm_data(force: bool = False, include_west: bool = False) -> OsmData:
         streets=streets,
         monuments=monuments,
         subway_entrances=subway_entrances,
+        grass_polys=grass_polys,
+        barrier_lines=barrier_lines,
     )
 
 

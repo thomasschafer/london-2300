@@ -41,10 +41,10 @@ KEY_MOMENTS_BY_CLIP: dict[str, dict[str, float]] = {
         "cheapside_west": 24.0,
     },
     "C": {
-        "cheapside_west_end": 1.2,
-        "new_change_crossing": 11.5,
-        "st_pauls_approach": 18.5,
-        "st_pauls_climax": 24.2,
+        "churchyard_gate": 1.0,
+        "churchyard_gardens": 12.0,
+        "st_pauls_close_approach": 20.5,
+        "st_pauls_climax": 27.2,
     },
 }
 KEY_MOMENTS = KEY_MOMENTS_BY_CLIP["A"]
@@ -61,7 +61,7 @@ EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float
         "st_mary_le_bow_detail": (-290.0, 73.0, 1.65, 244.0, 44.0),
     },
     "C": {
-        "st_pauls_close": (-578.0, 114.0, 1.65, 238.0, 24.0),
+        "st_pauls_close": (-596.0, 101.0, 1.65, 224.0, 26.0),
         "st_pauls_west_front": (-795.0, 35.0, 1.65, 84.0, 18.0),
     },
 }
@@ -353,35 +353,44 @@ def build_walking_trajectory(
         return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 101)
 
     if clip_u == "C":
-        # Clip C (25 s): west end of Cheapside (~33 m) emerging past One New Change & Cheapside's final
-        # shade sail across New Change into St Paul's Churchyard, ending with the dome filling the end of the street.
+        # Clip C (28 s): approaches St Paul's Churchyard from the west end of Cheapside / New Change
+        # outside the NE stone gate piers & heritage wrought-iron railings (way/1373331437), steps
+        # through the open gate onto the real curved churchyard garden path (way/1372512678 -> way/126465543)
+        # between busy sunlit lawns, plane trees & benches, growing steadily from d_dome = 115 m down
+        # to ~78 m and ending with an unhurried slow look up to the Drum Colonnade, Dome & Lantern.
         waypoints = np.array([
-            [-508.0, 128.8],
-            [-521.0, 130.8],
-            [-534.5, 126.8],
-            [-546.0, 120.2],
+            [-557.5, 118.2],
+            [-562.2, 116.0],
+            [-566.4, 114.2],
+            [-569.6, 109.6],
+            [-573.2, 105.4],
+            [-583.8, 105.2],
+            [-594.8, 104.7],
         ], dtype=np.float64)
-        # Steady walk out of Cheapside across New Change, then slowing to a natural stop to look up at St Paul's
-        speed = np.full_like(t, 1.40)
-        speed *= 1.0 - _smoothstep(19.6, 22.6, t)
+        # Brisk natural London walk (~1.62 m/s), slowing smoothly to a peaceful stop at t=24.4..26.8s
+        speed = np.full_like(t, 1.62)
+        speed *= 1.0 - _smoothstep(24.4, 26.8, t)
         speed *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 0.22 * t + 1.2) * (speed > 0.3)
 
         yaw_keys = [
-            (0.0, 245.0),   # Inside west end of Cheapside under final sail, St Paul's framed between corners
-            (4.5, 240.5),   # Emerging past One New Change into sunlit New Change plaza
-            (8.8, 248.5),   # Natural glance slightly right taking in West Towers & Paternoster plaza
-            (12.2, 239.0),  # Returning solidly onto St Paul's Dome, Drum Colonnade & East Apse
-            (17.8, 236.0),  # Entering St Paul's Churchyard mouth as the cathedral looms huge
-            (21.8, 235.0),  # Slowing to a halt, centring the dome & lantern
-            (25.0, 234.5),  # Steady climactic hold
+            (0.0, 233.0),   # Approaching the NE Churchyard Gate & railings from west Cheapside / New Change
+            (5.5, 232.0),   # Passing between the rusticated stone gate piers & open wrought-iron gates
+            (10.0, 235.0),  # Stepping onto the warm curved garden path, taking in the sunlit east lawn
+            (14.5, 232.0),  # Walking west along the garden walk between lawns, flowerbeds & plane trees
+            (19.5, 228.5),  # St Paul's growing monumental ahead between the arching canopies
+            (23.5, 225.5),  # Drawing close to the carved Choir/Bastion walls with St Paul's Cross right
+            (26.5, 224.5),  # Coming to a gentle halt centred squarely on the massive Drum & Dome
+            (28.0, 224.0),  # Peaceful climactic hold
         ]
         pitch_keys = [
-            (0.0, 13.5),    # Framing west Cheapside street life + FULL St Paul's dome & Golden Cross unclipped!
-            (5.0, 14.5),    # Emerging from shade sail into open New Change plaza
-            (11.5, 16.0),   # Crossing New Change with East Apse, North Transept, Drum & Cross all in frame
-            (18.0, 17.5),   # Approaching St Paul's Churchyard as the dome fills the end of the street
-            (22.4, 22.2),   # Final awe-struck upward tilt keeping churchyard & full Dome + Golden Cross with sky!
-            (25.0, 22.0),   # Peaceful climactic hold on St Paul's
+            (0.0, 21.8),    # Framing New Change threshold, railings, NE gate piers & full Dome to Golden Cross
+            (5.5, 19.5),    # Stepping through the gate piers under the plane tree canopies
+            (11.5, 15.8),   # Natural casual dip enjoying the busy summer lawns, benches & carved cathedral walls
+            (16.5, 18.8),   # Lifting as St Paul's fills more of the street/garden frame ahead
+            (21.0, 23.0),   # Close carved Portland masonry, aedicules & huge 32-column Drum looming above
+            (24.8, 31.5),   # Beginning slow, unhurried awe-struck tilt up the Drum & Ribbed Lead Dome
+            (27.2, 35.8),   # Final slow look up: Drum, Dome, Golden Gallery & Lantern filling the upper frame!
+            (28.0, 35.8),   # Steady climactic hold
         ]
         return _synthesize_headcam_trajectory(waypoints, t, speed, yaw_keys, pitch_keys, duration, hz=hz, seed=seed + 202)
 

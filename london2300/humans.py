@@ -803,6 +803,31 @@ def pose_sitting(h: dict, variant: int = 0) -> None:
     )
 
 
+def pose_sitting_lawn(h: dict, variant: int = 0) -> None:
+    """Relaxed seated-on-grass posture for summer churchyard lawns (hips flush on grass/blanket, feet grounded)."""
+    head_yaw = 0.28 if variant % 2 == 0 else -0.26
+    rots = {
+        "pelvis": rot(X=-0.12),
+        "spine_01": rot(X=0.06),
+        "spine_02": rot(X=0.08),
+        "Head": rot(X=-0.04, Z=head_yaw),
+    }
+    if variant % 2 == 0:
+        rots.update(arm("l", lift=0.38, plane=1.18, elbow=0.88, forearm=0.30, curl=0.35))
+        rots.update(arm("r", lift=0.22, plane=-0.35, elbow=0.20, forearm=0.10, curl=0.20))
+        feet_spec = {"l": ((0.14, -0.44, 0.01), 0.22), "r": ((-0.12, -0.38, 0.01), -0.26)}
+    else:
+        rots.update(arm("l", lift=0.22, plane=-0.30, elbow=0.18, forearm=0.10, curl=0.20))
+        rots.update(arm("r", lift=0.42, plane=1.20, elbow=0.92, forearm=0.30, curl=0.35))
+        feet_spec = {"l": ((0.10, -0.40, 0.01), 0.16), "r": ((-0.16, -0.48, 0.01), -0.20)}
+    pose(
+        h,
+        rots,
+        hips=(0.0, 0.14, -0.84),
+        feet=feet_spec,
+    )
+
+
 def pose_cycling(h: dict, pedal_phase: float) -> None:
     """Upright city-commuter cyclist pose (leaning slightly forward to handlebars, pedalling in phase)."""
     crank_r = 0.16

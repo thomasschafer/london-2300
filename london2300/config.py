@@ -17,7 +17,7 @@ CLIP_DURATION = 28.0  # seconds for Clip A (Bank junction into Poultry)
 CLIP_DURATIONS = {
     "A": 28.0,  # Bank junction into Poultry
     "B": 25.0,  # Cheapside east -> past St Mary-le-Bow
-    "C": 25.0,  # West end of Cheapside -> St Paul's Cathedral
+    "C": 28.0,  # West Cheapside / New Change -> St Paul's Churchyard gardens -> St Paul's Dome
 }
 DEFAULT_CLIP = "A"
 
