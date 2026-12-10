@@ -1,0 +1,6 @@
+.venv/
+assets/
+renders/
+frames/
+*.blend1
+__pycache__/
