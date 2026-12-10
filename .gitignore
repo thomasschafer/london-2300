@@ -4,3 +4,4 @@ renders/
 frames/
 *.blend1
 __pycache__/
+.agy/
