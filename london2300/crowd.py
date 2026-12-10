@@ -1,5 +1,6 @@
-"""Living 2300 street crowd: walking, standing, and seated summer pedestrians, city bicycles,
-front-loading wooden cargo bikes, and small, low autonomous delivery robots.
+"""Living 2300 City of London streetscape: diverse MakeHuman pedestrians (real CMU mocap gaits,
+close passersby moving in both directions, walking pairs/groups, parent+child, sitting & chatting,
+exoskeleton assists), city & cargo bicycles, and everyday 2300 robotics & guided passenger pods.
 
 Deterministic per-frame animation hook `animate_street_life(...)` supports arbitrary frame jumps,
 headless multi-worker rendering, and Cycles 180-degree motion blur.
@@ -14,7 +15,7 @@ from dataclasses import dataclass, field
 import bmesh
 import bpy
 
-from . import humans
+from . import humans, robots
 from .materials import MaterialPalette
 from .scene_utils import get_collection, link_obj
 
@@ -59,9 +60,8 @@ def _bm_cyl(bm, r1, r2, depth, cx, cy, cz, segs=12, mat_idx=0, rot_x=0.0, rot_y=
         f.smooth = True
 
 
-def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_tyre: int, mat_metal: int, n_segs: int = 20):
+def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_tyre: int, mat_metal: int, n_segs: int = 22):
     """Build a realistic spoked bicycle wheel in the YZ plane (rolls along -Y forward)."""
-    # Outer tyre ring (torus-like segmented tube)
     n_tube = 6
     rings = []
     for i in range(n_segs):
@@ -81,17 +81,15 @@ def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_ty
             f = bm.faces.new((rings[i][k], rings[inext][k], rings[inext][kn], rings[i][kn]))
             f.material_index = mat_tyre
             f.smooth = True
-    # Hub + 8 fine metallic spokes
     _bm_cyl(bm, 0.024, 0.024, 0.08, 0.0, cy, cz, segs=8, mat_idx=mat_metal, rot_y=math.pi * 0.5)
-    for si in range(8):
-        ang = math.pi * si / 8.0
-        _bm_cyl(bm, 0.004, 0.004, radius * 1.92, 0.0, cy, cz, segs=4, mat_idx=mat_metal, rot_x=ang)
+    for si in range(10):
+        ang = math.pi * si / 10.0
+        _bm_cyl(bm, 0.0035, 0.0035, radius * 1.92, 0.0, cy, cz, segs=4, mat_idx=mat_metal, rot_x=ang)
 
 
 def _build_bicycle_mesh(name: str, frame_rgb: tuple[float, float, float], mats: MaterialPalette, is_cargo: bool = False) -> bpy.types.Mesh:
     """Build a realistic Dutch commuter bicycle or front-loading wooden cargo bike (faces -Y)."""
     bm = bmesh.new()
-    # Slots: 0=frame_mat, 1=robot_rubber (tyres/grips/saddle), 2=bronze_satin (spokes/bars), 3=bench_timber (cargo box)
     frame_mat = bpy.data.materials.new(f"{name}_frame")
     frame_mat.use_nodes = True
     bsdf = frame_mat.node_tree.nodes["Principled BSDF"]
@@ -100,39 +98,29 @@ def _build_bicycle_mesh(name: str, frame_rgb: tuple[float, float, float], mats: 
     bsdf.inputs["Metallic"].default_value = 0.65
 
     if is_cargo:
-        # Front-loading Bakfiets-style cargo bike (total length ~2.25 m, faces -Y)
         _bm_add_wheel(bm, cy=0.72, cz=0.34, radius=0.33, tyre_r=0.028, mat_tyre=1, mat_metal=2)
         _bm_add_wheel(bm, cy=-1.05, cz=0.25, radius=0.24, tyre_r=0.028, mat_tyre=1, mat_metal=2)
-        # Low cargo backbone frame
         _bm_box(bm, 0.055, 1.65, 0.065, 0.0, -0.15, 0.32, mat_idx=0)
-        # Seat tube + saddle
         _bm_cyl(bm, 0.022, 0.020, 0.62, 0.0, 0.42, 0.62, segs=8, mat_idx=0, rot_x=math.radians(14.0))
         _bm_box(bm, 0.16, 0.25, 0.06, 0.0, 0.49, 0.96, mat_idx=1)
-        # Rear stays
         for sx in (-0.06, 0.06):
             _bm_cyl(bm, 0.014, 0.014, 0.56, sx, 0.58, 0.55, segs=6, mat_idx=0, rot_x=math.radians(-42.0))
-        # Upright steerer & swept city handlebars
         _bm_cyl(bm, 0.022, 0.020, 0.85, 0.0, -0.06, 0.72, segs=8, mat_idx=0, rot_x=math.radians(12.0))
         _bm_cyl(bm, 0.015, 0.015, 0.58, 0.0, -0.02, 1.12, segs=8, mat_idx=2, rot_y=math.pi * 0.5)
-        # Slatted engineered-timber front cargo box
         _bm_box(bm, 0.58, 0.82, 0.44, 0.0, -0.58, 0.58, mat_idx=3)
         _bm_box(bm, 0.62, 0.86, 0.045, 0.0, -0.58, 0.81, mat_idx=0)
     else:
-        # Classic London upright city bicycle (faces -Y, wheelbase 1.06 m)
         _bm_add_wheel(bm, cy=0.53, cz=0.34, radius=0.33, tyre_r=0.024, mat_tyre=1, mat_metal=2)
         _bm_add_wheel(bm, cy=-0.53, cz=0.34, radius=0.33, tyre_r=0.024, mat_tyre=1, mat_metal=2)
-        # Diamond/step-through tubular frame
-        _bm_cyl(bm, 0.018, 0.018, 0.58, 0.0, 0.14, 0.60, segs=8, mat_idx=0, rot_x=math.radians(16.0))   # seat tube
-        _bm_cyl(bm, 0.018, 0.018, 0.60, 0.0, -0.14, 0.74, segs=8, mat_idx=0, rot_x=math.radians(82.0))  # top tube
-        _bm_cyl(bm, 0.020, 0.020, 0.68, 0.0, -0.14, 0.52, segs=8, mat_idx=0, rot_x=math.radians(-48.0)) # down tube
-        _bm_cyl(bm, 0.018, 0.018, 0.72, 0.0, -0.45, 0.68, segs=8, mat_idx=0, rot_x=math.radians(16.0))  # fork/head tube
+        _bm_cyl(bm, 0.018, 0.018, 0.58, 0.0, 0.14, 0.60, segs=8, mat_idx=0, rot_x=math.radians(16.0))
+        _bm_cyl(bm, 0.018, 0.018, 0.60, 0.0, -0.14, 0.74, segs=8, mat_idx=0, rot_x=math.radians(82.0))
+        _bm_cyl(bm, 0.020, 0.020, 0.68, 0.0, -0.14, 0.52, segs=8, mat_idx=0, rot_x=math.radians(-48.0))
+        _bm_cyl(bm, 0.018, 0.018, 0.72, 0.0, -0.45, 0.68, segs=8, mat_idx=0, rot_x=math.radians(16.0))
         for sx in (-0.05, 0.05):
             _bm_cyl(bm, 0.012, 0.012, 0.48, sx, 0.34, 0.52, segs=6, mat_idx=0, rot_x=math.radians(-42.0))
             _bm_cyl(bm, 0.012, 0.012, 0.44, sx, 0.34, 0.34, segs=6, mat_idx=0, rot_x=math.pi * 0.5)
-        # Saddle & swept handlebars
         _bm_box(bm, 0.15, 0.24, 0.055, 0.0, 0.22, 0.94, mat_idx=1)
         _bm_cyl(bm, 0.014, 0.014, 0.54, 0.0, -0.40, 1.03, segs=8, mat_idx=2, rot_y=math.pi * 0.5)
-        # Subtle rear luggage rack + pannier
         _bm_box(bm, 0.14, 0.34, 0.02, 0.0, 0.52, 0.72, mat_idx=2)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -143,41 +131,6 @@ def _build_bicycle_mesh(name: str, frame_rgb: tuple[float, float, float], mats: 
     mesh.materials.append(mats.robot_rubber)
     mesh.materials.append(mats.bronze_satin)
     mesh.materials.append(mats.bench_timber)
-    return mesh
-
-
-def _build_delivery_robot_mesh(mats: MaterialPalette) -> bpy.types.Mesh:
-    """Grounded, non-sci-fi 2300 low autonomous delivery robot (~0.70 m x 0.46 m x 0.50 m, 6-wheeled):
-    matte warm-grey composite cargo shell, dark charcoal sensor visor, rubber tyres — zero glowing neon."""
-    bm = bmesh.new()
-    # Slots: 0=robot_body (matte off-white/warm grey), 1=robot_trim (dark charcoal sensor band & bumper), 2=robot_rubber (6 tyres)
-    # Lower chassis deck
-    _bm_box(bm, 0.40, 0.64, 0.12, 0.0, 0.0, 0.16, mat_idx=1)
-    # Tapered rounded upper cargo lid (bevelled cleanly so it looks industrial & real)
-    ret = bmesh.ops.create_cube(bm, size=1.0)
-    for v in ret["verts"]:
-        # Taper top slightly inward
-        taper = 0.86 if v.co.z > 0 else 1.0
-        v.co.x = v.co.x * 0.44 * taper
-        v.co.y = v.co.y * 0.68 * taper
-        v.co.z = 0.35 + v.co.z * 0.27
-    # Front matte sensor visor bar (-Y forward)
-    _bm_box(bm, 0.34, 0.05, 0.08, 0.0, -0.33, 0.32, mat_idx=1)
-    # Subtle recessed cargo lid seam line
-    _bm_box(bm, 0.41, 0.62, 0.025, 0.0, 0.0, 0.46, mat_idx=1)
-    # 6 sturdy independent rubber wheels (3 per side)
-    for sx in (-0.23, 0.23):
-        for wy in (-0.22, 0.0, 0.22):
-            _bm_cyl(bm, 0.095, 0.095, 0.055, sx, wy, 0.095, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
-            _bm_cyl(bm, 0.045, 0.045, 0.062, sx, wy, 0.095, segs=10, mat_idx=1, rot_y=math.pi * 0.5)
-
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new("Proto_DeliveryRobot")
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.materials.append(mats.robot_body)
-    mesh.materials.append(mats.robot_trim)
-    mesh.materials.append(mats.robot_rubber)
     return mesh
 
 
@@ -198,16 +151,12 @@ class MovingWalker:
         self.total_len = max(sum(self.seg_lens), 1e-4)
 
     def sample(self, t: float) -> tuple[float, float, float, float]:
-        """Return (x, y, heading_rad, dist_traveled) along ping-pong / linear route."""
         dist = self.speed * t
-        # Smooth ping-pong if route ends before clip finishes
         cycle = dist % (2.0 * self.total_len)
         if cycle <= self.total_len:
-            s = cycle
-            reverse = False
+            s, reverse = cycle, False
         else:
-            s = 2.0 * self.total_len - cycle
-            reverse = True
+            s, reverse = 2.0 * self.total_len - cycle, True
 
         acc = 0.0
         for i, sl in enumerate(self.seg_lens):
@@ -218,8 +167,6 @@ class MovingWalker:
                 y = p0[1] + (p1[1] - p0[1]) * u
                 dx = (p0[0] - p1[0]) if reverse else (p1[0] - p0[0])
                 dy = (p0[1] - p1[1]) if reverse else (p1[1] - p0[1])
-                # Local human faces -Y -> heading angle where rotated -Y aligns with (dx, dy):
-                # rotated (0, -1) = (sin(h), -cos(h)) => h = atan2(dx, -dy)
                 heading = math.atan2(dx, -dy)
                 return x, y, heading, dist
             acc += sl
@@ -252,7 +199,6 @@ class MovingVehicle:
                 x = p0[0] + (p1[0] - p0[0]) * u
                 y = p0[1] + (p1[1] - p0[1]) * u
                 dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-                # Local bike & robot face -Y -> heading = atan2(dx, -dy)
                 heading = math.atan2(dx, -dy)
                 return x, y, heading, dist
             acc += sl
@@ -260,9 +206,31 @@ class MovingVehicle:
 
 
 @dataclass
+class IdlePerson:
+    human: dict
+    kind: str  # "standing", "sitting", "lawn"
+    variant: int
+
+
+@dataclass
 class StreetLife:
     walkers: list[MovingWalker]
     vehicles: list[MovingVehicle]
+    idlers: list[IdlePerson] = field(default_factory=list)
+    robotics: robots.RoboticsState | None = None
+
+
+def _pair_offset(wps: list[tuple[float, float]], lat_m: float) -> list[tuple[float, float]]:
+    """Offset a polyline laterally by `lat_m` metres so two companions walk side by side naturally."""
+    out = []
+    for i, (x, y) in enumerate(wps):
+        p_prev = wps[max(0, i - 1)]
+        p_next = wps[min(len(wps) - 1, i + 1)]
+        dx, dy = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+        L = max(math.hypot(dx, dy), 1e-6)
+        nx, ny = -dy / L, dx / L
+        out.append((x + nx * lat_m, y + ny * lat_m))
+    return out
 
 
 def build_crowd_and_vehicles(
@@ -270,44 +238,78 @@ def build_crowd_and_vehicles(
     seating_spots: list[tuple[float, float, float]],
     clip: str = "A",
 ) -> tuple[bpy.types.Collection, StreetLife]:
-    """Populate the active clip's streetscape with summer pedestrians (walking, standing, seated),
-    bicycles, cargo bikes, and low autonomous delivery robots.
-
-    All pedestrian paths are curated to stay >= 7-9 m from the camera when in view, avoiding
-    any close-up CG giveaways while filling the streetscape with natural human scale and life.
-    """
+    """Populate the active clip's streetscape with photorealistic MakeHuman pedestrians
+    (varied ages, ethnicities, builds, close passersby walking in both directions, conversing
+    pairs, parent+child, seated & standing groups, exoskeleton assists), bicycles/cargo bikes,
+    and everyday 2300 robotics & guided autonomous passenger pods."""
     coll = get_collection("Crowd")
+    rob_coll = get_collection("Robots")
     clip_u = clip.upper()
     rng = random.Random(23007 if clip_u == "A" else (23019 if clip_u == "B" else 23029))
 
     walkers: list[MovingWalker] = []
     vehicles: list[MovingVehicle] = []
+    idlers: list[IdlePerson] = []
 
+    rmats = robots.build_robot_materials()
+    rob_state = robots.RoboticsState()
+
+    # Walker tuple spec:
+    # (waypoints, speed, sex, age_group, race, parasol, exo_kind, carry)
     if clip_u == "A":
+        # Camera starts (9.5, 13.0) looking Bank of England (t=1.2s), turns east at (5.5, 11.8)
+        # looking Royal Exchange (t=5.5s), looks up (t=7.9s), turns SW to Mansion House at (-3.0, 8.2)
+        # (t=12.8s), then walks west into Poultry (-14.5, 4.6) -> (-36.0, 5.2) (t=27.2s).
+        pair_re = [(34.0, 18.8), (16.5, 13.8), (1.0, 10.5)]
+        pair_poultry = [(-74.0, 14.2), (-46.0, 8.0)]
+        pair_family = [(42.0, 25.0), (22.0, 18.0)]
+
         walker_specs = [
-            ([(28.0, 21.5), (56.0, 34.5)], 1.28, "f", False),
-            ([(52.0, 31.8), (22.0, 18.2)], 1.32, "m", False),
-            ([(36.5, 24.0), (16.0, 15.0)], 1.18, "f", True),
-            ([(48.0, 22.5), (66.0, 24.0), (70.0, 12.0)], 1.25, "m", False),
-            ([(64.0, 14.5), (42.0, 18.5), (24.0, 12.0)], 1.35, "f", False),
-            ([(50.0, 15.0), (54.0, 29.0)], 1.22, "m", False),
-            ([(55.0, -1.5), (22.0, 2.5), (4.0, 1.5)], 1.34, "f", False),
-            ([(16.0, -1.8), (48.0, -2.8)], 1.26, "m", False),
-            ([(-15.0, -4.5), (0.0, -8.5), (15.0, -15.5)], 1.24, "f", True),
-            ([(12.0, -14.0), (-6.0, -5.8), (-16.5, -2.5)], 1.24, "m", False),
-            ([(-54.0, 10.2), (-86.0, 17.5), (-112.0, 24.5)], 1.32, "m", False),
-            ([(-98.0, 18.0), (-74.0, 12.2), (-58.0, 9.2)], 1.26, "f", False),
-            ([(-62.0, 5.2), (-82.0, 11.4), (-106.0, 18.5)], 1.22, "f", False),
-            ([(-104.0, 21.2), (-78.0, 14.4), (-62.0, 10.5)], 1.30, "m", False),
-            ([(-58.0, -5.0), (-78.0, -11.0)], 1.20, "m", False),
-            ([(-76.0, 5.8), (-56.0, -0.5)], 1.24, "f", False),
+            # 1. Close passerby walking west TOWARD camera along Bank of England pavement (visible t=1..5s!)
+            ([(21.5, 19.2), (10.5, 16.5), (-4.0, 13.5)], 1.32, "m", "middle", "caucasian", False, None, "satchel"),
+            # 2-3. Conversing pair walking TOWARD camera across Royal Exchange plaza (visible t=4..7s!)
+            (pair_re, 1.24, "f", "young", "african", False, None, "coffee_r"),
+            (_pair_offset(pair_re, -0.78), 1.24, "m", "young", "asian", False, None, "backpack"),
+            # 4. Older Londoner walking steadily across Bank plaza with sleek Gait Exoskeleton!
+            ([(14.5, 10.5), (36.0, 17.5), (56.0, 23.0)], 1.12, "f", "old", "caucasian", False, "gait", None),
+            # 5-6. Parent + Child strolling together near Threadneedle St
+            (pair_family, 1.16, "f", "middle", "mixed_ac", False, None, "tote_l"),
+            (_pair_offset(pair_family, 0.68), 1.16, "m", "child", "mixed_ac", False, None, "none"),
+            # 7. Single translucent multi-ribbed summer parasol (far plaza, NOT cloned!)
+            ([(56.0, 29.0), (36.0, 21.5), (18.0, 16.0)], 1.18, "f", "young", "asian", True, None, "parasol"),
+            # 8. Commuter walking east across Bank junction (opposing flow)
+            ([(24.0, 14.5), (48.0, 22.0), (66.0, 24.0)], 1.38, "m", "young", "african", False, None, "backpack"),
+            # 9. Mid-plaza pedestrian near Wellington / Royal Exchange steps
+            ([(58.0, 14.0), (38.0, 15.5), (22.0, 11.5)], 1.28, "f", "middle", "caucasian", False, None, "phone_r"),
+            # 10. Porter with powered Carry Exoskeleton carrying modular crate along Mansion House margin (clear of bench!)
+            ([(-24.0, -2.8), (-2.0, -2.0), (24.0, -1.6)], 1.16, "m", "middle", "caucasian", False, "carry", "exo_crate"),
+            # 11. Pedestrian crossing Mansion House south side toward camera (clear of Mansion House bench!)
+            ([(20.0, -2.6), (-2.0, -3.0), (-22.0, -2.2)], 1.30, "f", "young", "mixed_sc", False, None, "tote_l"),
+            # 12. Older gentleman strolling along Cornhill / Mansion House
+            ([(-18.0, -6.5), (4.0, -10.5), (22.0, -15.5)], 1.08, "m", "old", "caucasian", False, None, "none"),
+            # 13-14. Close Poultry pair walking EAST TOWARD camera (faces camera clearly at t=24..28s!)
+            (pair_poultry, 1.26, "f", "young", "caucasian", False, None, "tote_l"),
+            (_pair_offset(pair_poultry, 0.78), 1.26, "m", "middle", "african", False, None, "coffee_r"),
+            # 15. Close solo commuter walking toward camera along Poultry north footway (passing ~5.5 m!)
+            ([(-66.0, 13.5), (-38.0, 8.8), (-18.0, 7.8)], 1.34, "f", "middle", "asian", False, None, "satchel"),
+            # 16. Walker heading west down Poultry ahead of camera
+            ([(-48.0, 7.2), (-78.0, 13.8), (-108.0, 22.5)], 1.32, "m", "young", "caucasian", False, None, "backpack"),
+            # 17. Walker with Gait Exoskeleton strolling down Poultry south side
+            ([(-88.0, 13.0), (-60.0, 5.8), (-42.0, 2.0)], 1.14, "m", "old", "asian", False, "gait", None),
+            # 18. Deep Poultry crowd depth
+            ([(-104.0, 20.5), (-76.0, 13.2), (-58.0, 8.8)], 1.28, "f", "young", "african", False, None, "backpack_coffee"),
+            ([(-56.0, -4.2), (-76.0, -9.8)], 1.22, "m", "middle", "mixed_ac", False, None, "phone_r"),
+            ([(-78.0, 6.2), (-54.0, 0.8)], 1.24, "f", "old", "caucasian", False, None, "tote_l"),
         ]
-        chosen_indices = [0, 2, 3, 5, 8, 10, 12]
+        chosen_indices = [0, 1, 2, 3, 5, 8, 10, 12]
+        # Conversing standing pairs facing EACH OTHER (not frozen facing away!)
         standing_specs = [
-            (56.8, 16.5, 2.1, "m"),
-            (55.9, 17.1, -1.0, "f"),
-            (-50.0, 11.4, 2.5, "f"),
-            (-73.5, 5.2, 0.4, "m"),
+            (26.2, 16.0, 1.9, "f", "young", "caucasian"),
+            (25.3, 16.5, -1.2, "m", "middle", "african"),
+            (55.8, 16.5, 2.1, "m", "old", "caucasian"),
+            (54.9, 17.1, -1.0, "f", "old", "caucasian"),
+            (-50.2, 10.6, 2.3, "f", "young", "asian"),
+            (-49.4, 11.2, -0.8, "m", "young", "caucasian"),
         ]
         parked_base = [
             (33.5, 22.6, 114.0, 0),
@@ -317,46 +319,97 @@ def build_crowd_and_vehicles(
             (35.1, -3.7, 78.0, 1),
         ]
         moving_bike_specs = [
-            (3, [(66.0, 2.2), (24.0, 5.2), (-22.0, 3.4), (-78.0, 12.6), (-118.0, 24.5)], 3.4, "m"),
+            (3, [(64.0, 1.8), (24.0, 4.6), (-22.0, 2.8), (-78.0, 12.2), (-118.0, 24.0)], 3.4, "m"),
             (2, [(-64.0, 9.6), (-92.0, 17.0), (-142.0, 31.0)], 3.0, "f"),
             (3, [(-8.0, 32.0), (1.0, 8.0), (12.0, -14.0), (24.0, -32.0)], 3.1, "m"),
         ]
-        robot_specs = [
-            ([(20.0, 8.2), (44.0, 5.5), (68.0, 1.5)], 1.22),
-            ([(-14.0, 7.6), (-44.0, 8.4), (-78.0, 16.5)], 1.28),
-            ([(-58.0, 1.4), (-32.0, 0.8), (-10.0, -2.0), (10.0, -8.5)], 1.18),
-        ]
+
+        # --- Clip A 2300 Robotics & Guided Autonomous Passenger Pods ---
+        # 1. Heritage Maintenance Lift Rig cleanly in front of Bank of England's Soane Portland column plinths!
+        rob_state.heritage_rigs.append(
+            robots.build_heritage_maintenance_rig(
+                "HeritageRig_BankOfEngland", rmats, loc=(35.4, 33.4, 0.0), heading=-2.69, deck_height=2.65, phase=0.4, collection=rob_coll
+            )
+        )
+        # 2. Humanoid service robots (one calmly sweeping Bank junction kerbside, one carrying a parcel down Poultry)
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_BankSweep", rmats, role="sweep", loc=(19.2, 9.2, 0.0), heading=1.2, livery="sage", phase=0.2, collection=rob_coll
+            )
+        )
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_PoultryParcel", rmats, role="walk_parcel", loc=(-48.0, 2.5, 0.0), heading=0.0,
+                waypoints=[(-48.0, 2.5), (-76.0, 9.4), (-102.0, 16.5)], speed=1.12, livery="ochre", phase=1.1, collection=rob_coll
+            )
+        )
+        # 3. Quadruped cargo porter trotting smoothly across Bank junction / Mansion House margin
+        rob_state.quadrupeds.append(
+            robots.build_quadruped_porter(
+                "QuadPorter_Bank", rmats,
+                waypoints=[(34.0, 6.2), (10.0, 3.0), (-20.0, 0.6), (-50.0, 3.8)],
+                speed=1.28, phase=0.7, livery="sage", collection=rob_coll
+            )
+        )
+        # 4. Detailed 6-wheel rocker-bogie delivery bots
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_0", rmats, waypoints=[(22.0, 7.6), (44.0, 5.2), (68.0, 1.5)], speed=1.22, livery="sage", collection=rob_coll
+            )
+        )
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_1", rmats, waypoints=[(-58.0, 1.4), (-32.0, 0.4), (-10.0, -2.0), (10.0, -8.5)], speed=1.18, livery="ochre", collection=rob_coll
+            )
+        )
+        # 5. Guided autonomous passenger pods gliding at walking pace on inlaid brass guide strips!
+        pod_lane_a = [(62.0, -0.5), (28.0, 2.2), (-6.0, 0.2), (-46.0, 3.6), (-92.0, 15.2)]
+        robots.build_guided_lane_strip("GuidedLane_BankPoultry", pod_lane_a, rmats, collection=rob_coll)
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                "PassengerPod_A0", rmats, waypoints=[(44.0, 1.0), (24.0, 2.2), (-6.0, 0.2), (-46.0, 3.6), (-92.0, 15.2)],
+                speed=1.85, livery="burgundy", seed=410, with_passengers=True, collection=rob_coll
+            )
+        )
+        # Second pod gliding smoothly past Mansion House and down Poultry ahead of camera
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                "PassengerPod_A1", rmats, waypoints=[(-4.0, 0.4), (-46.0, 3.6), (-92.0, 15.2), (-124.0, 24.5)],
+                speed=1.82, livery="sage", seed=422, with_passengers=True, collection=rob_coll
+            )
+        )
+
     elif clip_u == "B":
-        # Clip B camera walks (-290, 72.0) -> (-323, 81.2) along north-centre of Cheapside.
-        # Keep walkers on south pavement, Bow Churchyard, and well ahead/behind along Cheapside!
+        pair_cheap_e = [(-336.0, 82.8), (-300.0, 73.2), (-278.0, 67.2)]
+        pair_cheap_s = [(-306.0, 68.5), (-340.0, 78.2), (-380.0, 89.2)]
         walker_specs = [
-            # South Cheapside footway heading west past St Mary-le-Bow (10-35m from camera!)
-            ([(-306.0, 68.5), (-340.0, 78.2), (-380.0, 89.2)], 1.26, "f", True),   # summer parasol!
-            ([(-316.0, 69.2), (-356.0, 80.5), (-394.0, 91.0)], 1.32, "m", False),
-            ([(-358.0, 82.0), (-326.0, 72.5), (-296.0, 63.8)], 1.24, "f", False),
-            ([(-378.0, 88.0), (-342.0, 78.0), (-310.0, 69.0)], 1.30, "m", False),
+            # Close opposing pair walking EAST toward camera along Cheapside!
+            (pair_cheap_e, 1.26, "f", "young", "caucasian", False, None, "coffee_r"),
+            (_pair_offset(pair_cheap_e, 0.78), 1.26, "m", "middle", "asian", False, None, "backpack"),
+            # South Cheapside footway heading west past St Mary-le-Bow
+            (pair_cheap_s, 1.22, "f", "young", "african", True, None, "parasol"),
+            (_pair_offset(pair_cheap_s, -0.76), 1.22, "f", "middle", "african", False, None, "tote_l"),
+            ([(-358.0, 82.0), (-326.0, 72.5), (-296.0, 63.8)], 1.24, "f", "old", "caucasian", False, "gait", None),
+            ([(-378.0, 88.0), (-342.0, 78.0), (-310.0, 69.0)], 1.30, "m", "middle", "mixed_ac", False, None, "satchel"),
             # Bow Churchyard & west side of St Mary-le-Bow
-            ([(-331.0, 64.0), (-333.5, 74.0), (-352.0, 82.5)], 1.20, "f", False),
-            ([(-342.0, 66.5), (-331.0, 70.5), (-312.0, 66.5)], 1.22, "m", False),
-            # Ahead down Cheapside north & centre (starts >= 22m ahead so never crowds lens!)
-            ([(-322.0, 83.2), (-358.0, 93.2), (-396.0, 103.5)], 1.34, "m", False),
-            ([(-335.0, 86.2), (-372.0, 96.5), (-408.0, 106.2)], 1.28, "f", False),
-            ([(-348.0, 84.5), (-384.0, 94.5), (-418.0, 103.8)], 1.25, "f", True),  # parasol further down Cheapside
-            ([(-398.0, 102.0), (-366.0, 93.2), (-336.0, 85.2)], 1.28, "m", False),
-            ([(-412.0, 100.5), (-376.0, 90.8), (-344.0, 82.2)], 1.30, "f", False),
-            ([(-388.0, 91.5), (-354.0, 82.0), (-324.0, 73.8)], 1.22, "m", False),
-            # Mid-west Cheapside depth crowd (45-100m ahead)
-            ([(-364.0, 88.5), (-404.0, 99.5)], 1.32, "f", False),
-            ([(-402.0, 96.5), (-362.0, 85.8)], 1.26, "m", False),
-            ([(-375.0, 96.8), (-418.0, 108.5)], 1.24, "m", False),
-            ([(-424.0, 104.5), (-386.0, 94.0)], 1.28, "f", False),
+            ([(-331.0, 64.0), (-333.5, 74.0), (-352.0, 82.5)], 1.20, "f", "young", "asian", False, None, "phone_r"),
+            ([(-342.0, 66.5), (-331.0, 70.5), (-312.0, 66.5)], 1.15, "m", "middle", "caucasian", False, "carry", "exo_crate"),
+            # Ahead down Cheapside north & centre
+            ([(-322.0, 83.2), (-358.0, 93.2), (-396.0, 103.5)], 1.34, "m", "young", "caucasian", False, None, "backpack"),
+            ([(-335.0, 86.2), (-372.0, 96.5), (-408.0, 106.2)], 1.28, "f", "middle", "mixed_sc", False, None, "tote_l"),
+            ([(-348.0, 84.5), (-384.0, 94.5), (-418.0, 103.8)], 1.18, "m", "old", "african", False, None, "none"),
+            ([(-398.0, 102.0), (-366.0, 93.2), (-336.0, 85.2)], 1.28, "m", "young", "asian", False, None, "backpack_coffee"),
+            ([(-412.0, 100.5), (-376.0, 90.8), (-344.0, 82.2)], 1.30, "f", "young", "caucasian", False, None, "satchel"),
+            ([(-388.0, 91.5), (-354.0, 82.0), (-324.0, 73.8)], 1.22, "m", "middle", "caucasian", False, None, "none"),
+            ([(-364.0, 88.5), (-404.0, 99.5)], 1.32, "f", "young", "african", False, None, "tote_l"),
+            ([(-402.0, 96.5), (-362.0, 85.8)], 1.26, "m", "old", "caucasian", False, None, "none"),
         ]
         chosen_indices = [1, 2, 3, 4, 5, 9, 13]
         standing_specs = [
-            (-318.2, 69.2, 2.8, "f"),    # admiring St Mary-le-Bow doorway
-            (-317.2, 69.5, -0.3, "m"),   # companion chatting outside doorway
-            (-333.5, 72.8, 0.4, "f"),    # near Bow Churchyard fountain
-            (-349.0, 91.2, 2.2, "m"),    # outside Cheapside café
+            (-318.2, 69.2, 2.8, "f", "middle", "caucasian"),
+            (-317.2, 69.5, -0.3, "m", "middle", "asian"),
+            (-333.5, 72.8, 0.4, "f", "young", "african"),
+            (-349.0, 91.2, 2.2, "m", "young", "caucasian"),
         ]
         parked_base = [
             (-302.0, 80.3, 75.0, 0),
@@ -366,60 +419,94 @@ def build_crowd_and_vehicles(
             (-366.0, 96.0, 74.0, 1),
         ]
         moving_bike_specs = [
-            # Cargo bike gliding west down Cheapside well ahead of camera
             (3, [(-318.0, 74.2), (-362.0, 86.2), (-422.0, 102.5)], 3.2, "m"),
-            # Commuter cyclist heading east along Cheapside south carriageway (stays >= 8m laterally from camera!)
             (2, [(-402.0, 94.5), (-352.0, 80.5), (-310.0, 69.5), (-268.0, 58.2)], 3.1, "f"),
-            # Second commuter cyclist gliding west ahead
             (0, [(-336.0, 79.5), (-384.0, 92.5), (-436.0, 106.8)], 3.3, "m"),
         ]
-        robot_specs = [
-            # Robot 0: rolling east along south Cheapside margin past St Mary-le-Bow
-            ([(-356.0, 79.2), (-322.0, 70.0), (-292.0, 62.0)], 1.20),
-            # Robot 1: rolling west ahead down Cheapside north margin
-            ([(-316.0, 82.0), (-354.0, 92.2), (-394.0, 103.0)], 1.26),
-            # Robot 2: rolling west along Cheapside south margin further ahead
-            ([(-342.0, 76.5), (-378.0, 86.5), (-416.0, 97.2)], 1.18),
-        ]
+
+        # --- Clip B 2300 Robotics & Guided Passenger Pods ---
+        # Heritage maintenance rig tending St Mary-le-Bow's east rusticated Portland pier (clear of adjacent café awning!)
+        rob_state.heritage_rigs.append(
+            robots.build_heritage_maintenance_rig(
+                "HeritageRig_BowChurch", rmats, loc=(-314.0, 67.2, 0.0), heading=0.28, deck_height=2.55, phase=0.8, collection=rob_coll
+            )
+        )
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_BowPlanter", rmats, role="tend_planter", loc=(-326.2, 71.8, 0.0), heading=0.4, livery="sage", phase=0.5, collection=rob_coll
+            )
+        )
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_CheapParcel", rmats, role="walk_parcel", loc=(-328.0, 84.5, 0.0), heading=0.0,
+                waypoints=[(-328.0, 84.5), (-368.0, 95.5), (-404.0, 105.0)], speed=1.15, livery="ochre", phase=1.4, collection=rob_coll
+            )
+        )
+        rob_state.quadrupeds.append(
+            robots.build_quadruped_porter(
+                "QuadPorter_Cheapside", rmats,
+                waypoints=[(-362.0, 83.2), (-322.0, 72.2), (-290.0, 63.5)], speed=1.25, phase=0.3, livery="sage", collection=rob_coll
+            )
+        )
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_B0", rmats, waypoints=[(-356.0, 79.2), (-322.0, 70.0), (-292.0, 62.0)], speed=1.20, livery="warm", collection=rob_coll
+            )
+        )
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_B1", rmats, waypoints=[(-316.0, 82.0), (-354.0, 92.2), (-394.0, 103.0)], speed=1.26, livery="sage", collection=rob_coll
+            )
+        )
+        pod_lane_b = [(-310.0, 75.5), (-356.0, 88.2), (-418.0, 105.2)]
+        robots.build_guided_lane_strip("GuidedLane_Cheapside", pod_lane_b, rmats, collection=rob_coll)
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                "PassengerPod_B0", rmats, waypoints=pod_lane_b, speed=1.82, livery="burgundy", seed=510, with_passengers=True, collection=rob_coll
+            )
+        )
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                "PassengerPod_B1", rmats, waypoints=[(-406.0, 97.2), (-352.0, 82.2), (-298.0, 67.5)], speed=1.75, livery="sage", seed=524, with_passengers=True, collection=rob_coll
+            )
+        )
+
     elif clip_u == "C":
-        # Clip C camera walks (-564.8, 114.8) -> (-567.2, 112.4) -> (-572.1, 105.0) -> (-589.7, 105.8) -> (-598, 103.6).
-        # Busy summer morning in St Paul's Churchyard: walkers on garden paths & north walk,
-        # people relaxing on benches & sunlit lawns, standing visitors, cyclists & robots outside the railings!
+        pair_chyd = [(-618.0, 102.8), (-594.0, 104.2), (-574.0, 104.6)]
+        pair_family_c = [(-574.0, 99.0), (-580.0, 89.5), (-589.0, 81.5), (-602.0, 92.5)]
         walker_specs = [
-            # Strolling ahead along the main NE churchyard garden path (stays >= 11m ahead of camera!)
-            ([(-581.0, 103.8), (-596.0, 104.8), (-618.0, 102.4), (-646.0, 101.8)], 1.28, "f", True),   # cream parasol!
-            ([(-585.5, 105.6), (-604.0, 102.8), (-628.0, 101.8), (-654.0, 102.0)], 1.32, "m", False),
-            ([(-591.0, 104.6), (-606.0, 96.5), (-618.0, 94.0)], 1.22, "f", False),
-            ([(-638.0, 102.2), (-612.0, 102.6), (-600.0, 103.6)], 1.24, "m", False),
-            # Curving east-south garden path (way/1256749260 -> way/100684533) past the East Apse!
-            ([(-573.5, 99.0), (-579.0, 89.5), (-588.5, 81.5), (-602.0, 92.5)], 1.26, "f", False),
-            ([(-588.0, 82.0), (-578.5, 90.0), (-572.5, 99.5)], 1.22, "m", False),
-            ([(-584.5, 68.0), (-588.5, 81.5), (-603.0, 94.5)], 1.28, "f", True),  # parasol near Choir!
-            ([(-604.0, 93.5), (-589.0, 82.0), (-583.0, 62.0)], 1.25, "m", False),
+            # Opposing pair strolling EAST toward camera along the main churchyard garden walk!
+            (pair_chyd, 1.18, "f", "young", "caucasian", False, None, "coffee_r"),
+            (_pair_offset(pair_chyd, 0.78), 1.18, "m", "young", "mixed_ac", False, None, "backpack"),
+            # Strolling west ahead along main garden walk (1 tasteful parasol!)
+            ([(-584.0, 103.8), (-598.0, 104.8), (-620.0, 102.4), (-646.0, 101.8)], 1.24, "f", "middle", "asian", True, None, "parasol"),
+            ([(-589.5, 105.6), (-606.0, 102.8), (-628.0, 101.8), (-654.0, 102.0)], 1.12, "m", "old", "caucasian", False, "gait", None),
+            # Parent + Child strolling along curving east-south garden path past East Apse
+            (pair_family_c, 1.15, "f", "middle", "african", False, None, "tote_l"),
+            (_pair_offset(pair_family_c, 0.68), 1.15, "f", "child", "african", False, None, "none"),
+            ([(-588.0, 82.0), (-578.5, 90.0), (-572.5, 99.5)], 1.22, "m", "young", "caucasian", False, None, "satchel"),
+            ([(-604.0, 93.5), (-589.0, 82.0), (-583.0, 62.0)], 1.25, "m", "middle", "asian", False, None, "backpack"),
             # North churchyard path around St Paul's Cross & North Transept
-            ([(-603.5, 96.5), (-613.0, 101.4), (-642.0, 101.8), (-656.0, 102.0)], 1.30, "m", False),
-            ([(-655.0, 102.2), (-628.0, 101.8), (-605.0, 102.2)], 1.26, "f", False),
-            ([(-612.0, 102.8), (-603.5, 94.5), (-591.0, 83.5)], 1.20, "f", False),
-            ([(-648.0, 101.5), (-618.0, 101.8)], 1.24, "m", False),
-            # Outer St Paul's Churchyard north pedestrian walk (outside the wrought-iron railings!)
-            ([(-566.0, 120.2), (-600.0, 118.2), (-642.0, 114.5)], 1.32, "m", False),
-            ([(-638.0, 115.2), (-598.0, 118.8), (-562.0, 120.5)], 1.28, "f", True),  # parasol outside railings!
-            ([(-578.0, 119.5), (-616.0, 116.5), (-654.0, 113.8)], 1.26, "f", False),
-            ([(-626.0, 116.0), (-588.0, 119.2), (-558.0, 120.8)], 1.30, "m", False),
-            # New Change & east churchyard perimeter (kept cleanly east/north of start point (-557.5, 118.2))
-            ([(-550.0, 102.0), (-553.0, 116.0), (-558.0, 134.0)], 1.28, "m", False),
-            ([(-564.0, 134.0), (-568.0, 122.0), (-590.0, 119.8)], 1.24, "f", False),
-            ([(-572.0, 124.0), (-604.0, 121.0)], 1.26, "f", False),
-            ([(-608.0, 119.5), (-576.0, 122.0)], 1.30, "m", False),
+            ([(-603.5, 96.5), (-613.0, 101.4), (-642.0, 101.8), (-656.0, 102.0)], 1.30, "m", "young", "caucasian", False, None, "phone_r"),
+            ([(-655.0, 102.2), (-628.0, 101.8), (-605.0, 102.2)], 1.24, "f", "old", "caucasian", False, None, "tote_l"),
+            ([(-612.0, 102.8), (-603.5, 94.5), (-591.0, 83.5)], 1.20, "f", "young", "mixed_sc", False, None, "coffee_r"),
+            ([(-648.0, 101.5), (-618.0, 101.8)], 1.24, "m", "middle", "african", False, None, "satchel"),
+            # Outer St Paul's Churchyard north pedestrian walk (outside the wrought-iron railings)
+            ([(-566.0, 120.2), (-600.0, 118.2), (-642.0, 114.5)], 1.32, "m", "middle", "caucasian", False, "carry", "exo_crate"),
+            ([(-638.0, 115.2), (-598.0, 118.8), (-562.0, 120.5)], 1.28, "f", "young", "asian", False, None, "backpack"),
+            ([(-578.0, 119.5), (-616.0, 116.5), (-654.0, 113.8)], 1.26, "f", "middle", "caucasian", False, None, "tote_l"),
+            ([(-626.0, 116.0), (-588.0, 119.2), (-558.0, 120.8)], 1.30, "m", "young", "african", False, None, "backpack_coffee"),
+            ([(-550.0, 102.0), (-553.0, 116.0), (-558.0, 134.0)], 1.28, "m", "middle", "caucasian", False, None, "satchel"),
+            ([(-564.0, 134.0), (-568.0, 122.0), (-590.0, 119.8)], 1.24, "f", "old", "african", False, None, "none"),
         ]
         chosen_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11]
         standing_specs = [
-            (-604.2, 97.6, -2.2, "f"),   # visitor admiring St Paul's Cross & Dome
-            (-603.4, 98.3, 1.0, "m"),    # companion chatting beside St Paul's Cross
-            (-575.0, 100.6, -1.6, "f"),  # admiring East Apse along garden path
-            (-585.8, 86.4, -2.0, "m"),   # taking in the carved Choir flank
-            (-584.9, 86.9, 0.9, "f"),    # chatting pair near east lawn
-            (-616.0, 101.8, -2.6, "m"),  # visitor gazing up at North Transept portico
+            (-604.2, 97.6, -2.2, "f", "young", "caucasian"),
+            (-603.4, 98.3, 1.0, "m", "young", "asian"),
+            (-575.0, 100.6, -1.6, "f", "old", "caucasian"),
+            (-585.8, 86.4, -2.0, "m", "middle", "african"),
+            (-584.9, 86.9, 0.9, "f", "middle", "african"),
+            (-616.0, 101.8, -2.6, "m", "young", "mixed_sc"),
         ]
         parked_base = [
             (-555.0, 126.8, 78.0, 2),
@@ -429,37 +516,71 @@ def build_crowd_and_vehicles(
             (-536.2, 98.0, 18.0, 1),
         ]
         moving_bike_specs = [
-            # Cyclists & cargo bikes glide cleanly along the outer St Paul's Churchyard walk & New Change (outside the railings!)
             (3, [(-548.0, 82.0), (-555.0, 118.0), (-562.0, 148.0)], 3.2, "m"),
             (2, [(-562.0, 120.8), (-604.0, 117.8), (-656.0, 113.5)], 3.1, "f"),
             (3, [(-652.0, 114.2), (-602.0, 118.5), (-556.0, 121.0)], 3.0, "m"),
         ]
-        robot_specs = [
-            # Delivery robots operate cleanly on the outer City pavements (New Change & north churchyard walk)
-            ([(-552.0, 121.5), (-586.0, 119.5), (-628.0, 116.0)], 1.20),
-            ([(-622.0, 117.0), (-584.0, 120.0), (-552.0, 122.5)], 1.18),
-            ([(-546.0, 92.0), (-553.0, 116.0), (-558.0, 138.0)], 1.22),
-        ]
+
+        # --- Clip C Respectful Heritage Robotics & Outer-Lane Pods ---
+        rob_state.heritage_rigs.append(
+            robots.build_heritage_maintenance_rig(
+                "HeritageRig_StPaulsEast", rmats, loc=(-597.5, 79.2, 0.0), heading=-0.45, deck_height=2.70, phase=1.1, collection=rob_coll
+            )
+        )
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_ChydGardener", rmats, role="tend_planter", loc=(-579.2, 99.6, 0.0), heading=-0.4, livery="sage", phase=0.9, collection=rob_coll
+            )
+        )
+        rob_state.quadrupeds.append(
+            robots.build_quadruped_porter(
+                "QuadPorter_NewChange", rmats,
+                waypoints=[(-552.0, 122.0), (-590.0, 119.5), (-632.0, 116.2)], speed=1.22, phase=0.5, livery="sage", collection=rob_coll
+            )
+        )
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_C0", rmats, waypoints=[(-622.0, 117.0), (-584.0, 120.0), (-552.0, 122.5)], speed=1.18, livery="warm", collection=rob_coll
+            )
+        )
+        rob_state.delivery_bots.append(
+            robots.build_delivery_bot(
+                "DeliveryBot_C1", rmats, waypoints=[(-546.0, 92.0), (-553.0, 116.0), (-558.0, 138.0)], speed=1.22, livery="sage", collection=rob_coll
+            )
+        )
+        pod_lane_c = [(-548.0, 95.0), (-554.0, 122.0), (-594.0, 120.8), (-642.0, 117.0)]
+        robots.build_guided_lane_strip("GuidedLane_StPaulsOuter", pod_lane_c, rmats, collection=rob_coll)
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                "PassengerPod_C0", rmats, waypoints=pod_lane_c, speed=1.80, livery="burgundy", seed=610, with_passengers=True, collection=rob_coll
+            )
+        )
     else:
         raise ValueError(f"Unknown clip '{clip}'")
 
     seed_off = 0 if clip_u == "A" else (1000 if clip_u == "B" else 2000)
 
-    for wi, (wps, spd, sex, parasol) in enumerate(walker_specs):
-        h_scale = rng.uniform(0.95, 1.05)
+    # 1. Build diverse walking pedestrians (CMU mocap animated!)
+    for wi, (wps, spd, sex, age_grp, race, parasol, exo_k, cry) in enumerate(walker_specs):
+        h_scale = rng.uniform(0.96, 1.05)
         hum = humans.build_human(
             f"Walker_{wi:02d}",
             seed=300 + seed_off + wi * 17,
             loc=(wps[0][0], wps[0][1], 0.0),
             heading=0.0,
             sex=sex,
+            age_group=age_grp,
+            race=race,
             height=h_scale,
-            allow_hat=True,
+            allow_hat=(exo_k is None),
             with_parasol=parasol,
+            exo_kind=exo_k,
+            carry=cry,
             collection=coll,
         )
         walkers.append(MovingWalker(human=hum, waypoints=wps, speed=spd, phase_offset=rng.uniform(0.0, 2.0 * math.pi)))
 
+    # 2. Seated people on benches & outdoor cafés (with subtle living idle/talking motion)
     for si, idx in enumerate(chosen_indices):
         if idx >= len(seating_spots):
             continue
@@ -469,29 +590,33 @@ def build_crowd_and_vehicles(
             seed=500 + seed_off + si * 23,
             loc=(sx, sy, 0.0),
             heading=heading,
-            height=rng.uniform(0.96, 1.03),
-            allow_hat=(si % 3 == 0),
+            height=rng.uniform(0.96, 1.04),
+            allow_hat=(si % 4 == 0),
+            carry=rng.choice(("none", "coffee_r", "phone_r", "none")),
             collection=coll,
         )
-        humans.pose_sitting(hum, variant=si)
+        idlers.append(IdlePerson(human=hum, kind="sitting", variant=si))
 
-    for sti, (px, py, hdg, sex) in enumerate(standing_specs):
+    # 3. Standing conversing groups/pairs (animated idle breathing, gestures & head turns)
+    for sti, (px, py, hdg, sex, age_grp, race) in enumerate(standing_specs):
         hum = humans.build_human(
             f"Standing_{sti:02d}",
             seed=700 + seed_off + sti * 19,
             loc=(px, py, 0.0),
             heading=hdg,
             sex=sex,
+            age_group=age_grp,
+            race=race,
             height=rng.uniform(0.96, 1.04),
             allow_hat=(sti == 2),
+            carry=rng.choice(("none", "coffee_r", "satchel", "tote_l")),
             collection=coll,
         )
-        humans.pose_standing(hum, variant=sti)
+        idlers.append(IdlePerson(human=hum, kind="standing", variant=sti))
 
-    # Clip C summer churchyard lawn sitters + woven picnic blankets on the sunlit real OSM lawns!
+    # 4. Clip C summer churchyard lawn sitters + woven picnic blankets
     if clip_u == "C":
         blanket_specs = [
-            # (x, y, rot_deg, mat_idx) set naturally inside lawns 1216264603, 1216264602, 1216264604, 1216264605
             (-589.5, 95.8, 22.0, 0),
             (-566.5, 95.0, -18.0, 1),
             (-608.5, 89.5, 12.0, 2),
@@ -510,36 +635,35 @@ def build_crowd_and_vehicles(
             obj_bl.rotation_euler = (0.0, 0.0, math.radians(rdeg))
             link_obj(obj_bl, coll)
 
-        # 10 Londoners sitting/lounging in pairs on the sunlit St Paul's Churchyard lawns (z = 0.12 m)
         lawn_sitters = [
-            # Middle NE lawn (1216264603) at comfortable midground distance (~10-12 m from path)
-            (-589.0, 95.5, 2.4, "f"),
-            (-590.1, 96.1, -0.7, "m"),
-            (-594.8, 94.8, 1.6, "f"),
-            (-595.9, 94.5, -1.5, "f"),
-            # East lawn (1216264602) visible as we step through the NE Gate!
-            (-566.1, 94.7, 2.1, "m"),
-            (-567.0, 95.4, -0.9, "f"),
-            # Lawn near Choir & St Paul's Cross (1216264604)
-            (-608.2, 89.2, 1.8, "f"),
-            (-609.2, 89.9, -1.2, "m"),
-            # North lawn (1216264605) under the London planes
-            (-583.2, 111.9, 0.3, "m"),
-            (-584.3, 112.4, -2.5, "f"),
+            (-589.0, 95.5, 2.4, "f", "young", "caucasian"),
+            (-590.1, 96.1, -0.7, "m", "young", "african"),
+            (-594.8, 94.8, 1.6, "f", "young", "asian"),
+            (-595.9, 94.5, -1.5, "f", "middle", "caucasian"),
+            (-566.1, 94.7, 2.1, "m", "young", "mixed_ac"),
+            (-567.0, 95.4, -0.9, "f", "young", "caucasian"),
+            (-608.2, 89.2, 1.8, "f", "middle", "asian"),
+            (-609.2, 89.9, -1.2, "m", "middle", "caucasian"),
+            (-583.2, 111.9, 0.3, "m", "young", "caucasian"),
+            (-584.3, 112.4, -2.5, "f", "young", "mixed_sc"),
         ]
-        for li, (lx, ly, hdg, sex) in enumerate(lawn_sitters):
+        for li, (lx, ly, hdg, sex, age_grp, race) in enumerate(lawn_sitters):
             hum = humans.build_human(
                 f"LawnSitter_{li:02d}",
                 seed=900 + seed_off + li * 31,
                 loc=(lx, ly, 0.12),
                 heading=hdg,
                 sex=sex,
+                age_group=age_grp,
+                race=race,
                 height=rng.uniform(0.95, 1.04),
-                allow_hat=(li % 3 == 0),
+                allow_hat=(li % 4 == 0),
+                carry="none",
                 collection=coll,
             )
-            humans.pose_sitting_lawn(hum, variant=li)
+            idlers.append(IdlePerson(human=hum, kind="lawn", variant=li))
 
+    # 5. Bicycles & front-loading wooden cargo bikes with MakeHuman riders
     bike_sage = _build_bicycle_mesh("Proto_Bike_Sage", (0.14, 0.28, 0.22), mats, is_cargo=False)
     bike_navy = _build_bicycle_mesh("Proto_Bike_Navy", (0.08, 0.14, 0.26), mats, is_cargo=False)
     bike_rust = _build_bicycle_mesh("Proto_Bike_Rust", (0.44, 0.16, 0.11), mats, is_cargo=False)
@@ -563,28 +687,29 @@ def build_crowd_and_vehicles(
             loc=(0.0, 0.36 if bmesh_data == cargo_bike else 0.14, 0.04),
             heading=0.0,
             sex=sex,
-            height=0.98,
+            age_group="young",
+            height=0.99,
             allow_hat=False,
+            carry="backpack",
             collection=coll,
         )
         rider["arm"].parent = bobj
         humans.pose_cycling(rider, pedal_phase=ci * 1.4)
         vehicles.append(MovingVehicle(obj=bobj, waypoints=wps, speed=spd, cyclist=rider))
 
-    robot_mesh = _build_delivery_robot_mesh(mats)
-    for ri, (wps, spd) in enumerate(robot_specs):
-        robj = bpy.data.objects.new(f"DeliveryRobot_{ri}", robot_mesh)
-        robj.location = (wps[0][0], wps[0][1], 0.0)
-        link_obj(robj, coll)
-        vehicles.append(MovingVehicle(obj=robj, waypoints=wps, speed=spd))
-
-    street_life = StreetLife(walkers=walkers, vehicles=vehicles)
+    street_life = StreetLife(walkers=walkers, vehicles=vehicles, idlers=idlers, robotics=rob_state)
     animate_street_life(street_life, bpy.context.scene, frame=0, fps=30, motion_blur=False)
 
+    n_robs = (
+        len(rob_state.humanoids)
+        + len(rob_state.heritage_rigs)
+        + len(rob_state.quadrupeds)
+        + len(rob_state.delivery_bots)
+    )
     print(
-        f"Built living street layer (clip {clip_u}): {len(walkers)} walkers, {len(chosen_indices)} seated, "
-        f"{len(standing_specs)} standing, {len(parked_base)} parked bikes, "
-        f"{len(moving_bike_specs)} moving bikes/cargo bikes, and {len(robot_specs)} delivery robots",
+        f"Built living street layer (clip {clip_u}): {len(walkers)} walkers, {len(idlers)} seated/standing, "
+        f"{len(parked_base)} parked bikes, {len(moving_bike_specs)} moving bikes, "
+        f"{n_robs} robots (humanoid/heritage/quadruped/delivery), and {len(rob_state.pods)} guided passenger pods",
         flush=True,
     )
     return coll, street_life
@@ -597,7 +722,7 @@ def animate_street_life(
     fps: int = 30,
     motion_blur: bool = True,
 ) -> None:
-    """Deterministically pose & position all moving pedestrians, cyclists, and delivery robots
+    """Deterministically pose & position all pedestrians, cyclists, robots, and passenger pods
     for `frame` (keyframing root motion across f-1, f, f+1 for real Cycles motion blur)."""
     t_now = frame / float(fps)
     df_list = (-1, 0, 1) if (motion_blur and scene.render.use_motion_blur) else (0,)
@@ -609,16 +734,22 @@ def animate_street_life(
         for df in df_list:
             f = frame + df
             t = max(0.0, f / float(fps))
-            x, y, heading, dist = w.sample(t)
+            x, y, heading, _ = w.sample(t)
             arm.location = (x, y, 0.0)
             arm.rotation_euler = (0.0, 0.0, heading)
             if motion_blur:
                 arm.keyframe_insert(data_path="location", frame=f)
                 arm.keyframe_insert(data_path="rotation_euler", frame=f)
-        # Update walking bone gait cycle at current frame t_now
         _, _, _, dist_now = w.sample(t_now)
-        phase = w.phase_offset + (dist_now / 0.72) * math.pi
-        humans.pose_walking(w.human, phase)
+        humans.pose_walking(w.human, dist_traveled=dist_now, t_sec=t_now, phase_offset=w.phase_offset)
+
+    for ip in street_life.idlers:
+        if ip.kind == "standing":
+            humans.pose_standing(ip.human, variant=ip.variant, t_sec=t_now)
+        elif ip.kind == "sitting":
+            humans.pose_sitting(ip.human, variant=ip.variant, t_sec=t_now)
+        else:
+            humans.pose_sitting_lawn(ip.human, variant=ip.variant, t_sec=t_now)
 
     for v in street_life.vehicles:
         obj = v.obj
@@ -627,7 +758,7 @@ def animate_street_life(
         for df in df_list:
             f = frame + df
             t = max(0.0, f / float(fps))
-            x, y, heading, dist = v.sample(t)
+            x, y, heading, _ = v.sample(t)
             obj.location = (x, y, 0.0)
             obj.rotation_euler = (0.0, 0.0, heading)
             if motion_blur:
@@ -636,3 +767,5 @@ def animate_street_life(
         if v.cyclist is not None:
             _, _, _, dist_now = v.sample(t_now)
             humans.pose_cycling(v.cyclist, pedal_phase=dist_now * 1.8)
+
+    robots.animate_robotics(street_life.robotics, scene, frame=frame, fps=fps, motion_blur=motion_blur)

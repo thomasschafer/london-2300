@@ -146,73 +146,33 @@ def _bake_pediment_figure(
     use_skirt: bool = True,
     recline_roll: float = 0.0,
 ) -> bpy.types.Object:
-    """Create an anatomically posed, classically draped high-relief stone figure using the CC0
-    anatomical rig, bake its posed body + carved classical toga/chiton drapery into a single static
-    Portland-stone sculpture mesh, and clean up the temporary rig."""
-    lib = humans._load_sex(sex)
+    """Create an anatomically posed, classically draped high-relief stone figure using CC0
+    MakeHuman anatomy + draped robe, bake its posed geometry into a single static Portland-stone
+    sculpture mesh, and clean up the temporary rig."""
     temp_coll = get_collection("_TempSculptBake")
-
-    arm = lib["arm"].copy()
-    arm.name = f"{name}_tmp_rig"
-    arm.data = lib["arm"].data
-    link_obj(arm, temp_coll)
-
-    L = humans._landmarks(lib)
-    parts: list[bpy.types.Object] = []
-
-    # 1. Anatomical body + carved hair mass (all assigned weathered Portland sculpture stone)
-    parts.append(humans._skinned(f"{name}_body", lib["body"], arm, temp_coll, material=sculpt_mat))
-    hair_style = "Hair_Buns" if sex == "f" else "Hair_SimpleParted"
-    parts.append(humans._skinned(f"{name}_hair", humans._load_hair(hair_style), arm, temp_coll, material=sculpt_mat))
-
-    # 2. Carved classical drapery: draped chiton/tunic torso + flowing robe (skirt for standing, fitted
-    #    draped mantle shell for seated/kneeling/reclining so drapery hugs bent knees cleanly!)
-    parts.append(
-        humans._shell(
-            f"{name}_tunic",
-            lib,
-            arm,
-            temp_coll,
-            keep=lambda c: L["waist"] - 0.14 < c.z < L["neck"] - 0.01 and abs(c.x) < L["shoulder"] + 0.16,
-            offset=0.028,
-            material=sculpt_mat,
-            smooth=0.60,
-            iterations=4,
-            hull=False,
-        )
+    # Build a MakeHuman classical figure draped in flowing robe/tunic, all assigned weathered Portland stone
+    h = humans.build_human(
+        f"{name}_tmp",
+        seed=42 if sex == "f" else 77,
+        loc=(0.0, 0.0, 0.0),
+        heading=0.0,
+        sex=sex,
+        age_group="young",
+        race="caucasian",
+        weight=0.05,
+        muscle=0.25 if sex == "m" else 0.0,
+        height=1.0,
+        allow_hat=False,
+        with_parasol=False,
+        eyewear=False,
+        carry="none",
+        collection=temp_coll,
     )
-    if use_skirt:
-        parts.append(
-            humans._skirt(
-                f"{name}_drapery",
-                lib,
-                arm,
-                temp_coll,
-                top=L["waist"] + 0.04,
-                hem=L["ankle"] + 0.04,
-                flare=0.038,
-                material=sculpt_mat,
-            )
-        )
-    else:
-        parts.append(
-            humans._shell(
-                f"{name}_robe_legs",
-                lib,
-                arm,
-                temp_coll,
-                keep=lambda c: L["ankle"] + 0.04 < c.z < L["waist"] + 0.08 and abs(c.x) < 0.34,
-                offset=0.032,
-                material=sculpt_mat,
-                smooth=0.72,
-                iterations=5,
-                hull=False,
-            )
-        )
+    arm = h["arm"]
+    parts = [o for o in list(arm.children) if o.type == "MESH" and not o.name.endswith(("_hair", "_brows", "_eyes", "_wrist"))]
 
-    # 3. Pose the figure in classical allegorical attitude
-    h_proxy = {"arm": arm, "lib": lib}
-    humans.pose(h_proxy, rotations, hips=hips, feet=feet)
+    # Pose in classical allegorical attitude
+    humans.pose_custom(h, rotations, hips=hips, feet=feet)
 
     # Evaluate depsgraph and merge all posed parts into one clean static sculpture BMesh
     deps = bpy.context.evaluated_depsgraph_get()
@@ -223,13 +183,16 @@ def _bake_pediment_figure(
         bm_merged.from_mesh(tmp_me)
         bpy.data.meshes.remove(tmp_me)
 
-    # Clean up temporary rig & helper objects immediately
-    for p_obj in parts:
-        me = p_obj.data
-        bpy.data.objects.remove(p_obj, do_unlink=True)
-        if me.users == 0 and me not in (lib["body"].data, humans._load_hair(hair_style).data):
+    # Clean up ALL temporary rig & child objects immediately
+    for child in list(arm.children):
+        me = child.data if child.type == "MESH" else None
+        bpy.data.objects.remove(child, do_unlink=True)
+        if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
+    arm_data = arm.data
     bpy.data.objects.remove(arm, do_unlink=True)
+    if arm_data.users == 0:
+        bpy.data.armatures.remove(arm_data)
 
     # Bake local scale + optional reclining roll into final high-relief stone object
     bmesh.ops.recalc_face_normals(bm_merged, faces=bm_merged.faces)

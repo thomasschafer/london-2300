@@ -59,6 +59,8 @@ EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float
         "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
         "walbrook_detail": (-14.5, 2.2, 1.65, 224.0, -7.5),
         "poultry_canopies": (-52.0, 6.8, 1.65, 286.0, 6.5),
+        "bank_heritage_rig": (26.5, 29.0, 1.65, 48.0, 12.0),
+        "bank_robots_pods": (14.0, 11.5, 1.65, 112.0, -4.0),
     },
     "B": {
         "st_mary_le_bow_detail": (-290.0, 73.0, 1.65, 244.0, 44.0),

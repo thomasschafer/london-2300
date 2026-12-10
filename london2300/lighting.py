@@ -33,12 +33,12 @@ def setup_daylight(
     scene: bpy.types.Scene,
     sun_elevation_deg: float = SUN_ELEVATION_DEG,
     sun_azimuth_deg: float = SUN_AZIMUTH_DEG,
-    haze_strength: float = 0.72,
+    haze_strength: float = 0.80,
 ) -> bpy.types.World:
-    """Configure physically grounded June morning London daylight: ONE unified partly-cloudy blue
-    sky dome driving both camera sky and cool 7500-9500 K open-shade illumination (no artificial
-    neutral fill), paired with a crisp warm 5400 K Cycles SUN lamp giving 4-6:1 sunlit-to-shade
-    contrast, and subtle, consistent clear-morning Rayleigh aerial perspective."""
+    """Configure physically grounded hazy June morning London daylight: ONE unified pale, hazy
+    partly-cloudy sky dome driving both camera sky and cool open-shade illumination (no extra
+    ambient fill), paired with a crisp warm 5300 K Cycles SUN lamp giving 4.5-7.5:1 sunlit-to-shade
+    contrast, and consistent Beer-Lambert summer-morning aerial perspective."""
     hdri_path = polyhaven_hdri_path(SKY_HDRI_ASSET, res="2k")
     img = bpy.data.images.load(hdri_path, check_existing=True)
 
@@ -64,46 +64,49 @@ def setup_daylight(
     env.image = img
     nt.links.new(mp.outputs["Vector"], env.inputs["Vector"])
 
-    # Preserve airy bright London June summer azure sky & crisp white clouds (avoid dark Alpine cobalt!)
+    # Pale, luminous, hazy London June morning sky (soft azure-white all the way up to 35-50 deg pitch,
+    # never deep Alpine cobalt!)
     hue = nt.nodes.new("ShaderNodeHueSaturation")
-    hue.inputs["Saturation"].default_value = 0.94
-    hue.inputs["Value"].default_value = 1.38
+    hue.inputs["Saturation"].default_value = 0.56
+    hue.inputs["Value"].default_value = 1.62
     nt.links.new(env.outputs["Color"], hue.inputs["Color"])
 
-    # Bright pale London sky-cyan balance (crisp blue sky + cool 7500-9000 K open-shade illumination)
+    # Gentle cool-airy sky balance (keeps open shade cool without oversaturating upper sky blue)
     cool_tint = nt.nodes.new("ShaderNodeMix")
     cool_tint.data_type = "RGBA"
     cool_tint.blend_type = "MULTIPLY"
     cool_tint.inputs["Factor"].default_value = 1.0
-    cool_tint.inputs["B"].default_value = (0.88, 1.05, 1.24, 1.0)
+    cool_tint.inputs["B"].default_value = (0.96, 1.03, 1.09, 1.0)
     nt.links.new(hue.outputs["Color"], cool_tint.inputs["A"])
 
-    # Delicate low-horizon clear-morning Rayleigh veil only near z = 0..0.20 (keeps zenith airy blue!)
+    # Broad hazy June morning Mie/Rayleigh atmospheric veil grading smoothly from z=0 (0.58)
+    # up to z=0.85 (0.20) so both eye-level horizons and 35-deg tower look-ups feel genuinely hazy!
     sep_sky = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(tc.outputs["Generated"], sep_sky.inputs["Vector"])
     horiz_fac = nt.nodes.new("ShaderNodeMapRange")
+    horiz_fac.interpolation_type = "SMOOTHSTEP"
     horiz_fac.clamp = True
     horiz_fac.inputs["From Min"].default_value = 0.0
-    horiz_fac.inputs["From Max"].default_value = 0.20
-    horiz_fac.inputs["To Min"].default_value = 0.36
-    horiz_fac.inputs["To Max"].default_value = 0.0
+    horiz_fac.inputs["From Max"].default_value = 0.85
+    horiz_fac.inputs["To Min"].default_value = 0.58
+    horiz_fac.inputs["To Max"].default_value = 0.20
     nt.links.new(sep_sky.outputs["Z"], horiz_fac.inputs["Value"])
 
     sky_col = nt.nodes.new("ShaderNodeMix")
     sky_col.data_type = "RGBA"
-    sky_col.inputs["B"].default_value = (0.98, 1.12, 1.30, 1.0)
+    sky_col.inputs["B"].default_value = (1.10, 1.16, 1.24, 1.0)
     nt.links.new(horiz_fac.outputs["Result"], sky_col.inputs["Factor"])
     nt.links.new(cool_tint.outputs["Result"], sky_col.inputs["A"])
 
     # Single unified sky radiance for BOTH camera rays and diffuse/glossy illumination:
-    # sky and shadow fill strictly agree (zero artificial shadow-lifting ambient fill!).
+    # calibrated so open-shade fill stays deep and crisp relative to the warm sun.
     bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 1.30
+    bg.inputs["Strength"].default_value = 1.08
     nt.links.new(sky_col.outputs["Result"], bg.inputs["Color"])
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
-    # Real June morning sun: warm 5300 K directional beam, realistic 0.62 deg solar disc for crisp
-    # column/cornice/reveal shadows with narrow penumbras, delivering ~5:1 sunlit-to-shade contrast.
+    # Real June morning sun: warm 5300 K directional beam, realistic 0.68 deg solar disc for crisp
+    # architectural shadows with subtle hazy-morning penumbra, delivering ~5:1 sunlit-to-shade contrast.
     az_r = math.radians(sun_azimuth_deg)
     el_r = math.radians(sun_elevation_deg)
     sun_dir_from = (
@@ -114,9 +117,9 @@ def setup_daylight(
     from mathutils import Vector
 
     sun_data = bpy.data.lights.new("JuneMorningSun", "SUN")
-    sun_data.energy = 15.8
-    sun_data.color = (1.0, 0.90, 0.74)  # warm 5300 K summer morning sunlight vs cool blue sky shade
-    sun_data.angle = math.radians(0.62)  # realistic crisp sun disc with subtle atmospheric penumbra
+    sun_data.energy = 16.4
+    sun_data.color = (1.0, 0.90, 0.74)  # warm 5300 K summer morning sunlight vs cool sky shade
+    sun_data.angle = math.radians(0.68)  # crisp sun disc slightly softened by summer morning air
     sun_obj = bpy.data.objects.new("JuneMorningSun", sun_data)
     scene.collection.objects.link(sun_obj)
     sun_obj.rotation_euler = (-Vector(sun_dir_from)).to_track_quat("-Z", "Y").to_euler()
@@ -124,13 +127,12 @@ def setup_daylight(
     # Exposure calibrated for linear HDR handoff (or AgX preview); postprocess.py handles camera AE & tone curve
     scene.view_settings.exposure = -1.10
 
-    # Consistent clear-morning Rayleigh aerial perspective across 60 m..4,560 m:
-    # foreground (<60 m) stays crisp; near 650 m supertalls sit in ~11% cool blue air;
-    # 1.35 km Cheapside/mid towers in ~23% (retaining full facade contrast & shadows — never ghost white!);
-    # farthest 3-4 km mountain ridges soften gently (~45-52%) into the summer horizon.
+    # Consistent hazy June morning aerial perspective across 42 m..3,642 m:
+    # foreground (<42 m) stays crisp; near 700 m supertalls sit in ~31% pale atmospheric air;
+    # 1.4 km mid-range towers in ~52% (strong depth separation & scale); farthest 3 km ridges soften into the sky.
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 60.0
-    world.mist_settings.depth = 4500.0
+    world.mist_settings.start = 42.0
+    world.mist_settings.depth = 3600.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -200,11 +202,11 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(mist_premult.outputs["Value"], mist_geo.inputs[0])
     nt.links.new(safe_a.outputs["Value"], mist_geo.inputs[1])
 
-    # Beer-Lambert clear-morning optical depth: exp(-k * mist_geo) with k = 1.30
-    # Keeps 650 m - 1.5 km towers crisp and material-rich while shifting 2-4 km ridges into cool sky-blue!
+    # Beer-Lambert hazy June morning optical depth: exp(-k * mist_geo) with k = 2.45
+    # Foreground stays crisp; 700 m towers gain ~31% pale haze; 1.4 km towers ~52%; 3 km ridges fade into summer sky.
     neg_k_m = nt.nodes.new("ShaderNodeMath")
     neg_k_m.operation = "MULTIPLY"
-    neg_k_m.inputs[1].default_value = -1.30
+    neg_k_m.inputs[1].default_value = -2.45
     nt.links.new(mist_geo.outputs["Value"], neg_k_m.inputs[0])
 
     transmittance = nt.nodes.new("ShaderNodeMath")
@@ -217,8 +219,8 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     one_minus_t.inputs[0].default_value = 1.0
     nt.links.new(transmittance.outputs["Value"], one_minus_t.inputs[1])
 
-    # Cap asymptotic haze gently so far buildings shift into atmospheric sky-blue, never ghost-white
-    max_haze = min(0.76, haze_strength)
+    # Cap asymptotic haze at ~0.84 so distant ridges soften majestically into hazy summer morning air
+    max_haze = min(0.84, max(0.84, haze_strength))
     h_geo = nt.nodes.new("ShaderNodeMath")
     h_geo.operation = "MULTIPLY"
     h_geo.use_clamp = True
@@ -245,11 +247,11 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(img_out, geo_atten.inputs["A"])
     nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
 
-    # Inscatter radiance: airy clear-morning Rayleigh blue matched to the unified sky dome!
+    # Inscatter radiance: luminous pale June morning haze blended 50% with sky Environment
     haze_sky_blend = nt.nodes.new("ShaderNodeMix")
     haze_sky_blend.data_type = "RGBA"
-    haze_sky_blend.inputs["Factor"].default_value = 0.35
-    haze_sky_blend.inputs["A"].default_value = (0.84, 1.02, 1.26, 1.0)
+    haze_sky_blend.inputs["Factor"].default_value = 0.50
+    haze_sky_blend.inputs["A"].default_value = (1.06, 1.13, 1.20, 1.0)
     nt.links.new(env_out, haze_sky_blend.inputs["B"])
 
     # Term 2: h_premult * C_haze
