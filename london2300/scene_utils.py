@@ -79,8 +79,8 @@ def reset_scene(
     sc.cycles.use_adaptive_sampling = True
     sc.cycles.adaptive_threshold = 0.02
     sc.cycles.use_denoising = True
-    sc.cycles.max_bounces = 8
-    sc.cycles.diffuse_bounces = 4
+    sc.cycles.max_bounces = 10
+    sc.cycles.diffuse_bounces = 6
     sc.cycles.glossy_bounces = 4
     sc.cycles.transmission_bounces = 6
     sc.cycles.transparent_max_bounces = 8

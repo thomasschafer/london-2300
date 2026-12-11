@@ -734,38 +734,62 @@ def _build_stone_fountain_proto(mats: MaterialPalette) -> bpy.types.Mesh:
     return mesh
 
 
-def _build_cafe_set_proto(mats: MaterialPalette) -> bpy.types.Mesh:
-    """Outdoor café bistro set: round stone table + 2 slim dark-green metal chairs + ceramic cups."""
-    bm = bmesh.new()
-    _bm_cyl(bm, 0.22, 0.06, 0.06, 0.0, 0.0, 0.03, segs=12, mat_idx=1)
-    _bm_cyl(bm, 0.032, 0.028, 0.70, 0.0, 0.0, 0.38, segs=10, mat_idx=1)
-    _bm_cyl(bm, 0.38, 0.38, 0.032, 0.0, 0.0, 0.74, segs=18, mat_idx=0)
-    _bm_cyl(bm, 0.055, 0.055, 0.012, 0.14, 0.08, 0.762, segs=10, mat_idx=2)
-    _bm_cyl(bm, 0.036, 0.042, 0.075, 0.14, 0.08, 0.802, segs=10, mat_idx=2)
-    _bm_cyl(bm, 0.032, 0.038, 0.085, -0.15, -0.09, 0.80, segs=10, mat_idx=2)
+def _build_cafe_set_protos(mats: MaterialPalette) -> list[bpy.types.Mesh]:
+    """Five distinct outdoor café bistro set variants (varied chair pull-out & angles, 2 vs 3 chairs,
+    different tabletop items: empty, single espresso, two cups + ceramic jug, small potted herb, slate)
+    so neighbouring tables never read as identical clones."""
+    configs = [
+        # (chairs: [(cx, cy, rot_z), ...], items_kind)
+        ([(-0.58, -0.06, 0.18), (0.62, 0.14, math.pi - 0.38)], "two_cups"),
+        ([(-0.64, -0.14, 0.34), (0.54, 0.06, math.pi + 0.12)], "empty"),
+        ([(-0.56, 0.08, -0.22), (0.60, -0.12, math.pi - 0.15), (0.04, 0.62, -math.pi * 0.52)], "jug_cup"),
+        ([(-0.54, -0.02, 0.08), (0.66, 0.18, math.pi - 0.48)], "single_cup"),
+        ([(-0.60, 0.12, -0.32), (0.56, -0.08, math.pi + 0.24)], "herb_pot"),
+    ]
+    meshes: list[bpy.types.Mesh] = []
+    for vi, (chairs, items_kind) in enumerate(configs):
+        bm = bmesh.new()
+        _bm_cyl(bm, 0.22, 0.06, 0.06, 0.0, 0.0, 0.03, segs=12, mat_idx=1)
+        _bm_cyl(bm, 0.032, 0.028, 0.70, 0.0, 0.0, 0.38, segs=10, mat_idx=1)
+        _bm_cyl(bm, 0.38, 0.38, 0.032, 0.0, 0.0, 0.74, segs=18, mat_idx=0)
+        if items_kind == "two_cups":
+            _bm_cyl(bm, 0.055, 0.055, 0.012, 0.14, 0.08, 0.762, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.036, 0.042, 0.075, 0.14, 0.08, 0.802, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.032, 0.038, 0.085, -0.15, -0.09, 0.80, segs=10, mat_idx=2)
+        elif items_kind == "jug_cup":
+            _bm_cyl(bm, 0.052, 0.036, 0.14, -0.04, 0.10, 0.825, segs=12, mat_idx=2)
+            _bm_cyl(bm, 0.034, 0.038, 0.072, 0.15, -0.08, 0.795, segs=10, mat_idx=2)
+            _bm_box(bm, 0.16, 0.22, 0.012, -0.16, -0.10, 0.762, rot_z=0.32, mat_idx=3)
+        elif items_kind == "single_cup":
+            _bm_cyl(bm, 0.052, 0.052, 0.010, -0.12, 0.06, 0.761, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.032, 0.036, 0.068, -0.12, 0.06, 0.796, segs=10, mat_idx=2)
+        elif items_kind == "herb_pot":
+            _bm_cyl(bm, 0.052, 0.064, 0.095, 0.02, -0.02, 0.804, segs=12, mat_idx=4)
+            _bm_cyl(bm, 0.078, 0.042, 0.085, 0.02, -0.02, 0.885, segs=10, mat_idx=5)
 
-    for cx, cy, rot_z in ((-0.58, -0.06, 0.18), (0.56, 0.10, math.pi - 0.24)):
-        cr, sr = math.cos(rot_z), math.sin(rot_z)
-        for lx, ly in ((-0.17, -0.17), (0.17, -0.17), (-0.17, 0.17), (0.17, 0.17)):
-            wx = cx + lx * cr - ly * sr
-            wy = cy + lx * sr + ly * cr
-            _bm_cyl(bm, 0.014, 0.012, 0.45, wx, wy, 0.225, segs=6, mat_idx=1)
-        _bm_box(bm, 0.40, 0.40, 0.03, cx, cy, 0.46, rot_z=rot_z, mat_idx=3)
-        for ly in (-0.16, 0.16):
-            wx = cx - 0.19 * cr - ly * sr
-            wy = cy - 0.19 * sr + ly * cr
-            _bm_cyl(bm, 0.014, 0.012, 0.39, wx, wy, 0.655, segs=6, mat_idx=1)
-        bx = cx - 0.20 * cr
-        by = cy - 0.20 * sr
-        _bm_box(bm, 0.03, 0.38, 0.15, bx, by, 0.77, rot_z=rot_z, mat_idx=3)
+        for cx, cy, rot_z in chairs:
+            cr, sr = math.cos(rot_z), math.sin(rot_z)
+            for lx, ly in ((-0.17, -0.17), (0.17, -0.17), (-0.17, 0.17), (0.17, 0.17)):
+                wx = cx + lx * cr - ly * sr
+                wy = cy + lx * sr + ly * cr
+                _bm_cyl(bm, 0.014, 0.012, 0.45, wx, wy, 0.225, segs=6, mat_idx=1)
+            _bm_box(bm, 0.40, 0.40, 0.03, cx, cy, 0.46, rot_z=rot_z, mat_idx=3)
+            for ly in (-0.16, 0.16):
+                wx = cx - 0.19 * cr - ly * sr
+                wy = cy - 0.19 * sr + ly * cr
+                _bm_cyl(bm, 0.014, 0.012, 0.39, wx, wy, 0.655, segs=6, mat_idx=1)
+            bx = cx - 0.20 * cr
+            by = cy - 0.20 * sr
+            _bm_box(bm, 0.03, 0.38, 0.15, bx, by, 0.77, rot_z=rot_z, mat_idx=3)
 
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new("Proto_CafeTableSet")
-    bm.to_mesh(mesh)
-    bm.free()
-    for m in (mats.cafe_table_top, mats.cafe_chair_metal, mats.cafe_ceramic, mats.bench_timber):
-        mesh.materials.append(m)
-    return mesh
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new(f"Proto_CafeTableSet_{vi}")
+        bm.to_mesh(mesh)
+        bm.free()
+        for m in (mats.cafe_table_top, mats.cafe_chair_metal, mats.cafe_ceramic, mats.bench_timber, mats.terracotta_wall, mats.foliage_planter):
+            mesh.materials.append(m)
+        meshes.append(mesh)
+    return meshes
 
 
 def _build_small_details(mats: MaterialPalette, coll: bpy.types.Collection, clip: str = "A") -> None:
@@ -948,7 +972,7 @@ def build_street_furniture(
     bench_shade_mesh = _build_carved_stone_bench_proto(mats, with_shade=True)
     fountain_mesh = _build_stone_fountain_proto(mats)
     inlet_mesh = _build_pneumatic_inlet_proto(mats)
-    cafe_mesh = _build_cafe_set_proto(mats)
+    cafe_meshes = _build_cafe_set_protos(mats)
 
     if clip_u == "A":
         # (x, y, rot_deg, has_shade_wing) — long carved pale-stone benches also frame plaza edges (replacing bollards!)
@@ -1090,10 +1114,11 @@ def build_street_furniture(
         link_obj(obj, coll)
         obstacles.append((lx, ly, 0.45))
 
+    rng_f = random.Random(4201 if clip_u == "A" else (4202 if clip_u == "B" else 4203))
     for ci, (cx, cy, rdeg) in enumerate(cafe_locs):
-        rot_z = math.radians(rdeg)
-        obj = bpy.data.objects.new(f"CafeSet_{ci}", cafe_mesh)
-        obj.location = (cx, cy, 0.0)
+        rot_z = math.radians(rdeg + rng_f.uniform(-11.0, 11.0))
+        obj = bpy.data.objects.new(f"CafeSet_{ci}", cafe_meshes[ci % len(cafe_meshes)])
+        obj.location = (cx + rng_f.uniform(-0.08, 0.08), cy + rng_f.uniform(-0.08, 0.08), 0.0)
         obj.rotation_euler = (0.0, 0.0, rot_z)
         link_obj(obj, coll)
         obstacles.append((cx, cy, 1.15))

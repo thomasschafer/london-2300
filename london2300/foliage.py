@@ -1025,14 +1025,20 @@ def build_foliage(
     rng = random.Random(23003 if clip_u == "A" else (23011 if clip_u == "B" else 23017))
     obstacles: list[tuple[float, float, float]] = []
 
-    # 1. Hero & Mid LOD instanced botanical tree prototypes
+    # 1. Hero & Mid LOD instanced botanical tree prototypes (multi-seed variants per species so no two trees silhouette-match!)
     proto_plane_hero_a = _build_london_plane_mesh("Proto_LondonPlane_HeroA", 101, height=17.8, crown_r=6.9, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=True)
     proto_plane_hero_b = _build_london_plane_mesh("Proto_LondonPlane_HeroB", 202, height=19.2, crown_r=7.5, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=True)
     proto_plane_mid = _build_london_plane_mesh("Proto_LondonPlane_Mid", 255, height=18.2, crown_r=7.0, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=False)
 
-    proto_pine = _build_stone_pine_mesh("Proto_StonePine", 303, height=10.8, crown_r=4.8, bark_mat=mats.bark_stone_pine, leaf_mat=mats.leaf_stone_pine)
-    proto_holm = _build_holm_oak_mesh("Proto_HolmOak", 404, height=9.0, crown_r=4.1, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_holm_oak)
-    proto_olive = _build_olive_mesh("Proto_Olive", 505, height=5.2, crown_r=2.8, bark_mat=mats.bark_olive, leaf_mat=mats.leaf_olive)
+    proto_pine_a = _build_stone_pine_mesh("Proto_StonePineA", 303, height=10.8, crown_r=4.8, bark_mat=mats.bark_stone_pine, leaf_mat=mats.leaf_stone_pine)
+    proto_pine_b = _build_stone_pine_mesh("Proto_StonePineB", 349, height=11.6, crown_r=5.2, bark_mat=mats.bark_stone_pine, leaf_mat=mats.leaf_stone_pine)
+    proto_holm_a = _build_holm_oak_mesh("Proto_HolmOakA", 404, height=9.0, crown_r=4.1, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_holm_oak)
+    proto_holm_b = _build_holm_oak_mesh("Proto_HolmOakB", 457, height=8.4, crown_r=3.8, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_holm_oak)
+    proto_olive_a = _build_olive_mesh("Proto_OliveA", 505, height=5.2, crown_r=2.8, bark_mat=mats.bark_olive, leaf_mat=mats.leaf_olive)
+    proto_olive_b = _build_olive_mesh("Proto_OliveB", 563, height=4.8, crown_r=2.6, bark_mat=mats.bark_olive, leaf_mat=mats.leaf_olive)
+    proto_pine = proto_pine_a
+    proto_holm = proto_holm_a
+    proto_olive = proto_olive_a
 
     # Perennial & mulch materials
     dry_leaf_mat = _make_dry_leaf_mat("dry_fallen_leaves")
@@ -1167,11 +1173,23 @@ def build_foliage(
         obstacles.append((cx, cy, max(length, width) * 0.55 + 0.4))
 
     fallen_spots: list[tuple[float, float]] = []
-    for tname, proto, tx, ty, sc, rot_deg in trees:
+    for ti, (tname, proto, tx, ty, sc, rot_deg) in enumerate(trees):
+        if proto is proto_pine_a and (ti % 2 == 1):
+            proto = proto_pine_b
+        elif proto is proto_holm_a and (ti % 2 == 1):
+            proto = proto_holm_b
+        elif proto is proto_olive_a and (ti % 2 == 1):
+            proto = proto_olive_b
         obj = bpy.data.objects.new(tname, proto)
         obj.location = (tx, ty, 0.16)
-        obj.rotation_euler = (0.0, 0.0, math.radians(rot_deg))
-        obj.scale = (sc, sc, sc)
+        # Subtle organic trunk lean + non-uniform crown aspect ratio per tree instance
+        lean_x = math.radians(rng.uniform(-2.2, 2.2))
+        lean_y = math.radians(rng.uniform(-2.2, 2.2))
+        obj.rotation_euler = (lean_x, lean_y, math.radians(rot_deg + rng.uniform(-14.0, 14.0)))
+        sx = sc * rng.uniform(0.90, 1.12)
+        sy = sc * rng.uniform(0.90, 1.12)
+        sz = sc * rng.uniform(0.92, 1.10)
+        obj.scale = (sx, sy, sz)
         link_obj(obj, coll)
         obstacles.append((tx, ty, 1.45))
         fallen_spots.append((tx, ty))

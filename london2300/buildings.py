@@ -176,28 +176,31 @@ def _bm_add_organic_foliage(
     mat_idx: int = 8,
     n_lobes: int = 3,
 ) -> None:
-    """Append an irregular multi-lobed organic foliage clump (perturbed subdivided icospheres,
-    zero boxy green cubes!) for balcony window-boxes and roof pergola vines."""
+    """Append a lightweight irregular multi-lobed organic foliage clump (smooth-shaded perturbed
+    subdivisions=1 icospheres — fast bmesh build, varied sizes & offsets, zero boxy cubes)."""
     rng_f = random.Random(seed)
-    for li in range(n_lobes):
-        ox = rng_f.uniform(-rx * 0.45, rx * 0.45) if li > 0 else 0.0
-        oy = rng_f.uniform(-ry * 0.35, ry * 0.35) if li > 0 else 0.0
-        oz = rng_f.uniform(-rz * 0.25, rz * 0.35) if li > 0 else 0.0
-        s = rng_f.uniform(0.58, 0.92) if li > 0 else 1.0
+    actual_lobes = max(2, min(4, n_lobes))
+    for li in range(actual_lobes):
+        ox = rng_f.uniform(-rx * 0.65, rx * 0.65) if li > 0 else rng_f.uniform(-rx * 0.15, rx * 0.15)
+        oy = rng_f.uniform(-ry * 0.45, ry * 0.45) if li > 0 else 0.0
+        oz = rng_f.uniform(-rz * 0.30, rz * 0.38) if li > 0 else 0.0
+        sx = rng_f.uniform(0.45, 0.90)
+        sy = rng_f.uniform(0.48, 0.92)
+        sz = rng_f.uniform(0.48, 0.95)
         ret = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
         ph1, ph2 = rng_f.uniform(0.0, 6.28), rng_f.uniform(0.0, 6.28)
         faces = set()
         for v in ret["verts"]:
             vx, vy, vz = v.co.x, v.co.y, v.co.z
-            lobe = 0.78 + 0.30 * math.sin(vx * 4.2 + ph1) * math.cos(vy * 3.9 + ph2) + rng_f.uniform(-0.14, 0.14)
-            v.co.x = cx + ox + vx * rx * s * lobe
-            v.co.y = cy + oy + vy * ry * s * lobe
-            v.co.z = cz + oz + vz * rz * s * lobe
+            lobe = 0.78 + 0.26 * math.sin(vx * 4.5 + ph1) * math.cos(vy * 4.1 + ph2) + rng_f.uniform(-0.14, 0.14)
+            v.co.x = cx + ox + vx * rx * sx * lobe
+            v.co.y = cy + oy + vy * ry * sy * lobe
+            v.co.z = cz + oz + vz * rz * sz * lobe
             for f in v.link_faces:
                 faces.add(f)
         for f in faces:
             f.material_index = mat_idx
-            f.smooth = False
+            f.smooth = True
 
 
 def _add_grocer_produce_crates(
@@ -449,16 +452,23 @@ def _build_detailed_2300_building(
                         s = (bi + 0.5) * bay_w
                         px = p0[0] + tx * s + nx * (bal_out - 0.12)
                         py = p0[1] + ty * s + ny * (bal_out - 0.12)
-                        # Window-box planting overflowing organically over the loggia rail (zero blocky cubes!)
-                        if (bi + fi + b.osm_id) % 2 == 0:
-                            _bm_add_box(bm, bay_w * 0.56, 0.34, 0.28, px, py, fz_bot + 0.40, rot_z=rot_z, mat_idx=3)
+                        bay_hash = (b.osm_id * 37 + ei * 17 + bi * 23 + fi * 11) % 100
+                        # Irregular varied balcony planting (~34% of bays, asymmetric sizes & offsets — never checkerboard!)
+                        if bay_hash < 34:
+                            brng = random.Random(b.osm_id * 101 + ei * 31 + fi * 19 + bi * 7)
+                            off_s = brng.uniform(-bay_w * 0.14, bay_w * 0.14)
+                            box_w = bay_w * brng.uniform(0.32, 0.64)
+                            bx_p = px + tx * off_s
+                            by_p = py + ty * off_s
+                            box_mat = 14 if (bay_hash % 3 == 0) else 3  # terracotta or limestone planter
+                            _bm_add_box(bm, box_w, 0.34, brng.uniform(0.24, 0.34), bx_p, by_p, fz_bot + 0.40, rot_z=rot_z, mat_idx=box_mat)
                             _bm_add_organic_foliage(
-                                bm, px + nx * 0.14, py + ny * 0.14, fz_bot + 0.74,
-                                rx=min(0.68, bay_w * 0.28), ry=0.36, rz=0.30,
-                                seed=b.osm_id * 13 + ei * 7 + fi * 19 + bi, mat_idx=8, n_lobes=3,
+                                bm, bx_p + nx * 0.14, by_p + ny * 0.14, fz_bot + brng.uniform(0.68, 0.84),
+                                rx=min(0.74, box_w * 0.52), ry=brng.uniform(0.28, 0.44), rz=brng.uniform(0.24, 0.42),
+                                seed=b.osm_id * 13 + ei * 7 + fi * 19 + bi, mat_idx=8, n_lobes=2,
                             )
                         # Subtle drying linen laundry hanging on recessed balcony lines on upper residential storeys!
-                        elif has_laundry and fi >= 2 and (bi + fi + b.osm_id) % 5 == 1 and bay_w >= 3.0:
+                        elif has_laundry and fi >= 2 and 62 <= bay_hash < 78 and bay_w >= 3.0:
                             lx = p0[0] + tx * s + nx * (bal_out - 0.22)
                             ly = p0[1] + ty * s + ny * (bal_out - 0.22)
                             # Thin taut drying line
@@ -497,19 +507,21 @@ def _build_detailed_2300_building(
                 rx = p0[0] + tx * rs - nx * 1.10
                 ry = p0[1] + ty * rs - ny * 1.10
                 _bm_add_box(bm, 0.12, 2.55, 0.20, rx, ry, perg_z + 0.14, rot_z=rot_z, mat_idx=10)
-                if (ri + b.osm_id) % 2 == 0:
-                    # Organic multi-lobed vine clusters draping naturally over the pergola rafters & eaves!
-                    vx = p0[0] + tx * rs - nx * 0.42
-                    vy = p0[1] + ty * rs - ny * 0.42
+                v_hash = (ri * 29 + b.osm_id * 13 + ei * 7) % 100
+                if v_hash < 48:
+                    # Irregular organic trailing vine clusters (non-periodic spacing & varied cascade length!)
+                    vrng = random.Random(b.osm_id * 29 + ei * 11 + ri * 7)
+                    vx = p0[0] + tx * (rs + vrng.uniform(-0.35, 0.35)) - nx * vrng.uniform(0.32, 0.78)
+                    vy = p0[1] + ty * (rs + vrng.uniform(-0.35, 0.35)) - ny * vrng.uniform(0.32, 0.78)
                     _bm_add_organic_foliage(
-                        bm, vx, vy, perg_z + 0.24,
-                        rx=0.78, ry=0.68, rz=0.34,
-                        seed=b.osm_id * 29 + ei * 11 + ri * 7, mat_idx=8, n_lobes=3,
+                        bm, vx, vy, perg_z + vrng.uniform(0.14, 0.34),
+                        rx=vrng.uniform(0.55, 1.15), ry=vrng.uniform(0.45, 0.85), rz=vrng.uniform(0.24, 0.44),
+                        seed=b.osm_id * 29 + ei * 11 + ri * 7, mat_idx=8, n_lobes=2,
                     )
-                    if (ri + ei) % 3 == 0:
+                    if v_hash < 20:
                         _bm_add_organic_foliage(
-                            bm, vx + nx * 0.44, vy + ny * 0.44, perg_z - 0.42,
-                            rx=0.42, ry=0.32, rz=0.58,
+                            bm, vx + nx * 0.44, vy + ny * 0.44, perg_z - vrng.uniform(0.30, 0.65),
+                            rx=vrng.uniform(0.30, 0.54), ry=vrng.uniform(0.22, 0.38), rz=vrng.uniform(0.42, 0.78),
                             seed=b.osm_id * 41 + ei * 17 + ri * 5, mat_idx=8, n_lobes=2,
                         )
 
@@ -551,32 +563,49 @@ def _build_detailed_2300_building(
 
                 bay_seed = (b.osm_id * 17 + ei * 31 + bi * 13 + fi * 7) % 20
                 if not is_heritage:
-                    # External louvered timber/ceramic shutters:
-                    # Sunny SE-facing facades -> ~80% CLOSED (16/20) or half-closed against the hot June sun!
-                    # Shaded facades -> ~20% closed (4/20); rest folded neatly open beside the glulam piers!
+                    # External louvered timber/ceramic shutters with organic per-bay state variety:
+                    # Sunny SE-facing facades -> ~75% closed/half-closed; shaded facades -> ~20% closed;
+                    # rest folded open at varied angles, with ~20% showing an ajar casement window leaf!
                     sh_recess = 0.24
-                    if (is_sunny_side and bay_seed < 16) or ((not is_sunny_side) and bay_seed < 4):
-                        # Pair of closed/slightly-angled louvered shutter leaves spanning the bay!
+                    if (is_sunny_side and bay_seed < 15) or ((not is_sunny_side) and bay_seed < 4):
                         leaf_w = win_w_clear * 0.485
+                        # Varied shutter configurations: both flush, one cracked, half-open, both louvered ajar
                         for l_side in (-1.0, 1.0):
-                            # Slight organic variation: some fully flush, a few cracked open 18 deg for airflow
-                            cracked = (bay_seed in (3, 9, 14)) and (l_side > 0)
-                            ang_off = math.radians(22.0) if cracked else 0.0
-                            lx = bx + tx * (l_side * leaf_w * 0.51) - nx * (sh_recess - (0.14 if cracked else 0.0))
-                            ly = by + ty * (l_side * leaf_w * 0.51) - ny * (sh_recess - (0.14 if cracked else 0.0))
+                            if bay_seed in (2, 7, 12) and l_side > 0:
+                                ang_off = math.radians(36.0)
+                                pull_out = 0.22
+                            elif bay_seed in (5, 11) and l_side < 0:
+                                ang_off = math.radians(-24.0)
+                                pull_out = 0.16
+                            elif bay_seed == 9:
+                                ang_off = l_side * math.radians(16.0)
+                                pull_out = 0.10
+                            else:
+                                ang_off = 0.0
+                                pull_out = 0.0
+                            lx = bx + tx * (l_side * leaf_w * 0.51) - nx * (sh_recess - pull_out)
+                            ly = by + ty * (l_side * leaf_w * 0.51) - ny * (sh_recess - pull_out)
                             _bm_add_box(bm, leaf_w, 0.07, win_h + 0.04, lx, ly, win_z, rot_z=rot_z + ang_off, mat_idx=2)
                     else:
-                        # Folded open shutters stacked cleanly against the jamb piers
+                        # Folded open shutters stacked cleanly at varied natural angles against the jamb piers
                         leaf_w = win_w_clear * 0.26
+                        open_deg = 8.0 + (bay_seed % 5) * 7.0
                         for l_side in (-1.0, 1.0):
                             lx = bx + tx * (l_side * (win_w_clear * 0.42)) - nx * (sh_recess - 0.08)
                             ly = by + ty * (l_side * (win_w_clear * 0.42)) - ny * (sh_recess - 0.08)
-                            _bm_add_box(bm, leaf_w, 0.11, win_h + 0.04, lx, ly, win_z, rot_z=rot_z + l_side * math.radians(12.0), mat_idx=2)
+                            _bm_add_box(bm, leaf_w, 0.11, win_h + 0.04, lx, ly, win_z, rot_z=rot_z + l_side * math.radians(open_deg), mat_idx=2)
+                        # Ajar casement window catching a distinct tilted sky reflection on ~25% of open bays!
+                        if bay_seed in (6, 10, 15, 18):
+                            cas_w = win_w_clear * 0.44
+                            cx_w = bx + tx * (cas_w * 0.46) - nx * (win_recess - 0.14)
+                            cy_w = by + ty * (cas_w * 0.46) - ny * (win_recess - 0.14)
+                            _bm_add_box(bm, cas_w, 0.05, win_h * 0.92, cx_w, cy_w, win_z, rot_z=rot_z + math.radians(26.0), mat_idx=4)
+                            _bm_add_box(bm, cas_w + 0.04, 0.07, 0.06, cx_w, cy_w, win_z + win_h * 0.46, rot_z=rot_z + math.radians(26.0), mat_idx=6)
                 else:
-                    # Surviving listed heritage block: classical projecting stone hood cornice + roller blinds
+                    # Surviving listed heritage block: classical projecting stone hood cornice + varied roller blinds & ajar sashes
                     _bm_add_box(bm, bay_w - pier_w + 0.24, 0.36, 0.26, bx + nx * 0.08, by + ny * 0.08, win_z + win_h * 0.5 + 0.16, rot_z=rot_z, mat_idx=1)
-                    if bay_seed in (1, 5, 9, 13, 17):
-                        bh = win_h * (0.30 + 0.10 * (bay_seed % 4))
+                    if bay_seed in (1, 4, 7, 10, 13, 16, 18):
+                        bh = win_h * (0.22 + 0.12 * (bay_seed % 5))
                         bz = win_z + win_h * 0.5 - bh * 0.5
                         _bm_add_box(bm, win_w_clear * 0.92, 0.04, bh, bx - nx * 0.44, by - ny * 0.44, bz, rot_z=rot_z, mat_idx=1)
 

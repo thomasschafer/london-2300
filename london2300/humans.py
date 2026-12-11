@@ -554,16 +554,16 @@ def _make_skin_material(
     # Individual complexion variation (slight warmth/tan/melanin shift so no two faces match)
     if race == "mixed_ac":
         tint = (rnd.uniform(1.12, 1.24), rnd.uniform(1.06, 1.18), rnd.uniform(1.00, 1.12), 1.0)
-        sss_w = 0.24
+        sss_w = 0.50
     elif race == "african":
         tint = (rnd.uniform(0.84, 1.08), rnd.uniform(0.82, 1.05), rnd.uniform(0.80, 1.04), 1.0)
-        sss_w = 0.18
+        sss_w = 0.40
     elif race == "asian" or race == "mixed_sc":
         tint = (rnd.uniform(0.92, 1.04), rnd.uniform(0.90, 1.02), rnd.uniform(0.86, 0.98), 1.0)
-        sss_w = 0.28
+        sss_w = 0.56
     else:
         tint = (rnd.uniform(0.90, 1.04), rnd.uniform(0.87, 1.01), rnd.uniform(0.83, 0.98), 1.0)
-        sss_w = 0.34
+        sss_w = 0.64
 
     img = _load_image(diff_path, is_color=True)
     if img is not None:
@@ -575,32 +575,58 @@ def _make_skin_material(
         mix.inputs["Factor"].default_value = 1.0
         mix.inputs["B"].default_value = tint
         nt.links.new(tex.outputs["Color"], mix.inputs["A"])
-        nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+        skin_col_out = mix.outputs["Result"]
     else:
+        skin_col_out = None
         bsdf.inputs["Base Color"].default_value = (0.45, 0.30, 0.22, 1.0)
 
-    # Natural satin skin roughness (0.44..0.60 with spatial variation -> NO waxy plastic look)
+    # Subtle warm blood-toned crevice occlusion (nostrils, eyelids, under chin, fingers)
+    if skin_col_out is not None:
+        ao_s = nt.nodes.new("ShaderNodeAmbientOcclusion")
+        ao_s.samples = 2
+        ao_s.inputs["Distance"].default_value = 0.08
+        ao_warm = nt.nodes.new("ShaderNodeMix")
+        ao_warm.data_type = "RGBA"
+        ao_warm.inputs["A"].default_value = (0.68, 0.44, 0.36, 1.0)
+        ao_warm.inputs["B"].default_value = (1.0, 1.0, 1.0, 1.0)
+        nt.links.new(ao_s.outputs["AO"], ao_warm.inputs["Factor"])
+        skin_ao = nt.nodes.new("ShaderNodeMix")
+        skin_ao.data_type = "RGBA"
+        skin_ao.blend_type = "MULTIPLY"
+        skin_ao.inputs["Factor"].default_value = 0.55
+        nt.links.new(skin_col_out, skin_ao.inputs["A"])
+        nt.links.new(ao_warm.outputs["Result"], skin_ao.inputs["B"])
+        nt.links.new(skin_ao.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Natural satin skin roughness (0.36..0.54 with spatial oil-sheen variation -> warm organic skin, zero plastic!)
     tc = nt.nodes.new("ShaderNodeTexCoord")
     n_rough = nt.nodes.new("ShaderNodeTexNoise")
     n_rough.inputs["Scale"].default_value = 18.0
     n_rough.inputs["Detail"].default_value = 4.0
     nt.links.new(tc.outputs["Object"], n_rough.inputs["Vector"])
     mr_rough = nt.nodes.new("ShaderNodeMapRange")
-    mr_rough.inputs["To Min"].default_value = 0.44
-    mr_rough.inputs["To Max"].default_value = 0.60
+    mr_rough.inputs["To Min"].default_value = 0.36
+    mr_rough.inputs["To Max"].default_value = 0.54
     nt.links.new(n_rough.outputs["Fac"], mr_rough.inputs["Value"])
     nt.links.new(mr_rough.outputs["Result"], bsdf.inputs["Roughness"])
 
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.40
+        bsdf.inputs["Specular IOR Level"].default_value = 0.44
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.06
+        bsdf.inputs["Coat Roughness"].default_value = 0.28
 
-    # Random Walk Subsurface Scattering (gives real translucent sunlit ears, fingers, and cheeks!)
+    # Random Walk Skin Subsurface Scattering (authentic warm sunlit translucency on ears, cheeks, nose & hands!)
+    try:
+        bsdf.subsurface_method = "RANDOM_WALK_SKIN"
+    except (AttributeError, TypeError):
+        pass
     if "Subsurface Weight" in bsdf.inputs:
         bsdf.inputs["Subsurface Weight"].default_value = sss_w
     if "Subsurface Scale" in bsdf.inputs:
-        bsdf.inputs["Subsurface Scale"].default_value = 0.009
+        bsdf.inputs["Subsurface Scale"].default_value = 0.014
     if "Subsurface Radius" in bsdf.inputs:
-        bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.20)
+        bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.36, 0.20)
 
     # Fine micro-pore / age texture bump
     n_pore = nt.nodes.new("ShaderNodeTexNoise")
@@ -640,61 +666,156 @@ def _make_hair_material(
     hair_rgb: tuple[float, float, float],
     is_eyebrow: bool = False,
 ) -> bpy.types.Material:
-    """Alpha-mapped MakeHuman strand-card hair/eyebrow material with strand-detail preservation."""
+    """Photorealistic anisotropic multi-strand hair/eyebrow material:
+    - Fine longitudinal UV strand streaks breaking both colour and feathered alpha edges (zero solid helmets!)
+    - Dual-lobe anisotropic specular highlight + soft warm sheen + subtle backlit strand translucency
+    - Longitudinal hair-fibre normal bump & root/inner-layer AO depth."""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     out = nt.nodes["Material Output"]
     bsdf = nt.nodes["Principled BSDF"]
 
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    # High-frequency longitudinal hair strands along UV (breaks flat hair cards into crisp individual fibres!)
+    mp_str = nt.nodes.new("ShaderNodeMapping")
+    mp_str.inputs["Scale"].default_value = (92.0, 4.0, 1.0)
+    nt.links.new(tc.outputs["UV"], mp_str.inputs["Vector"])
+
+    strand_n = nt.nodes.new("ShaderNodeTexNoise")
+    strand_n.inputs["Scale"].default_value = 1.6
+    strand_n.inputs["Detail"].default_value = 6.0
+    strand_n.inputs["Roughness"].default_value = 0.65
+    nt.links.new(mp_str.outputs["Vector"], strand_n.inputs["Vector"])
+
+    strand_var = nt.nodes.new("ShaderNodeMapRange")
+    strand_var.clamp = True
+    strand_var.inputs["From Min"].default_value = 0.25
+    strand_var.inputs["From Max"].default_value = 0.78
+    strand_var.inputs["To Min"].default_value = 0.62
+    strand_var.inputs["To Max"].default_value = 1.42
+    nt.links.new(strand_n.outputs["Fac"], strand_var.inputs["Value"])
+
+    # Soft inner-hair AO depth so hair has realistic layered volume
+    ao_h = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao_h.samples = 2
+    ao_h.inputs["Distance"].default_value = 0.09
+    ao_rng = nt.nodes.new("ShaderNodeMapRange")
+    ao_rng.clamp = True
+    ao_rng.inputs["From Min"].default_value = 0.15
+    ao_rng.inputs["From Max"].default_value = 0.90
+    ao_rng.inputs["To Min"].default_value = 0.45
+    ao_rng.inputs["To Max"].default_value = 1.05
+    nt.links.new(ao_h.outputs["AO"], ao_rng.inputs["Value"])
+
     img = _load_image(mat_info.get("diffuse"), is_color=True)
     if img is not None:
         tex = nt.nodes.new("ShaderNodeTexImage")
         tex.image = img
 
-        # MakeHuman hair textures are authored dark (~0.01-0.05 linear); extract strand luminance
-        # variation and map into [0.55, 1.35] so tinting works identically for blonde, silver, and black!
+        # Extract fine strand variation from MakeHuman dark hair texture + blend procedural strand detail
         bw = nt.nodes.new("ShaderNodeRGBToBW")
         nt.links.new(tex.outputs["Color"], bw.inputs["Color"])
         mr = nt.nodes.new("ShaderNodeMapRange")
         mr.clamp = True
-        mr.inputs["From Min"].default_value = 0.003
-        mr.inputs["From Max"].default_value = 0.065
-        mr.inputs["To Min"].default_value = 0.55
-        mr.inputs["To Max"].default_value = 1.35
+        mr.inputs["From Min"].default_value = 0.002
+        mr.inputs["From Max"].default_value = 0.060
+        mr.inputs["To Min"].default_value = 0.48
+        mr.inputs["To Max"].default_value = 1.42
         nt.links.new(bw.outputs["Val"], mr.inputs["Value"])
+
+        str_mul = nt.nodes.new("ShaderNodeMath")
+        str_mul.operation = "MULTIPLY"
+        nt.links.new(mr.outputs["Result"], str_mul.inputs[0])
+        nt.links.new(strand_var.outputs["Result"], str_mul.inputs[1])
+
+        str_ao = nt.nodes.new("ShaderNodeMath")
+        str_ao.operation = "MULTIPLY"
+        nt.links.new(str_mul.outputs["Value"], str_ao.inputs[0])
+        nt.links.new(ao_rng.outputs["Result"], str_ao.inputs[1])
 
         col_mix = nt.nodes.new("ShaderNodeMix")
         col_mix.data_type = "RGBA"
         col_mix.blend_type = "MULTIPLY"
         col_mix.inputs["Factor"].default_value = 1.0
         col_mix.inputs["A"].default_value = (*hair_rgb, 1.0)
-        nt.links.new(mr.outputs["Result"], col_mix.inputs["B"])
+        nt.links.new(str_ao.outputs["Value"], col_mix.inputs["B"])
         nt.links.new(col_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
-        # Crisp alpha cutout for fast Cycles raytracing without stacking 20 semi-transparent layers
-        transp = nt.nodes.new("ShaderNodeBsdfTransparent")
+        # Feathered wispy strand alpha cutout (breaks hard card borders into fine individual strands!)
+        alpha_mod = nt.nodes.new("ShaderNodeMath")
+        alpha_mod.operation = "MULTIPLY"
+        alpha_mod.use_clamp = True
+        nt.links.new(tex.outputs["Alpha"], alpha_mod.inputs[0])
+        a_str = nt.nodes.new("ShaderNodeMapRange")
+        a_str.clamp = True
+        a_str.inputs["From Min"].default_value = 0.20
+        a_str.inputs["From Max"].default_value = 0.72
+        a_str.inputs["To Min"].default_value = 0.55 if not is_eyebrow else 0.75
+        a_str.inputs["To Max"].default_value = 1.35
+        nt.links.new(strand_n.outputs["Fac"], a_str.inputs["Value"])
+        nt.links.new(a_str.outputs["Result"], alpha_mod.inputs[1])
+
         alpha_ramp = nt.nodes.new("ShaderNodeMapRange")
         alpha_ramp.clamp = True
-        alpha_ramp.inputs["From Min"].default_value = 0.22 if is_eyebrow else 0.30
-        alpha_ramp.inputs["From Max"].default_value = 0.65 if is_eyebrow else 0.72
+        alpha_ramp.inputs["From Min"].default_value = 0.14 if is_eyebrow else 0.09
+        alpha_ramp.inputs["From Max"].default_value = 0.56 if is_eyebrow else 0.48
         alpha_ramp.inputs["To Min"].default_value = 0.0
         alpha_ramp.inputs["To Max"].default_value = 1.0
-        nt.links.new(tex.outputs["Alpha"], alpha_ramp.inputs["Value"])
+        nt.links.new(alpha_mod.outputs["Value"], alpha_ramp.inputs["Value"])
 
+        # Subtle backlit warm translucent hair rim glow when sunlit from behind/side
+        hair_core_out = bsdf.outputs["BSDF"]
+        if not is_eyebrow:
+            trans_h = nt.nodes.new("ShaderNodeBsdfTranslucent")
+            t_col = (min(1.0, hair_rgb[0] * 1.45 + 0.04), min(1.0, hair_rgb[1] * 1.35 + 0.03), min(1.0, hair_rgb[2] * 1.20 + 0.015), 1.0)
+            trans_h.inputs["Color"].default_value = t_col
+            mix_back = nt.nodes.new("ShaderNodeMixShader")
+            mix_back.inputs["Fac"].default_value = 0.16
+            nt.links.new(bsdf.outputs["BSDF"], mix_back.inputs[1])
+            nt.links.new(trans_h.outputs["BSDF"], mix_back.inputs[2])
+            hair_core_out = mix_back.outputs["Shader"]
+
+        transp = nt.nodes.new("ShaderNodeBsdfTransparent")
         mix_sh = nt.nodes.new("ShaderNodeMixShader")
         nt.links.new(alpha_ramp.outputs["Result"], mix_sh.inputs["Fac"])
         nt.links.new(transp.outputs["BSDF"], mix_sh.inputs[1])
-        nt.links.new(bsdf.outputs["BSDF"], mix_sh.inputs[2])
+        nt.links.new(hair_core_out, mix_sh.inputs[2])
         nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
     else:
-        bsdf.inputs["Base Color"].default_value = (*hair_rgb, 1.0)
+        col_mix = nt.nodes.new("ShaderNodeMix")
+        col_mix.data_type = "RGBA"
+        col_mix.blend_type = "MULTIPLY"
+        col_mix.inputs["Factor"].default_value = 1.0
+        col_mix.inputs["A"].default_value = (*hair_rgb, 1.0)
+        nt.links.new(strand_var.outputs["Result"], col_mix.inputs["B"])
+        nt.links.new(col_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
-    bsdf.inputs["Roughness"].default_value = 0.44 if not is_eyebrow else 0.65
+    # Soft anisotropic hair highlight (reads as real silky hair strands, NEVER a solid plastic helmet!)
+    r_hair = nt.nodes.new("ShaderNodeMapRange")
+    r_hair.clamp = True
+    r_hair.inputs["From Min"].default_value = 0.25
+    r_hair.inputs["From Max"].default_value = 0.78
+    r_hair.inputs["To Min"].default_value = 0.24 if not is_eyebrow else 0.56
+    r_hair.inputs["To Max"].default_value = 0.42 if not is_eyebrow else 0.72
+    nt.links.new(strand_n.outputs["Fac"], r_hair.inputs["Value"])
+    nt.links.new(r_hair.outputs["Result"], bsdf.inputs["Roughness"])
+
+    if "Anisotropic" in bsdf.inputs and not is_eyebrow:
+        bsdf.inputs["Anisotropic"].default_value = 0.85
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.45
+        bsdf.inputs["Specular IOR Level"].default_value = 0.54 if not is_eyebrow else 0.30
     if "Sheen Weight" in bsdf.inputs:
-        bsdf.inputs["Sheen Weight"].default_value = 0.18
+        bsdf.inputs["Sheen Weight"].default_value = 0.42 if not is_eyebrow else 0.12
+    if "Sheen Roughness" in bsdf.inputs:
+        bsdf.inputs["Sheen Roughness"].default_value = 0.34
+
+    # Longitudinal hair-strand normal relief
+    bump_h = nt.nodes.new("ShaderNodeBump")
+    bump_h.inputs["Strength"].default_value = 0.30 if not is_eyebrow else 0.14
+    bump_h.inputs["Distance"].default_value = 0.0025
+    nt.links.new(strand_n.outputs["Fac"], bump_h.inputs["Height"])
+    nt.links.new(bump_h.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
@@ -738,7 +859,7 @@ def _make_cloth_material(
         mr_l.clamp = True
         mr_l.inputs["From Min"].default_value = 0.04
         mr_l.inputs["From Max"].default_value = 0.88
-        mr_l.inputs["To Min"].default_value = 0.65
+        mr_l.inputs["To Min"].default_value = 0.44
         mr_l.inputs["To Max"].default_value = 1.08
         nt.links.new(bw.outputs["Val"], mr_l.inputs["Value"])
 
@@ -763,13 +884,13 @@ def _make_cloth_material(
         col_out = None
         bsdf.inputs["Base Color"].default_value = (*dye_rgb, 1.0)
 
-    # Multiply baked MakeHuman fold AO + subtle Cycles Ambient Occlusion into crease shadows!
+    # Strong baked garment fold AO + geometric Cycles Ambient Occlusion in drape creases & seams!
     ao_node = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao_node.samples = 2
-    ao_node.inputs["Distance"].default_value = 0.14
+    ao_node.inputs["Distance"].default_value = 0.22
     ao_pow = nt.nodes.new("ShaderNodeMath")
     ao_pow.operation = "POWER"
-    ao_pow.inputs[1].default_value = 0.75
+    ao_pow.inputs[1].default_value = 1.15
     nt.links.new(ao_node.outputs["AO"], ao_pow.inputs[0])
 
     if col_out is not None:
@@ -779,7 +900,7 @@ def _make_cloth_material(
             ao_comb = nt.nodes.new("ShaderNodeMix")
             ao_comb.data_type = "RGBA"
             ao_comb.blend_type = "MULTIPLY"
-            ao_comb.inputs["Factor"].default_value = 0.65
+            ao_comb.inputs["Factor"].default_value = 0.84
             nt.links.new(col_out, ao_comb.inputs["A"])
             nt.links.new(tex_ao.outputs["Color"], ao_comb.inputs["B"])
             col_out = ao_comb.outputs["Result"]
@@ -787,8 +908,16 @@ def _make_cloth_material(
         ao_mul = nt.nodes.new("ShaderNodeMix")
         ao_mul.data_type = "RGBA"
         ao_mul.blend_type = "MULTIPLY"
-        ao_mul.inputs["Factor"].default_value = 0.45
+        ao_mul.inputs["Factor"].default_value = 0.72
         nt.links.new(col_out, ao_mul.inputs["A"])
+        nt.links.new(ao_pow.outputs["Value"], ao_mul.inputs["B"])
+        nt.links.new(ao_mul.outputs["Result"], bsdf.inputs["Base Color"])
+    else:
+        ao_mul = nt.nodes.new("ShaderNodeMix")
+        ao_mul.data_type = "RGBA"
+        ao_mul.blend_type = "MULTIPLY"
+        ao_mul.inputs["Factor"].default_value = 0.72
+        ao_mul.inputs["A"].default_value = (*dye_rgb, 1.0)
         nt.links.new(ao_pow.outputs["Value"], ao_mul.inputs["B"])
         nt.links.new(ao_mul.outputs["Result"], bsdf.inputs["Base Color"])
 
@@ -797,29 +926,52 @@ def _make_cloth_material(
         if "Sheen Weight" in bsdf.inputs:
             bsdf.inputs["Sheen Weight"].default_value = 0.05
     else:
-        bsdf.inputs["Roughness"].default_value = 0.86
+        bsdf.inputs["Roughness"].default_value = 0.88
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.16
         if "Sheen Weight" in bsdf.inputs:
-            bsdf.inputs["Sheen Weight"].default_value = 0.55
+            bsdf.inputs["Sheen Weight"].default_value = 0.86
         if "Sheen Roughness" in bsdf.inputs:
-            bsdf.inputs["Sheen Roughness"].default_value = 0.52
+            bsdf.inputs["Sheen Roughness"].default_value = 0.36
+        if "Sheen Tint" in bsdf.inputs:
+            bsdf.inputs["Sheen Tint"].default_value = (
+                min(1.0, dye_rgb[0] * 0.45 + 0.55),
+                min(1.0, dye_rgb[1] * 0.45 + 0.55),
+                min(1.0, dye_rgb[2] * 0.45 + 0.55),
+                1.0,
+            )
 
-    # Combined normal/bump: baked garment fold normal map + fine woven linen/technical fabric micro-weave
+    # Combined normal/bump: baked garment fold normal map + orthogonal woven linen micro-weave + drape wrinkles
     tc = nt.nodes.new("ShaderNodeTexCoord")
-    weave = nt.nodes.new("ShaderNodeTexNoise")
-    weave.inputs["Scale"].default_value = 280.0 if not is_shoe else 120.0
-    weave.inputs["Detail"].default_value = 4.0
-    nt.links.new(tc.outputs["Object"], weave.inputs["Vector"])
+    weave_x = nt.nodes.new("ShaderNodeTexWave")
+    weave_x.wave_type = "BANDS"
+    weave_x.bands_direction = "X"
+    weave_x.inputs["Scale"].default_value = 145.0 if not is_shoe else 60.0
+    weave_x.inputs["Distortion"].default_value = 0.8
+    nt.links.new(tc.outputs["Object"], weave_x.inputs["Vector"])
 
-    # Also add macro fabric drape wrinkle bump for garments without baked normal maps
+    weave_y = nt.nodes.new("ShaderNodeTexWave")
+    weave_y.wave_type = "BANDS"
+    weave_y.bands_direction = "Z"
+    weave_y.inputs["Scale"].default_value = 145.0 if not is_shoe else 60.0
+    weave_y.inputs["Distortion"].default_value = 0.8
+    nt.links.new(tc.outputs["Object"], weave_y.inputs["Vector"])
+
+    weave_comb = nt.nodes.new("ShaderNodeMix")
+    weave_comb.data_type = "FLOAT"
+    weave_comb.inputs["Factor"].default_value = 0.5
+    nt.links.new(weave_x.outputs["Fac"], weave_comb.inputs["A"])
+    nt.links.new(weave_y.outputs["Fac"], weave_comb.inputs["B"])
+
     fold_n = nt.nodes.new("ShaderNodeTexNoise")
     fold_n.inputs["Scale"].default_value = 9.5
     fold_n.inputs["Detail"].default_value = 3.0
     nt.links.new(tc.outputs["Object"], fold_n.inputs["Vector"])
 
     bump_w = nt.nodes.new("ShaderNodeBump")
-    bump_w.inputs["Strength"].default_value = 0.14 if norm_img is not None else 0.24
-    bump_w.inputs["Distance"].default_value = 0.002 if norm_img is not None else 0.006
-    nt.links.new(weave.outputs["Fac"] if norm_img is not None else fold_n.outputs["Fac"], bump_w.inputs["Height"])
+    bump_w.inputs["Strength"].default_value = 0.22 if norm_img is not None else 0.30
+    bump_w.inputs["Distance"].default_value = 0.0025 if norm_img is not None else 0.006
+    nt.links.new(weave_comb.outputs["Result"] if norm_img is not None else fold_n.outputs["Fac"], bump_w.inputs["Height"])
 
     if norm_img is not None:
         tex_n = nt.nodes.new("ShaderNodeTexImage")

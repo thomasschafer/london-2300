@@ -37,8 +37,8 @@ class CameraPostConfig:
     # Subtle natural optical corner falloff
     vignette_k1: float = 0.18
     vignette_k2: float = 0.07
-    # Base linear exposure calibration before AE offset (calibrated for bright June London sky + 5:1 sun/sky daylight)
-    base_ev: float = -0.88
+    # Base linear exposure calibration before AE offset (calibrated for unified MULTIPLE_SCATTERING June sky + 3:1 sun/sky)
+    base_ev: float = -1.02
     # Sensor noise (linear HDR photon shot + shadow read noise)
     shot_noise: float = 0.0046
     read_noise_luma: float = 0.0019
@@ -99,9 +99,10 @@ def _get_optics_maps(h: int, w: int, cfg: CameraPostConfig) -> dict[str, np.ndar
     return maps
 
 
-def _measure_scene_ev_target(hdr: np.ndarray, base_ev: float, target_mid: float = 0.24) -> float:
+def _measure_scene_ev_target(hdr: np.ndarray, base_ev: float, target_mid: float = 0.26) -> float:
     """Estimate the auto-exposure EV offset a smart-glasses/phone camera wants for linear HDR frame `hdr`.
-    Uses centre-weighted log-average luminance + bright-sky highlight protection."""
+    Uses centre-weighted log-average luminance + bright-sky highlight protection so shaded streets
+    retain readable midtones (~95-125/255) without blowing out sunlit plazas."""
     h, w, _ = hdr.shape
     # Subsample 8x for speed (<1 ms)
     sub = hdr[::8, ::8, :]
@@ -111,19 +112,19 @@ def _measure_scene_ev_target(hdr: np.ndarray, base_ev: float, target_mid: float 
     # Centre-weighted metering mask (favours eye-level street & architecture, gently dampens zenith sky)
     sh, sw = lum.shape
     yy, xx = np.mgrid[0:sh, 0:sw]
-    ny = (yy / max(sh - 1, 1) - 0.55) * 2.0  # slight lower-frame bias toward street/facades
+    ny = (yy / max(sh - 1, 1) - 0.56) * 2.0  # slight lower-frame bias toward street/facades
     nx = (xx / max(sw - 1, 1) - 0.50) * 2.0
     wt = np.exp(-1.1 * (nx * nx + ny * ny))
     wt /= np.sum(wt)
 
-    # Geometric mean luminance (standard camera metering) + soft highlight protection
+    # Geometric mean luminance (standard camera metering) + gentle highlight protection
     log_mean = float(np.exp(np.sum(wt * np.log(lum))))
     p95 = float(np.percentile(lum, 95))
-    # Meter primarily on midtones, nudged down slightly if top 5% sky is blazing bright
-    eff_lum = 0.80 * log_mean + 0.20 * min(p95 * 0.30, 0.65)
+    # Meter primarily on midtones so bright sky strips never crush shaded street canyons
+    eff_lum = 0.84 * log_mean + 0.16 * min(p95 * 0.24, 0.55)
     ev = math.log2(target_mid / max(eff_lum, 1e-4))
-    # Realistic camera AE adjustment authority (+/- 0.55 EV around nominal)
-    return max(-0.48, min(0.58, ev * 0.72))
+    # Realistic camera AE adjustment authority (-0.75 to +1.65 EV around nominal so deep shaded streets stay readable)
+    return max(-0.75, min(1.65, ev * 0.90))
 
 
 def compute_lagged_ae_sequence(
@@ -148,71 +149,71 @@ def compute_trajectory_ae_ev(t_sec: float, clip: str = "A") -> float:
     linear HDR scene brightness transitions so distributed Runpod renders match the preview AE lag."""
     clip_u = clip.upper()
     if clip_u == "A":
-        # Calibrated directly against the measured 28 s Clip A linear HDR preview pass (with eastern skyline look-up)
+        # Calibrated directly against Clip A linear HDR EXRs under unified MULTIPLE_SCATTERING June daylight
         keys = [
-            (0.0, -0.43),
-            (1.5, -0.24),
-            (3.0, -0.23),
-            (4.5, -0.27),
-            (6.0, -0.04),
-            (7.5, -0.19),
-            (9.0, -0.04),
-            (10.5, 0.58),
-            (12.0, 0.16),
-            (13.5, 0.17),
-            (15.0, 0.01),
-            (16.5, 0.02),
-            (18.0, 0.05),
-            (19.5, 0.15),
-            (21.0, 0.23),
-            (22.5, 0.21),
-            (24.0, 0.14),
-            (25.5, 0.18),
-            (27.0, 0.22),
-            (28.0, 0.24),
+            (0.0, 0.25),
+            (1.5, 0.35),
+            (3.0, 0.42),
+            (4.5, 0.50),
+            (5.5, 0.57),
+            (7.5, 0.38),
+            (9.0, 0.46),
+            (10.5, 0.72),
+            (12.0, 0.50),
+            (13.5, 0.45),
+            (15.0, 0.42),
+            (16.5, 0.42),
+            (18.0, 0.44),
+            (19.5, 0.46),
+            (21.0, 0.48),
+            (22.5, 0.44),
+            (24.0, 0.40),
+            (25.5, 0.38),
+            (27.2, 0.37),
+            (28.0, 0.38),
         ]
     elif clip_u == "B":
-        # Calibrated against Clip B linear HDR sun/shade balance (prevents sunlit Cheapside pavement overexposure)
+        # Calibrated against Clip B linear HDR EXRs (keeps shaded Cheapside & St Mary-le-Bow pass readable!)
         keys = [
-            (0.0, 0.32),
-            (1.5, 0.32),
-            (3.0, 0.30),
-            (4.5, 0.28),
-            (6.0, 0.08),
-            (7.5, -0.08),
-            (9.0, -0.10),
-            (10.5, 0.16),
-            (12.0, 0.32),
-            (15.0, 0.34),
-            (18.0, 0.32),
-            (19.5, 0.24),
-            (21.0, 0.28),
-            (22.5, 0.34),
-            (25.0, 0.34),
+            (0.0, 0.96),
+            (1.5, 0.96),
+            (3.0, 0.92),
+            (4.5, 0.84),
+            (6.0, 0.52),
+            (7.5, 0.22),
+            (8.8, 0.14),
+            (10.5, 0.65),
+            (12.0, 1.15),
+            (14.4, 1.52),
+            (16.5, 1.25),
+            (18.0, 0.96),
+            (19.5, 0.78),
+            (21.0, 0.92),
+            (22.5, 1.06),
+            (24.2, 1.10),
+            (25.0, 1.10),
         ]
     elif clip_u == "C":
-        # Calibrated against Clip C linear HDR sun/shade balance (NE vertical-city look-up + St Paul's dome)
+        # Calibrated against Clip C linear HDR EXRs (NE vertical-city look-up + St Paul's gardens & dome climax)
         keys = [
-            (0.0, 0.32),
-            (1.5, 0.32),
-            (3.0, 0.30),
-            (4.5, 0.30),
-            (6.0, 0.28),
-            (7.5, -0.05),
-            (9.0, -0.02),
-            (10.5, 0.04),
-            (12.0, 0.30),
-            (13.5, 0.26),
-            (15.0, 0.28),
-            (16.5, 0.30),
-            (18.0, 0.28),
-            (19.5, 0.24),
-            (21.0, 0.24),
-            (22.5, 0.20),
-            (24.0, -0.12),
-            (25.5, -0.14),
-            (27.0, -0.26),
-            (28.0, -0.26),
+            (0.0, 0.85),
+            (1.5, 0.82),
+            (3.0, 0.78),
+            (4.5, 0.74),
+            (6.0, 0.64),
+            (7.5, 0.48),
+            (8.8, 0.46),
+            (10.5, 0.56),
+            (12.0, 0.68),
+            (13.5, 0.68),
+            (15.8, 0.70),
+            (18.0, 0.68),
+            (19.5, 0.64),
+            (21.5, 0.58),
+            (23.5, 0.42),
+            (25.5, 0.34),
+            (27.2, 0.30),
+            (28.0, 0.30),
         ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")
