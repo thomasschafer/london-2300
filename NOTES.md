@@ -25,7 +25,7 @@ Handover document covering project structure, how to run local and remote render
   - **Consumer Rec.709-like tone** (`_consumer_tone`): camera matrix; flare/black compensation that removes 85% of the metered dark floor (this is what makes the clips' blacks match, B8); local tone mapping `0.08`; an extended-Reinhard shoulder clipping at `white_point = 1.6`, half per channel and half on luminance, with gamut compression at constant luma; highlight desaturation only near clipping (start `0.95`, strength `0.4`); Rec.709 OETF with a gentle S-curve; a `0.037` output black pedestal (the darkest 1% sits at ~6-11 DN); phone chroma (`x1.45`, sky blue `x2.5`, out-of-gamut sky dimmed rather than desaturated, as phones' sky handling does). The sky handling only applies where the render's alpha says the pixel is actually sky: the compositor keeps Cycles' geometry coverage as the EXR alpha (`lighting.py`, EXRs are written RGBA), `load_exr_rgb_alpha` reads it, and `process_hdr_frame(alpha=...)` warps it with the lens maps into a sky mask. Without it, hazy towers are as blue as the sky and come out as saturated cut-outs.
   - **ISP** (`_apply_isp`): edge-preserving NR, luma unsharp mask (`sigma 1.8 px`, amount `1.1`, cored at `0.003`): 8-13 DN overshoot and a similar dark rim on 100+ DN edges; residual correlated grain (`sigma 1.2 px`; 4.6 DN shadows, 3.0 DN bright per frame, which the 16 Mbps encode brings down to ~2.8 / ~1.2 DN) and `sigma 6 px` chroma blotches (~1.6 DN); 4:2:0 chroma softness.
 - `london2300/auto_exposure.py`: the device's 3A loop. `meter_frame` meters a linear HDR frame (centre-weighted log-average with highlight protection, partial grey-world AWB, 0.5th-percentile dark floor). `replay_3a` runs the loop with one frame of latency: near-critically-damped AE (zeta 0.95, ~0.25 s to darken, ~0.6 s to brighten, quantised to 1/32 EV, locking when converged and nudging by 1/32-1/16 EV on slow drift; no hunting), AWB with tau 2 s, black level with tau 0.5 s. `shutter_for_ev` maps AE to exposure time: `1/3500 * 2^(1.5 * (ev + 0.25))` clipped to `[1/8000, 1/120]` (~1/2000-1/3000 s in sun, ~1/600-1/1000 s in shade). Because frames are rendered independently, each clip's per-frame metering is stored in `london2300/metering/clip<X>.json` (written by `render.py preview` or `render.py meter`, keyed to the trajectory's fingerprint); `render.py frames` refuses to run without matching metering, so commit those files with any camera change.
-- `london2300/video_post.py`: whole-sequence finishing pass used by `assemble.sh` and `render.py preview`, streaming raw RGB into one ffmpeg process: motion-aware 3-frame temporal NR (reset at each jump cut), then a single encode as a hardware encoder makes it (H.264 High, CBR 16 Mbps at 1080p30 scaled by area^0.85 for smaller frames, keyframe every 30, no B-frames, no scene-cut keyframes, `aq-mode=0`, `psy=0`, `mbtree=0`, BT.709 matrix and tags). `--phone-out` encodes the 720p copy from the same raw frames in the same pass, so nothing is encoded twice. `--audio` muxes a soundtrack as AAC 48 kHz stereo; there is no soundtrack yet.
+- `london2300/video_post.py`: whole-sequence finishing pass used by `assemble.sh` and `render.py preview`, streaming raw RGB into one ffmpeg process: motion-aware 3-frame temporal NR (reset at each jump cut), then a single encode as a hardware encoder makes it (H.264 High, CBR 16 Mbps at 1080p30 scaled by area^0.85 for smaller frames, keyframe every 30, no B-frames, no scene-cut keyframes, `aq-mode=0`, `psy=0`, `mbtree=0`, BT.709 matrix and tags). `--phone-out` encodes the 720p copy from the same raw frames in the same pass, so nothing is encoded twice. `--audio` muxes the soundtrack (`audio/london-2300.wav`, see "Soundtrack") as AAC 48 kHz stereo.
 - `london2300/streets.py`: Single-level wall-to-wall 2300 shared stone surface (zero raised kerbs or carriageway): pale worn York-stone slabs (`z = 0.0`) seamlessly flush with pale high-albedo granite setts (`z = 0.002`), separated by a 26 cm flush granite-lined drainage rill with periodic slotted drainage grates within 135 m of each clip's focus, faint flush 2.2 cm warm-amber wayfinding hairlines inlaid at junctions and Bank station entrances, plus the daylit 1.8 m wide Walbrook stone channel near Mansion House in Clip A (`water_z = -0.18 m` with broad carved pale-stone south-bank waterside seating steps where visitors sit, flush stone-and-bronze footbridges, bronze weirs, and a hole-free split ground mesh).
 - `london2300/buildings.py`: Clip-scoped 3D-detailed nearby 2300 mid-rise infill (~85% of detailed blocks: pale limestone or compacted rammed-earth ground bases with deep 2.2 m shaded walk-under arcades, engineered-timber upper storeys, deep recessed loggias, sun-responsive external louvered shutters ~80% closed on SE sunny facades and mostly open in shade, organic multi-lobed balcony window-box planting, subtle upper-balcony drying linen laundry, roofline timber pergolas with organic climbing vines, quiet carved-stone/brass-inlaid/painted-wood fascia signage, shaded arcade vertical-farm produce crates at grocer bays, and one calm low-contrast programmable-glass civic info monolith per street) plus ~15% heavily weathered listed Victorian/Edwardian heritage blocks and lightweight distant blocks:
   - Clip A: 82 detailed 3D context buildings, 463 distant blocks.
@@ -64,6 +64,8 @@ Handover document covering project structure, how to run local and remote render
   - Clip B (25 s): walking west -> slow down and look up at the Bow steeple from ~30 m (+34 deg: the nearest point where the whole tower clears the infill in front of it, and the one look-up steeper than the usual +15-25) -> past the doorway and Bow Churchyard -> sidestep -> dip to the setts and step down -> view west. No skyline look-up in B: from Cheapside the north side's facades fill the view, and the protected St Paul's axis must stay clear of towers.
   - Clip C (28 s): approach the NE gate -> stop and turn round, look up at the towers to the north -> back through the gate (step down) -> gardens (sidestep) -> slow to a stop under the dome with a final look up (+23.5 deg).
   - `tools/measure_trajectory.py` rebuilds the trajectories and measures them as judge_r2 section C does (HF pitch, turns against the main sequence, fixation wander, stride yaw/roll, step-time CV, framing).
+- `london2300/soundtrack.py` and `london2300/audio_sources.py`: the soundtrack, generated from the scene code (see "Soundtrack"). `tools/measure_soundtrack.py` verifies it and `tools/sound_review.sh` muxes it onto the low-res previews.
+- Scene plans shared by the renderer and the soundtrack, as plain data: `crowd.street_plan(clip)` (walkers' paths, standing people, bikes, robots, quadrupeds and pods, already moved clear of the camera), `wildlife.wildlife_plan(clip)` (swift and parakeet orbits, perches, pigeons, bees), `street_furniture.furniture_layout(clip)` and `canopy_mast_positions(clip)`, `streets.rill_and_sett_layout(clip)` and `WALBROOK_POINTS`, `landmarks.st_pauls.GARDEN_WALK_OUTLINE`, and `landmarks.st_mary_le_bow.tower_frame()`. The builders consume these, so a change to a scene position moves its sound too.
 - `london2300/build.py`: Top-level `build_scene(..., clip="A"|"B"|"C")` assembling only what each clip sees plus the LOD-tiered vertical city and air traffic into a `SceneState`.
 
 ## How to run
@@ -125,11 +127,105 @@ Or via `runpod_render.py`, which rents a pod, uploads the committed code and the
 python3 runpod_render.py 0 840 --clip A --out frames/clipA --max-minutes 185 --gpus "<cheap GPU ids>"
 ```
 
-Join the three clips with hard jump cuts, whole-sequence temporal NR and a single device-style encode (16 Mbps CBR, GOP 30, no B-frames) into a 1080p H.264 master and a 720p phone copy in `renders/final/`, encoded together from the same frames (refuses sequences with missing frames). If `audio/<name>.wav` exists it is muxed into both as AAC 48 kHz stereo; the soundtrack is a later round:
+Join the three clips with hard jump cuts, whole-sequence temporal NR and a single device-style encode (16 Mbps CBR, GOP 30, no B-frames) into a 1080p H.264 master and a 720p phone copy in `renders/final/`, encoded together from the same frames (refuses sequences with missing frames). `audio/<name>.wav` is muxed into both as AAC 48 kHz stereo; for the default name it is generated first if missing (see "Soundtrack"):
 
 ```zsh
 ./assemble.sh
 ```
+
+### Soundtrack
+
+`audio/london-2300.wav` (48 kHz, 24-bit stereo, exactly 81.000 s; `audio/` is gitignored, as it is generated) is
+what the head-mounted device's microphones would record on the walk. It takes about 30 s on the Mac and is
+deterministic (the measurement tool checks that a re-render matches the file):
+
+```zsh
+.venv/bin/python -m london2300.soundtrack            # [--out path] [--stems dir] writes each clip's layers too
+.venv/bin/python tools/measure_soundtrack.py         # report + plots in renders/sound_dev/
+tools/sound_review.sh                                # renders/sound_review.mp4: r9c previews (video copied) + soundtrack
+```
+
+How it is built (`soundtrack.py`; the module docstring has the detail):
+
+- **Positioned rendering.** Every source has a position over time taken from the scene plans above, and is rendered
+  at two temple microphones that move with the lens (`camera.py` positions) and turn with the raw head rotation (the
+  device is on the head, so it doesn't see the EIS-stabilised view): a per-sample propagation delay (so moving
+  sources get their Doppler shift), 1/r spreading, air absorption, interaural time and level differences and head
+  shadow, extra muffling for sources hidden behind buildings, and a send to a per-clip street reverb (synthetic
+  impulse responses: facade reflections over a decaying tail; B, the Cheapside canyon, is the most reverberant).
+  Levels are set as dB SPL at 1 m (`spl()`; the pre-device scale is 85 dB SPL = RMS 1.0).
+- **The wearer's footsteps** fall on `camera.py`'s heel strikes (onset within 2-12 ms of each, measured), plus the
+  step-down landings, a lighter "trail" step where a step-down falls between two strikes, pivot steps during turns
+  made while standing (from the head yaw rate), and a closing step when the wearer stops. The surface comes from
+  where the foot lands: York slabs, granite setts (the transverse bands and the ribbon beside the rill) or the
+  churchyard's bound-stone path (`GARDEN_WALK_OUTLINE`). Steps are cut from CC0 recordings (stone, slabs, gravel),
+  never the same sample twice running, with small pitch and level changes; each heel strike also gives a small
+  body-conducted thump, and the arms' swing a faint clothing swish.
+- **The city.** Beds of pedestrian-street and outdoor-crowd recordings (the stretches with the least low-frequency
+  energy, i.e. engines, each clip from a different part of each recording); passers-by from `street_plan`
+  (footsteps at their stride, conversations for pairs and the phone user from voiced snippets of CC0 recordings,
+  exoskeleton whirrs); people standing together talking where they stand; cafe terraces at the furniture's cafe
+  sets; cyclists on their looping paths (a sett-pitch rattle, tyre hiss, freewheel ticks and a CC0 bike-on-cobbles
+  recording), with a bell rung ~2.5 s before a bike overtakes the wearer from behind (the cargo trike at A 18.5 s);
+  pods (a soft electric drive whine and rolling); walking robots and the quadruped porter (padded footfalls at their
+  animated gait and actuator whine), the sweeping robots' broom strokes following their animated sweep
+  (`sin(1.40 t + phase)`), watering robots and the cafe server's clinks; the Walbrook (a CC0 recording of water
+  over carved granite, from seven points along `WALBROOK_POINTS`), steady running water from the drinking
+  fountains, the canopy masts' misting hiss; swifts screaming from their orbits, the parakeet flock and perched
+  parakeets, pigeons cooing from their spots; St Mary-le-Bow's bells; a faint hum of air traffic; distant robotic
+  construction knocks from the tower going up to the east (`vertical_city`'s under-construction tower).
+- **The bells** are a CC0 recording of the real Bow Bells ringing Stedman Cinques, read at offsets that follow the
+  wall clock across the cuts (A ~10:27, B ~10:31, C ~10:33), so the peal carries on through all three clips: loud
+  under the tower in B (~8 dB over the street, `BOW_BELLS_SPL_1M`), faint and muffled by buildings from Bank and the
+  churchyard. There is no clock chime: the clocks in shot (10:27-10:33) don't cross a quarter within any clip.
+- **The device.** A MEMS capsule's response (little below ~120 Hz, a slight presence lift, nothing above ~17 kHz),
+  wind buffeting driven by relative airflow (walking speed, head-turn rate and scheduled gusts, `GUSTS`), small
+  frame knocks on the sharpest head turns and step-downs, self-noise, a slow partial AGC, a compressor and a peak
+  limiter. Each clip is a separate recording (rendered with 1.5 s of pre-roll that is dropped, so nothing ramps
+  in) and the joins are hard cuts with a 4 ms fade.
+
+Measured (`renders/sound_dev/report.json`, `footfalls.png`, `layers.png`, `spectrogram.png`): 131 of 133 footfalls
+have an onset in the audio within 20 ms of the trajectory's time (median 2-3 ms on stone, ~12 ms on the churchyard
+path, whose crunch builds more slowly; the two misses are C 15.26 s, beside a running fountain, and the soft closing
+step at C 25.57 s); every positioned source whose left/right level difference was measurable sits on the side the scene puts it;
+integrated loudness -18.7 LUFS (A -19.6, B -16.8 under the bells, C -20.2), true peak -4.5 dBTP; long-term spectrum
+falls ~20 dB from 1 kHz to 63 Hz and ~13 dB to 8 kHz; no sample jumps at the joins larger than the footsteps'
+own transients.
+
+Sound sources, all from Freesound under **CC0 1.0** (public domain dedication), fetched on first use as Freesound's
+public HQ Ogg previews into `assets/audio/freesound/` and checked by SHA-256 (`audio_sources.py`):
+
+| Key | Freesound | Author | Used for |
+| --- | --- | --- | --- |
+| bow_bells | [431844](https://freesound.org/s/431844/) "Church Bells - Bow Bells.wav" | jlm5040 | St Mary-le-Bow's peal |
+| granite_channel | [830482](https://freesound.org/s/830482/) "Water flowing across sculpted granite channel" | pnwheeler | the Walbrook |
+| parakeets_london | [395617](https://freesound.org/s/395617/) "Parakeets.wav" | BeeProductive | parakeet calls |
+| parakeets_bcn | [384525](https://freesound.org/s/384525/) "cotorra_kramer_vr.wav" | UrbanSoundBcn | parakeet calls |
+| pigeon_close | [701282](https://freesound.org/s/701282/) "pigeon walking and cooing.wav" | 5ro4 | pigeon coos |
+| steps_stone | [784301](https://freesound.org/s/784301/) "Footsteps on Stone - Variations" | SecureSubset | footsteps |
+| steps_slabs | [868548](https://freesound.org/s/868548/) "Footsteps on Old Concrete Slabs" | SiriusS19YT | footsteps |
+| steps_gravel | [750797](https://freesound.org/s/750797/) "Gravel Footsteps 1" | simonjeffery13 | path and sett grit |
+| steps_gravel2 | [854495](https://freesound.org/s/854495/) "Isolated footstep sounds on gravel" | serøutōnin--deprivəd | path and sett grit |
+| swift_calls | [478455](https://freesound.org/s/478455/) "Isolated Swift Calls" | Kinoton | swift screams |
+| drinking_fountain | [154846](https://freesound.org/s/154846/) "drinking water fountain.wav" | pawsound | fountains, watering |
+| walla_outdoor | [478248](https://freesound.org/s/478248/) "Outdoors Walla" | brunoboselli | crowd bed, voices |
+| walla_exterior | [634880](https://freesound.org/s/634880/) "Generic Exterior Walla" | brunoboselli | crowd bed, voices |
+| park_passers | [551547](https://freesound.org/s/551547/) "271220_walking_past_people_in_park.WAV" | anthonyec | passers-by's voices |
+| greenwich_market | [252697](https://freesound.org/s/252697/) "140802_Greenwich_FoodMarket_F.wav" | blaukreuz | crowd bed, voices |
+| main_street | [338031](https://freesound.org/s/338031/) "Gibraltar Main Street" | Alcappuccino | street bed, voices |
+| quiet_street | [689548](https://freesound.org/s/689548/) "Quiet and calm street (Switzerland)" | xkeril | street bed |
+| cafe_terrace | [260945](https://freesound.org/s/260945/) "Outdoor cafe in university" | Splifffy | cafe terraces, voices |
+| bike_setts | [528158](https://freesound.org/s/528158/) "cobblestones.wav" | gecop | bikes on setts |
+| bike_bells | [383631](https://freesound.org/s/383631/) "bicycle-bell_19.wav" | newagesoup | bike bell |
+| bike_bell2 | [405572](https://freesound.org/s/405572/) "Bicycle ring bell" | lechufly | bike bell |
+
+Everything else (the wearer's body thump and clothing, bike rattle and freewheel, pods, robot actuators and broom,
+cafe clinks, misting, air traffic, construction, wind, handling, device noise and reverb) is synthesised.
+
+Known limits: other walkers' footsteps follow a nominal 0.7 m stride, not their mocap foot contacts (the stride
+length depends on each MakeHuman's leg length, which only exists once the scene is built), so close passers-by's
+steps are plausible rather than frame-exact; their voices are voiced stretches of street recordings (English,
+Spanish and others), not scripted dialogue.
 
 ## Performance and state of work
 
@@ -191,6 +287,7 @@ Join the three clips with hard jump cuts, whole-sequence temporal NR and a singl
     - **Delivery** (`video_post.py`, `assemble.sh`): one hardware-encoder-style encode (16 Mbps CBR, GOP 30, no B-frames, no scene cuts, no AQ/psy/mbtree, BT.709 tagged; the 720p copy is encoded in the same pass from the same frames); the duplicated-frame glitch is gone; previews are true 30 fps. `--audio` is ready for the soundtrack round.
     - **Cost**: 1080p/96-sample Cycles time is unchanged (151-211 s/frame locally for the r9c frames, vs 200-247 s in r8: shorter exposures offset the 5 camera motion steps); per-frame post is ~1.26 s at 1080p (was 1.0-1.14 s). 576x324/6-sample 30 fps previews take ~4.5-4.7 s/frame including metering (~65 min per clip); `render.py meter` is much cheaper. The final encode is one pass for both files.
     - **Open issues for the scene**: at the very start of clip C a wayfinding totem ("ST PAULS PRESINKT") passes within ~1 m of the lens on the right, and the NE gate pier passes close at ~2.5 s (B2); a waste-inlet column is right in front of the lens at C 14.5 s. The routes are unchanged from before this round, so moving those objects (or the C waypoints) is the fix.
+  - **Round 10 (soundtrack, 2026-12-11)**: `london2300/soundtrack.py` builds the device's recording of the walk from the scene (see "Soundtrack" under "How to run"), from 22 CC0 Freesound recordings plus synthesis. To share positions with the renderer without building the scene, the street, wildlife and furniture layouts became plain-data plans (`street_plan`, `wildlife_plan`, `furniture_layout`, `canopy_mast_positions`, `rill_and_sett_layout`, `GARDEN_WALK_OUTLINE`, `tower_frame`) that the builders now consume; scene builds of all three clips were checked object for object (names, positions and rotations at frames 0 and 450) against the previous code. Scene issues the soundtrack exposed, not fixed here: the step-downs in A (11.35 s) and B (19.5 s) fall 0.19 s and 0.26 s from a regular heel strike in `camera.py`, so the picture has two jolts in quick succession (the audio makes the extra one a light trailing step), and in B the camera walks through the pigeons at (-296, 73) at ~10.2 s without them moving.
 - **Measured local render performance (Apple M2 Pro Metal, post Round 8)**:
   - Scene build + vertical city + air traffic + botanical tree prototypes + MakeHuman morph/clothing fit + robotics + wildlife: ~75–95 s once per process.
   - **1920×1080 @ 96 samples (`renders/r8_1080p/`)**:

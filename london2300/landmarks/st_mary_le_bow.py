@@ -180,6 +180,22 @@ def _bm_add_simple_column(
     _bm_box(bm, radius * 2.75, radius * 2.75, cap_h * 0.22, lx, ly, z_base + height - cap_h * 0.11, mat_idx=mat_idx)
 
 
+# The belfry stage of the tower (bells hang inside it, behind the louvres)
+BELFRY_Z_RANGE = (22.4, 32.6)
+
+
+def tower_frame() -> tuple[float, float, float]:
+    """Tower centre (x, y) and its rotation (rad): local +X runs east along Cheapside, local +Y north to it."""
+    # Exact Cheapside north tower facade orientation from way/90244113:
+    # NW (-324.55, 67.25) -> NE (-314.29, 64.83): width = 10.54 m, angle = -13.27 deg
+    nx0, ny0 = -324.55, 67.25
+    nx1, ny1 = -314.29, 64.83
+    rot_z = math.atan2(ny1 - ny0, nx1 - nx0)
+    mid_x, mid_y = 0.5 * (nx0 + nx1), 0.5 * (ny0 + ny1)
+    # Tower center sits 5.20 m inward (-Y) from the Cheapside frontage
+    return mid_x + 5.20 * math.sin(rot_z), mid_y - 5.20 * math.cos(rot_z), rot_z
+
+
 def build_st_mary_le_bow(osm: OsmData, mats: MaterialPalette) -> tuple[set[int], list[Polygon]]:
     """Build detailed St Mary-le-Bow church and Wren Baroque steeple on its real Cheapside OSM footprint."""
     coll = get_collection("Landmark_StMaryLeBow")
@@ -191,18 +207,9 @@ def build_st_mary_le_bow(osm: OsmData, mats: MaterialPalette) -> tuple[set[int],
     bldg = max(matches, key=lambda b: b.polygon.area)
     poly = bldg.polygon
 
-    # Exact Cheapside north tower facade orientation from way/90244113:
-    # NW (-324.55, 67.25) -> NE (-314.29, 64.83): width = 10.54 m, angle = -13.27 deg
-    nx0, ny0 = -324.55, 67.25
-    nx1, ny1 = -314.29, 64.83
-    rot_z = math.atan2(ny1 - ny0, nx1 - nx0)
+    tcx, tcy, rot_z = tower_frame()
     cr, sr = math.cos(rot_z), math.sin(rot_z)
-    # Local +X = East along Cheapside, local +Y = North outward toward Cheapside
-    mid_x, mid_y = 0.5 * (nx0 + nx1), 0.5 * (ny0 + ny1)
     tw = 10.45
-    # Tower center sits 5.20 m inward (-Y) from the Cheapside frontage
-    tcx = mid_x + 5.20 * sr
-    tcy = mid_y - 5.20 * cr
 
     def _local_to_world(lx: float, ly: float, lz: float = 0.0) -> tuple[float, float, float]:
         return (tcx + lx * cr - ly * sr, tcy + lx * sr + ly * cr, lz)

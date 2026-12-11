@@ -461,17 +461,51 @@ def _spawn_animated_bird(
     return AnimatedBird(body=body, wing_l=wl, wing_r=wr, **kwargs)
 
 
-def build_wildlife(clip: str = "A") -> WildlifeState:
-    """Populate London 2300 urban wildlife scoped to `clip` ('A', 'B', or 'C')."""
-    coll = get_collection("Wildlife2300")
+@dataclass(frozen=True)
+class Orbit:
+    """A bird wheeling on an ellipse (rx, ry) around (cx, cy, cz), bobbing by z_amp, at omega rad/s, plus its
+    wingbeat: bursts of flapping at flap_hz between glides (glide_duty of each glide_period)."""
+    scale: float
+    cx: float
+    cy: float
+    cz: float
+    rx: float
+    ry: float
+    z_amp: float
+    omega: float
+    phase: float
+    tilt_deg: float
+    flap_hz: float
+    flap_amp_deg: float
+    flap_phase: float
+    glide_duty: float
+    glide_period: float
+
+    def position(self, t: float) -> tuple[float, float, float]:
+        return orbit_position(self, t)
+
+
+def orbit_position(b: "Orbit | AnimatedBird", t: float) -> tuple[float, float, float]:
+    """Position at time t of a bird wheeling on its orbit."""
+    ang = b.phase + b.omega * t
+    return (b.cx + b.rx * math.cos(ang), b.cy + b.ry * math.sin(ang), b.cz + b.z_amp * math.sin(ang * 2.0 + b.phase))
+
+
+@dataclass(frozen=True)
+class WildlifePlan:
+    """The clip's wildlife as data, so the soundtrack can place calls where the birds are. Perches and pigeons
+    are (x, y, z, scale, rot_z); bees are (x, y, z, phase, freq)."""
+    swifts: list[Orbit]
+    parakeet_perches: list[tuple[float, float, float, float, float]]
+    parakeets_flying: list[Orbit]
+    pigeons: list[tuple[float, float, float, float, float]]
+    bees: list[tuple[float, float, float, float, float]]
+
+
+def wildlife_plan(clip: str = "A") -> WildlifePlan:
+    """Where the clip's birds and bees are (deterministic per clip)."""
     clip_u = clip.upper()
     rng = random.Random(23091 + ord(clip_u))
-    state = WildlifeState(collection=coll)
-
-    swift_body, swift_wl, swift_wr = _build_swift_parts()
-    para_body, para_wl, para_wr, para_perch = _build_parakeet_parts()
-    pigeon_mesh = _build_pigeon_mesh()
-    bee_mesh = _build_bee_mesh()
 
     if clip_u == "A":
         # Swifts wheeling high over Royal Exchange & Bank sky
@@ -551,46 +585,35 @@ def build_wildlife(clip: str = "A") -> WildlifeState:
             (-602.0, 94.5, 0.52), (-595.0, 105.5, 0.55),
         ]
 
-    # 1. Wheeling 3D flapping swifts
-    si = 0
+
+    swifts: list[Orbit] = []
     for cx, cy, cz, rx, ry, n in swift_centers:
         for idx in range(n):
             # Spread phases cleanly around the orbit so multiple swifts are always in frame
             base_phase = (2.0 * math.pi * idx / max(1, n)) + rng.uniform(-0.18, 0.18)
             sc = rng.uniform(1.22, 1.52) if clip_u == "C" else rng.uniform(1.08, 1.35)
-            state.swifts.append(
-                _spawn_animated_bird(
-                    coll, f"Swift_{si:02d}", swift_body, swift_wl, swift_wr,
-                    shoulder_x=0.022, shoulder_z=0.005, scale=sc,
-                    cx=cx + rng.uniform(-5.0, 5.0),
-                    cy=cy + rng.uniform(-5.0, 5.0),
-                    cz=cz + rng.uniform(-5.5, 7.5),
-                    rx=rx * rng.uniform(0.80, 1.20),
-                    ry=ry * rng.uniform(0.80, 1.20),
-                    z_amp=rng.uniform(1.6, 3.8),
-                    omega=rng.uniform(0.40, 0.60) * (1.0 if idx % 2 == 0 else -1.0),
-                    phase=base_phase,
-                    tilt_deg=rng.uniform(20.0, 34.0),
-                    flap_hz=rng.uniform(7.5, 9.5),
-                    flap_amp_deg=rng.uniform(34.0, 44.0),
-                    flap_phase=rng.uniform(0.0, 6.28),
-                    glide_duty=rng.uniform(0.45, 0.62),
-                    glide_period=rng.uniform(2.6, 4.2),
-                )
-            )
-            si += 1
+            swifts.append(Orbit(
+                scale=sc,
+                cx=cx + rng.uniform(-5.0, 5.0),
+                cy=cy + rng.uniform(-5.0, 5.0),
+                cz=cz + rng.uniform(-5.5, 7.5),
+                rx=rx * rng.uniform(0.80, 1.20),
+                ry=ry * rng.uniform(0.80, 1.20),
+                z_amp=rng.uniform(1.6, 3.8),
+                omega=rng.uniform(0.40, 0.60) * (1.0 if idx % 2 == 0 else -1.0),
+                phase=base_phase,
+                tilt_deg=rng.uniform(20.0, 34.0),
+                flap_hz=rng.uniform(7.5, 9.5),
+                flap_amp_deg=rng.uniform(34.0, 44.0),
+                flap_phase=rng.uniform(0.0, 6.28),
+                glide_duty=rng.uniform(0.45, 0.62),
+                glide_period=rng.uniform(2.6, 4.2),
+            ))
 
-    # 2. Perched emerald ring-necked parakeets
-    for pi, (px, py, pz) in enumerate(parakeet_perches):
-        o = bpy.data.objects.new(f"ParakeetPerch_{pi:02d}", para_perch)
-        o.location = (px, py, pz)
-        sc = rng.uniform(0.95, 1.12)
-        o.scale = (sc, sc, sc)
-        o.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
-        link_obj(o, coll)
+    perches = [(px, py, pz, rng.uniform(0.95, 1.12), rng.uniform(0.0, 2.0 * math.pi))
+               for px, py, pz in parakeet_perches]
 
-    # 3. Tight cohesive small flock(s) of flying parakeets near the London plane crowns
-    pfi = 0
+    flying: list[Orbit] = []
     for cx, cy, cz, rx, ry, n in parakeet_flocks:
         flock_omega = 0.42
         flock_phase = rng.uniform(0.0, 2.0 * math.pi)
@@ -598,59 +621,99 @@ def build_wildlife(clip: str = "A") -> WildlifeState:
             # Cluster birds within ~0.35 rad of flock_phase + small spatial formation offset
             rel_phase = flock_phase + (idx - n * 0.5) * 0.085 + rng.uniform(-0.03, 0.03)
             sc = rng.uniform(0.96, 1.10)
-            state.parakeets_flying.append(
-                _spawn_animated_bird(
-                    coll, f"ParakeetFly_{pfi:02d}", para_body, para_wl, para_wr,
-                    shoulder_x=0.034, shoulder_z=0.008, scale=sc,
-                    cx=cx + rng.uniform(-1.6, 1.6),
-                    cy=cy + rng.uniform(-1.4, 1.4),
-                    cz=cz + rng.uniform(-0.9, 0.9),
-                    rx=rx * rng.uniform(0.92, 1.08),
-                    ry=ry * rng.uniform(0.92, 1.08),
-                    z_amp=rng.uniform(0.55, 1.15),
-                    omega=flock_omega,
-                    phase=rel_phase,
-                    tilt_deg=rng.uniform(14.0, 22.0),
-                    flap_hz=rng.uniform(8.5, 10.5),
-                    flap_amp_deg=rng.uniform(42.0, 52.0),
-                    flap_phase=rng.uniform(0.0, 6.28),
-                    glide_duty=0.18,  # parakeets beat wings almost continuously
-                    glide_period=rng.uniform(2.0, 3.0),
-                )
+            flying.append(Orbit(
+                scale=sc,
+                cx=cx + rng.uniform(-1.6, 1.6),
+                cy=cy + rng.uniform(-1.4, 1.4),
+                cz=cz + rng.uniform(-0.9, 0.9),
+                rx=rx * rng.uniform(0.92, 1.08),
+                ry=ry * rng.uniform(0.92, 1.08),
+                z_amp=rng.uniform(0.55, 1.15),
+                omega=flock_omega,
+                phase=rel_phase,
+                tilt_deg=rng.uniform(14.0, 22.0),
+                flap_hz=rng.uniform(8.5, 10.5),
+                flap_amp_deg=rng.uniform(42.0, 52.0),
+                flap_phase=rng.uniform(0.0, 6.28),
+                glide_duty=0.18,  # parakeets beat wings almost continuously
+                glide_period=rng.uniform(2.0, 3.0),
+            ))
+
+    pigeons = [(gx, gy, gz, rng.uniform(0.92, 1.12), rng.uniform(0.0, 2.0 * math.pi)) for gx, gy, gz in pigeon_spots]
+
+    bees = []
+    for bx, by, bz in bee_beds:
+        for _ in range(5):
+            bees.append((bx + rng.uniform(-1.4, 1.4), by + rng.uniform(-1.4, 1.4), bz + rng.uniform(-0.12, 0.28),
+                         rng.uniform(0.0, 6.28), rng.uniform(1.6, 2.8)))
+
+    return WildlifePlan(swifts=swifts, parakeet_perches=perches, parakeets_flying=flying, pigeons=pigeons, bees=bees)
+
+
+def _orbit_kwargs(o: Orbit) -> dict:
+    return dict(cx=o.cx, cy=o.cy, cz=o.cz, rx=o.rx, ry=o.ry, z_amp=o.z_amp, omega=o.omega, phase=o.phase,
+                tilt_deg=o.tilt_deg, flap_hz=o.flap_hz, flap_amp_deg=o.flap_amp_deg, flap_phase=o.flap_phase,
+                glide_duty=o.glide_duty, glide_period=o.glide_period)
+
+
+def build_wildlife(clip: str = "A") -> WildlifeState:
+    """Populate London 2300 urban wildlife scoped to `clip` ('A', 'B', or 'C')."""
+    coll = get_collection("Wildlife2300")
+    clip_u = clip.upper()
+    plan = wildlife_plan(clip_u)
+    state = WildlifeState(collection=coll)
+
+    swift_body, swift_wl, swift_wr = _build_swift_parts()
+    para_body, para_wl, para_wr, para_perch = _build_parakeet_parts()
+    pigeon_mesh = _build_pigeon_mesh()
+    bee_mesh = _build_bee_mesh()
+
+    # 1. Wheeling 3D flapping swifts
+    for si, o in enumerate(plan.swifts):
+        state.swifts.append(
+            _spawn_animated_bird(
+                coll, f"Swift_{si:02d}", swift_body, swift_wl, swift_wr,
+                shoulder_x=0.022, shoulder_z=0.005, scale=o.scale, **_orbit_kwargs(o),
             )
-            pfi += 1
+        )
+
+    # 2. Perched emerald ring-necked parakeets
+    for pi, (px, py, pz, sc, rot) in enumerate(plan.parakeet_perches):
+        o = bpy.data.objects.new(f"ParakeetPerch_{pi:02d}", para_perch)
+        o.location = (px, py, pz)
+        o.scale = (sc, sc, sc)
+        o.rotation_euler = (0.0, 0.0, rot)
+        link_obj(o, coll)
+
+    # 3. Tight cohesive small flock(s) of flying parakeets near the London plane crowns
+    for pfi, o in enumerate(plan.parakeets_flying):
+        state.parakeets_flying.append(
+            _spawn_animated_bird(
+                coll, f"ParakeetFly_{pfi:02d}", para_body, para_wl, para_wr,
+                shoulder_x=0.034, shoulder_z=0.008, scale=o.scale, **_orbit_kwargs(o),
+            )
+        )
 
     # 4. Sculpted 3D pigeons on steps, plinths, and plaza paving
-    for gi, (gx, gy, gz) in enumerate(pigeon_spots):
+    for gi, (gx, gy, gz, sc, rot) in enumerate(plan.pigeons):
         o = bpy.data.objects.new(f"Pigeon_{gi:02d}", pigeon_mesh)
         o.location = (gx, gy, gz)
-        sc = rng.uniform(0.92, 1.12)
         o.scale = (sc, sc, sc)
-        o.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
+        o.rotation_euler = (0.0, 0.0, rot)
         link_obj(o, coll)
 
     # 5. Sunlit hovering bees around lavender & thyme beds
-    bi = 0
-    for bx, by, bz in bee_beds:
-        for _ in range(5):
-            o = bpy.data.objects.new(f"Bee_{bi:02d}", bee_mesh)
-            link_obj(o, coll)
-            state.bees.append(HoveringBee(
-                obj=o,
-                bx=bx + rng.uniform(-1.4, 1.4),
-                by=by + rng.uniform(-1.4, 1.4),
-                bz=bz + rng.uniform(-0.12, 0.28),
-                phase=rng.uniform(0.0, 6.28),
-                freq=rng.uniform(1.6, 2.8),
-            ))
-            bi += 1
+    for bi, (bx, by, bz, phase, freq) in enumerate(plan.bees):
+        o = bpy.data.objects.new(f"Bee_{bi:02d}", bee_mesh)
+        link_obj(o, coll)
+        state.bees.append(HoveringBee(obj=o, bx=bx, by=by, bz=bz, phase=phase, freq=freq))
 
     animate_wildlife(state, bpy.context.scene, frame=0, fps=30, motion_blur=False)
     print(
         f"Built 2300 urban wildlife (clip {clip_u}): {len(state.swifts)} swifts, "
-        f"{len(parakeet_perches) + len(state.parakeets_flying)} ring-necked parakeets "
+        f"{len(plan.parakeet_perches) + len(state.parakeets_flying)} ring-necked parakeets "
         f"({len(state.parakeets_flying)} in canopy flock), "
-        f"{len(pigeon_spots)} pigeons, {len(state.bees)} bees",
+        f"{len(plan.pigeons)} pigeons, {len(state.bees)} bees",
         flush=True,
     )
     return state
@@ -691,9 +754,7 @@ def animate_wildlife(
             f = frame + df
             t = max(0.0, f / float(fps))
             ang = b.phase + b.omega * t
-            x = b.cx + b.rx * math.cos(ang)
-            y = b.cy + b.ry * math.sin(ang)
-            z = b.cz + b.z_amp * math.sin(ang * 2.0 + b.phase)
+            x, y, z = orbit_position(b, t)
             vx = -b.rx * b.omega * math.sin(ang)
             vy = b.ry * b.omega * math.cos(ang)
             vz = b.z_amp * 2.0 * b.omega * math.cos(ang * 2.0 + b.phase)

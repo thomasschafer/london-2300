@@ -307,6 +307,64 @@ def _add_hypar_canopy(
     _add_cable_span(f"{name}_RidgeRib", (mid_n.x, mid_n.y, mid_n.z + 0.08), (mid_s.x, mid_s.y, mid_s.z + 0.08), sag=-0.38, radius=0.028, mat=rib_mat, coll=coll, segs=8)
 
 
+# Canopy masts (each with a misting head) along Poultry's mouth and corridor margins, facing into the street:
+# (x, y, yaw_deg where local +Y points into the street)
+POULTRY_MAST_SPECS: tuple[tuple[float, float, float], ...] = (
+    (-54.0, 12.8, 165.0),   # North mouth of Poultry (in front of 1 Princes / Midland Bank)
+    (-59.0, -0.4, -15.0),   # South mouth of Poultry (east of No 1 Poultry corner)
+    (-71.5, 2.2, -15.0),    # South Poultry beside No 1 Poultry
+    (-74.5, 17.8, 165.0),   # North Poultry mid
+    (-95.0, 23.2, 165.0),   # North Poultry deep
+    (-98.0, 10.6, -15.0),   # South Poultry deep
+)
+
+
+def _cheapside_walls(x: float) -> tuple[float, float]:
+    """South and north building lines of Cheapside (y) at x."""
+    if x >= -402.0:
+        yn = 70.1 + (-0.275) * (x + 260.0)
+        ys = 51.1 + (-0.266) * (x + 260.0)
+    else:
+        yn = 110.3 + (-0.295) * (x + 410.0)
+        ys = 89.6 + (-0.298) * (x + 410.0)
+    return ys, yn
+
+
+def _cheapside_canopy_layout(clip: str) -> tuple[list[tuple[float, float, int]], tuple[float, ...]]:
+    """Canopy spans (x0, x1, material index) and mast x positions along Cheapside for clip B or C."""
+    if clip == "B":
+        spans = [
+            (-252.0, -268.0, 0),
+            (-269.0, -286.5, 1),
+            # Clear open sky window x = -287..-346 over St Mary-le-Bow's Wren steeple!
+            (-346.5, -363.5, 0),
+            (-364.5, -381.5, 1),
+            (-382.5, -400.0, 2),
+        ]
+        mast_xs = (-272.0, -286.0, -348.0, -366.0, -384.0)
+    else:
+        spans = [
+            (-468.0, -484.5, 0),
+            (-485.5, -502.5, 1),
+            (-503.5, -518.5, 2),
+        ]
+        mast_xs = (-484.0, -503.0, -517.0)
+    return spans, mast_xs
+
+
+def canopy_mast_positions(clip: str) -> list[tuple[float, float]]:
+    """Ground positions of the clip's canopy masts; each carries a misting head 4.45 m up."""
+    clip_u = clip.upper()
+    if clip_u == "A":
+        return [(x, y) for x, y, _ in POULTRY_MAST_SPECS]
+    _, mast_xs = _cheapside_canopy_layout(clip_u)
+    out = []
+    for mx in mast_xs:
+        ys, yn = _cheapside_walls(mx)
+        out.extend(((mx, yn - 2.2), (mx, ys + 2.2)))
+    return out
+
+
 def _build_poultry_canopies_and_masts(
     mats: MaterialPalette,
     mist_mat: bpy.types.Material,
@@ -319,14 +377,7 @@ def _build_poultry_canopies_and_masts(
 
     # Canopy masts along Poultry mouth & corridor margins (facing inward toward street center!)
     # (x, y, yaw_deg where local +Y points into street)
-    mast_specs = [
-        (-54.0, 12.8, 165.0),   # North mouth of Poultry (in front of 1 Princes / Midland Bank)
-        (-59.0, -0.4, -15.0),   # South mouth of Poultry (east of No 1 Poultry corner)
-        (-71.5, 2.2, -15.0),    # South Poultry beside No 1 Poultry
-        (-74.5, 17.8, 165.0),   # North Poultry mid
-        (-95.0, 23.2, 165.0),   # North Poultry deep
-        (-98.0, 10.6, -15.0),   # South Poultry deep
-    ]
+    mast_specs = POULTRY_MAST_SPECS
     for mi, (mx, my, rdeg) in enumerate(mast_specs):
         obj = bpy.data.objects.new(f"Poultry_CanopyMast_{mi}", mast_mesh)
         obj.location = (mx, my, 0.0)
@@ -386,32 +437,7 @@ def _build_cheapside_canopies_and_masts(
     obstacles: list[tuple[float, float, float]] = []
     mast_mesh = _build_canopy_mast_proto(mats, mist_mat, height=13.8)
 
-    def _cheapside_walls(x: float) -> tuple[float, float]:
-        if x >= -402.0:
-            yn = 70.1 + (-0.275) * (x + 260.0)
-            ys = 51.1 + (-0.266) * (x + 260.0)
-        else:
-            yn = 110.3 + (-0.295) * (x + 410.0)
-            ys = 89.6 + (-0.298) * (x + 410.0)
-        return ys, yn
-
-    if clip == "B":
-        spans = [
-            (-252.0, -268.0, 0),
-            (-269.0, -286.5, 1),
-            # Clear open sky window x = -287..-346 over St Mary-le-Bow's Wren steeple!
-            (-346.5, -363.5, 0),
-            (-364.5, -381.5, 1),
-            (-382.5, -400.0, 2),
-        ]
-        mast_xs = (-272.0, -286.0, -348.0, -366.0, -384.0)
-    else:
-        spans = [
-            (-468.0, -484.5, 0),
-            (-485.5, -502.5, 1),
-            (-503.5, -518.5, 2),
-        ]
-        mast_xs = (-484.0, -503.0, -517.0)
+    spans, mast_xs = _cheapside_canopy_layout(clip)
 
     # Place slender timber-and-bronze canopy masts alternating on north/south footway margins
     for mi, mx in enumerate(mast_xs):
@@ -939,41 +965,10 @@ def _build_small_details(mats: MaterialPalette, coll: bpy.types.Collection, clip
         link_obj(obj_p, coll)
 
 
-def build_street_furniture(
-    mats: MaterialPalette,
-    clip: str = "A",
-) -> tuple[bpy.types.Collection, list[tuple[float, float, float]], list[tuple[float, float, float]]]:
-    """Build 2300 canopies (10-15 m) with canopy masts & misting heads, plaza/arcade lighting
-    (zero catenary wires), Bank station entrances with restyled 2300 roundels, long carved
-    pale-stone benches (zero anti-ram bollards), slim pneumatic waste-inlet columns, carved
-    stone drinking fountains with bronze spouts, café sets, and micro-details."""
-    coll = get_collection("StreetFurniture")
+def furniture_layout(clip: str) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple]]:
+    """The clip's street furniture as data: benches (x, y, rot_deg, has_shade_wing), drinking fountains,
+    pneumatic waste inlets and cafe sets (x, y, rot_deg each)."""
     clip_u = clip.upper()
-    obstacles: list[tuple[float, float, float]] = []
-    seating_spots: list[tuple[float, float, float]] = []
-
-    mist_mat = _make_cooling_mist_mat()
-
-    # 1. High (10-15 m) translucent dappled-light canopies + timber/bronze canopy masts with misting heads & lighting
-    if clip_u == "A":
-        obstacles.extend(_build_poultry_canopies_and_masts(mats, mist_mat, coll))
-    else:
-        obstacles.extend(_build_cheapside_canopies_and_masts(mats, mist_mat, coll, clip_u))
-
-    # 2. Restrained 2300 plaza masts & arcade bracket lighting (ZERO overhead catenary wires!)
-    obstacles.extend(_build_plaza_and_arcade_lighting(mats, coll, clip=clip_u))
-
-    # 3. Bank station entrances with restyled mature-2300 stone & bronze roundel totems (Clip A only)
-    if clip_u == "A":
-        obstacles.extend(_build_bank_station_entrances(mats, coll))
-
-    # 4. Shared 2300 furniture prototypes (NO bollards, NO 2020s bins or slatted park benches!)
-    bench_mesh = _build_carved_stone_bench_proto(mats, with_shade=False)
-    bench_shade_mesh = _build_carved_stone_bench_proto(mats, with_shade=True)
-    fountain_mesh = _build_stone_fountain_proto(mats)
-    inlet_mesh = _build_pneumatic_inlet_proto(mats)
-    cafe_meshes = _build_cafe_set_protos(mats)
-
     if clip_u == "A":
         # (x, y, rot_deg, has_shade_wing) — long carved pale-stone benches also frame plaza edges (replacing bollards!)
         bench_locs = [
@@ -1088,6 +1083,46 @@ def build_street_furniture(
         ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")
+
+    return bench_locs, fountain_locs, inlet_locs, cafe_locs
+
+
+def build_street_furniture(
+    mats: MaterialPalette,
+    clip: str = "A",
+) -> tuple[bpy.types.Collection, list[tuple[float, float, float]], list[tuple[float, float, float]]]:
+    """Build 2300 canopies (10-15 m) with canopy masts & misting heads, plaza/arcade lighting
+    (zero catenary wires), Bank station entrances with restyled 2300 roundels, long carved
+    pale-stone benches (zero anti-ram bollards), slim pneumatic waste-inlet columns, carved
+    stone drinking fountains with bronze spouts, café sets, and micro-details."""
+    coll = get_collection("StreetFurniture")
+    clip_u = clip.upper()
+    obstacles: list[tuple[float, float, float]] = []
+    seating_spots: list[tuple[float, float, float]] = []
+
+    mist_mat = _make_cooling_mist_mat()
+
+    # 1. High (10-15 m) translucent dappled-light canopies + timber/bronze canopy masts with misting heads & lighting
+    if clip_u == "A":
+        obstacles.extend(_build_poultry_canopies_and_masts(mats, mist_mat, coll))
+    else:
+        obstacles.extend(_build_cheapside_canopies_and_masts(mats, mist_mat, coll, clip_u))
+
+    # 2. Restrained 2300 plaza masts & arcade bracket lighting (ZERO overhead catenary wires!)
+    obstacles.extend(_build_plaza_and_arcade_lighting(mats, coll, clip=clip_u))
+
+    # 3. Bank station entrances with restyled mature-2300 stone & bronze roundel totems (Clip A only)
+    if clip_u == "A":
+        obstacles.extend(_build_bank_station_entrances(mats, coll))
+
+    # 4. Shared 2300 furniture prototypes (NO bollards, NO 2020s bins or slatted park benches!)
+    bench_mesh = _build_carved_stone_bench_proto(mats, with_shade=False)
+    bench_shade_mesh = _build_carved_stone_bench_proto(mats, with_shade=True)
+    fountain_mesh = _build_stone_fountain_proto(mats)
+    inlet_mesh = _build_pneumatic_inlet_proto(mats)
+    cafe_meshes = _build_cafe_set_protos(mats)
+
+    bench_locs, fountain_locs, inlet_locs, cafe_locs = furniture_layout(clip_u)
 
     for bi, (bx, by, rdeg, has_shade) in enumerate(bench_locs):
         rot_z = math.radians(rdeg)

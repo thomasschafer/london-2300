@@ -273,27 +273,95 @@ def _pair_offset(wps: list[tuple[float, float]], lat_m: float) -> list[tuple[flo
     return out
 
 
-def build_crowd_and_vehicles(
-    mats: MaterialPalette,
-    seating_spots: list[tuple[float, float, float]],
-    clip: str = "A",
-    walbrook_seating: list[tuple[float, float, float, float]] | None = None,
-) -> tuple[bpy.types.Collection, StreetLife]:
-    """Populate the active clip's streetscape with photorealistic MakeHuman pedestrians
-    (varied ages, ethnicities, builds, close passersby walking in both directions, conversing
-    pairs, parent+child, seated & standing groups, exoskeleton assists), bicycles/cargo bikes,
-    and everyday 2300 robotics & guided autonomous passenger pods."""
-    coll = get_collection("Crowd")
-    rob_coll = get_collection("Robots")
+@dataclass(frozen=True)
+class HumanoidSpec:
+    name: str
+    role: str
+    loc: tuple[float, float, float]
+    heading: float
+    waypoints: list[tuple[float, float]] | None = None
+    speed: float = 1.15
+    livery: str = "sage"
+    phase: float = 0.0
+
+
+@dataclass(frozen=True)
+class QuadrupedSpec:
+    name: str
+    waypoints: list[tuple[float, float]]
+    speed: float
+    phase: float
+    livery: str
+
+
+@dataclass(frozen=True)
+class PodSpec:
+    name: str
+    waypoints: list[tuple[float, float]]
+    speed: float
+    livery: str
+    seed: int
+    with_passengers: bool
+    with_luggage: bool
+
+
+@dataclass(frozen=True)
+class RigSpec:
+    name: str
+    rig_loc: tuple[float, float, float]
+    normal_xy: tuple[float, float]
+    cable_anchor_z: float
+    cable_spread_x: float
+    mesh_drop: float
+    ground_zone_loc: tuple[float, float, float]
+    phase: float
+
+
+@dataclass(frozen=True)
+class StreetPlan:
+    """Where everyone and everything in a clip's street layer is and how it moves, as plain data, so the
+    soundtrack can place sounds where the picture puts their sources. Walker paths and standing spots are
+    already moved clear of the camera's route.
+
+    walkers: (waypoints, speed, sex, age_group, race, parasol, exo_kind, carry); they walk with MovingWalker.
+    standing: (x, y, heading, sex, age_group, race); balconies: (x, y, z, heading, sex, age_group, race).
+    seated_indices: which of street_furniture's seating spots are occupied.
+    parked_bikes: (x, y, rot_deg, prototype); moving_bikes: (prototype, waypoints, speed, rider_sex), each
+    looping its polyline with MovingVehicle (prototype 3 is the cargo trike).
+    """
+    walkers: list[tuple]
+    seated_indices: list[int]
+    standing: list[tuple]
+    balconies: list[tuple]
+    parked_bikes: list[tuple]
+    moving_bikes: list[tuple]
+    rigs: list[RigSpec]
+    humanoids: list[HumanoidSpec]
+    quadrupeds: list[QuadrupedSpec]
+    freight_lifts: list[tuple[str, tuple[float, float, float], float, float]]
+    pod_lanes: list[tuple[str, list[tuple[float, float]]]]
+    pods: list[PodSpec]
+
+
+def _eval_ping_pong(wps: list[tuple[float, float]], spd: float, t_sec: float) -> tuple[float, float]:
+    slens = [math.hypot(wps[i + 1][0] - wps[i][0], wps[i + 1][1] - wps[i][1]) for i in range(len(wps) - 1)]
+    tot = max(sum(slens), 1e-4)
+    cycle = 2.0 * tot
+    d = (spd * t_sec) % cycle
+    if d > tot:
+        d = cycle - d
+    rem = d
+    for i, sl in enumerate(slens):
+        if rem <= sl or i == len(slens) - 1:
+            f = rem / max(sl, 1e-6)
+            return (wps[i][0] + (wps[i + 1][0] - wps[i][0]) * f, wps[i][1] + (wps[i + 1][1] - wps[i][1]) * f)
+        rem -= sl
+    return wps[0]
+
+
+def street_plan(clip: str) -> StreetPlan:
+    """The clip's street layer as data (see StreetPlan)."""
     clip_u = clip.upper()
-    rng = random.Random(23007 if clip_u == "A" else (23019 if clip_u == "B" else 23029))
-
-    walkers: list[MovingWalker] = []
-    vehicles: list[MovingVehicle] = []
-    idlers: list[IdlePerson] = []
-
-    rmats = robots.build_robot_materials()
-    rob_state = robots.RoboticsState()
 
     # Walker tuple spec:
     # (waypoints, speed, sex, age_group, race, parasol, exo_kind, carry)
@@ -377,66 +445,28 @@ def build_crowd_and_vehicles(
             (2, [(-64.0, 9.6), (-92.0, 17.0), (-142.0, 31.0)], 3.0, "f"),
             (3, [(-8.0, 32.0), (1.0, 8.0), (12.0, -14.0), (24.0, -32.0)], 3.1, "m"),
         ]
-
-        # --- Clip A: A6/A7/A9 Mature Robotics, VISIBLE Cable Conservation Rig on Royal Exchange Pediment,
-        #             Open-Sided Lounge Pods, Fabric-Skirted Quadruped + Owner, Flush Freight Lift (ZERO Starship bots!) ---
-        rob_state.heritage_rigs.append(
-            robots.build_cable_conservation_rig(
-                "ConRig_RoyalExchangePediment", rmats,
-                rig_loc=(67.6, 22.6, 22.2),
-                normal_xy=(-0.9838, -0.1791),
-                cable_anchor_z=26.6,
-                cable_spread_x=4.2,
-                mesh_drop=3.8,
-                ground_zone_loc=(62.5, 13.5, 0.0),
-                phase=0.4,
-                collection=rob_coll,
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_BankSweep", rmats, role="sweep", loc=(19.2, 9.2, 0.0), heading=1.2, livery="sage", phase=0.2, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_PoultryCafeCrate", rmats, role="cafe_crate", loc=(-48.0, 11.2, 0.0), heading=0.0,
-                waypoints=[(-48.0, 11.2), (-78.0, 16.5), (-102.0, 21.8)], speed=1.08, livery="ochre", phase=1.1, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_BankCompanion", rmats, role="walk_companion", loc=companion_path_a[0] + (0.0,), heading=0.0,
-                waypoints=companion_path_a, speed=1.02, livery="ochre", phase=0.5, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_CafeServer", rmats, role="serve_table", loc=(-16.5, -13.2, 0.0), heading=-2.2, livery="ochre", phase=0.8, collection=rob_coll
-            )
-        )
-        rob_state.quadrupeds.append(
-            robots.build_quadruped_porter(
-                "QuadPorter_Bank", rmats, waypoints=quad_path_a, speed=1.16, phase=0.7, livery="sage", collection=rob_coll
-            )
-        )
-        robots.build_freight_lift(
-            "FreightLift_Poultry", rmats, loc=(-54.0, 11.4, 0.0), heading=math.radians(14.0), lift_z=0.58, collection=rob_coll
-        )
         pod_lane_a = [(62.0, 0.4), (28.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)]
-        robots.build_guided_lane_strip("GuidedLane_BankPoultry", pod_lane_a, rmats, collection=rob_coll)
-        rob_state.pods.append(
-            robots.build_passenger_pod(
-                "PassengerPod_A0", rmats, waypoints=[(44.0, 1.8), (24.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)],
-                speed=1.65, livery="warm", seed=410, with_passengers=True, with_luggage=False, collection=rob_coll
-            )
-        )
-        rob_state.pods.append(
-            robots.build_passenger_pod(
-                "PassengerPod_A1", rmats, waypoints=[(-4.0, 2.2), (-46.0, 4.8), (-92.0, 15.2), (-124.0, 24.5)],
-                speed=1.62, livery="sage", seed=422, with_passengers=True, with_luggage=True, collection=rob_coll
-            )
-        )
+        rigs = [
+            RigSpec("ConRig_RoyalExchangePediment", rig_loc=(67.6, 22.6, 22.2), normal_xy=(-0.9838, -0.1791),
+                    cable_anchor_z=26.6, cable_spread_x=4.2, mesh_drop=3.8, ground_zone_loc=(62.5, 13.5, 0.0), phase=0.4),
+        ]
+        humanoids = [
+            HumanoidSpec("HumRob_BankSweep", "sweep", (19.2, 9.2, 0.0), 1.2, livery="sage", phase=0.2),
+            HumanoidSpec("HumRob_PoultryCafeCrate", "cafe_crate", (-48.0, 11.2, 0.0), 0.0,
+                         waypoints=[(-48.0, 11.2), (-78.0, 16.5), (-102.0, 21.8)], speed=1.08, livery="ochre", phase=1.1),
+            HumanoidSpec("HumRob_BankCompanion", "walk_companion", companion_path_a[0] + (0.0,), 0.0,
+                         waypoints=companion_path_a, speed=1.02, livery="ochre", phase=0.5),
+            HumanoidSpec("HumRob_CafeServer", "serve_table", (-16.5, -13.2, 0.0), -2.2, livery="ochre", phase=0.8),
+        ]
+        quadrupeds = [QuadrupedSpec("QuadPorter_Bank", quad_path_a, speed=1.16, phase=0.7, livery="sage")]
+        freight_lifts = [("FreightLift_Poultry", (-54.0, 11.4, 0.0), math.radians(14.0), 0.58)]
+        pod_lanes = [("GuidedLane_BankPoultry", pod_lane_a)]
+        pods = [
+            PodSpec("PassengerPod_A0", [(44.0, 1.8), (24.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)],
+                    speed=1.65, livery="warm", seed=410, with_passengers=True, with_luggage=False),
+            PodSpec("PassengerPod_A1", [(-4.0, 2.2), (-46.0, 4.8), (-92.0, 15.2), (-124.0, 24.5)],
+                    speed=1.62, livery="sage", seed=422, with_passengers=True, with_luggage=True),
+        ]
 
     elif clip_u == "B":
         # A4: Busy Cheapside! ~56 diverse 2300 Londoners clustered naturally in the shaded south arcade,
@@ -522,61 +552,27 @@ def build_crowd_and_vehicles(
             (2, [(-402.0, 94.5), (-352.0, 80.5), (-310.0, 69.5), (-268.0, 58.2)], 3.1, "f"),
             (0, [(-336.0, 79.5), (-384.0, 92.5), (-436.0, 106.8)], 3.3, "m"),
         ]
-
-        rob_state.heritage_rigs.append(
-            robots.build_cable_conservation_rig(
-                "ConRig_BowTower", rmats,
-                rig_loc=(-317.61, 66.37, 13.8),
-                normal_xy=(0.2295, 0.9733),
-                cable_anchor_z=20.2,
-                cable_spread_x=3.2,
-                mesh_drop=3.0,
-                ground_zone_loc=(-315.4, 67.4, 0.0),
-                phase=0.8,
-                collection=rob_coll,
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_BowWaterer", rmats, role="water_bed", loc=(-326.2, 71.8, 0.0), heading=0.4, livery="sage", phase=0.5, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_CheapSweep", rmats, role="sweep", loc=(-307.0, 71.5, 0.0), heading=0.8, livery="sage", phase=0.9, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_CheapCafeCrate", rmats, role="cafe_crate", loc=(-314.0, 80.2, 0.0), heading=0.0,
-                waypoints=[(-314.0, 80.2), (-348.0, 89.5), (-384.0, 99.0)], speed=1.10, livery="ochre", phase=1.4, collection=rob_coll
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_BowServer", rmats, role="serve_table", loc=(-332.0, 72.2, 0.0), heading=2.4, livery="ochre", phase=0.3, collection=rob_coll
-            )
-        )
-        rob_state.quadrupeds.append(
-            robots.build_quadruped_porter(
-                "QuadPorter_Cheapside", rmats, waypoints=quad_path_b, speed=1.15, phase=0.3, livery="sage", collection=rob_coll
-            )
-        )
-        robots.build_freight_lift(
-            "FreightLift_Cheapside", rmats, loc=(-316.0, 82.2, 0.0), heading=math.radians(15.0), lift_z=0.58, collection=rob_coll
-        )
         pod_lane_b = [(-310.0, 75.5), (-356.0, 88.2), (-418.0, 105.2)]
-        robots.build_guided_lane_strip("GuidedLane_Cheapside", pod_lane_b, rmats, collection=rob_coll)
-        rob_state.pods.append(
-            robots.build_passenger_pod(
-                "PassengerPod_B0", rmats, waypoints=pod_lane_b, speed=1.65, livery="warm", seed=510, with_passengers=True, with_luggage=False, collection=rob_coll
-            )
-        )
-        rob_state.pods.append(
-            robots.build_passenger_pod(
-                "PassengerPod_B1", rmats, waypoints=[(-406.0, 97.2), (-352.0, 82.2), (-298.0, 67.5)], speed=1.60, livery="sage", seed=524, with_passengers=True, with_luggage=True, collection=rob_coll
-            )
-        )
+        rigs = [
+            RigSpec("ConRig_BowTower", rig_loc=(-317.61, 66.37, 13.8), normal_xy=(0.2295, 0.9733),
+                    cable_anchor_z=20.2, cable_spread_x=3.2, mesh_drop=3.0, ground_zone_loc=(-315.4, 67.4, 0.0), phase=0.8),
+        ]
+        humanoids = [
+            HumanoidSpec("HumRob_BowWaterer", "water_bed", (-326.2, 71.8, 0.0), 0.4, livery="sage", phase=0.5),
+            HumanoidSpec("HumRob_CheapSweep", "sweep", (-307.0, 71.5, 0.0), 0.8, livery="sage", phase=0.9),
+            HumanoidSpec("HumRob_CheapCafeCrate", "cafe_crate", (-314.0, 80.2, 0.0), 0.0,
+                         waypoints=[(-314.0, 80.2), (-348.0, 89.5), (-384.0, 99.0)], speed=1.10, livery="ochre", phase=1.4),
+            HumanoidSpec("HumRob_BowServer", "serve_table", (-332.0, 72.2, 0.0), 2.4, livery="ochre", phase=0.3),
+        ]
+        quadrupeds = [QuadrupedSpec("QuadPorter_Cheapside", quad_path_b, speed=1.15, phase=0.3, livery="sage")]
+        freight_lifts = [("FreightLift_Cheapside", (-316.0, 82.2, 0.0), math.radians(15.0), 0.58)]
+        pod_lanes = [("GuidedLane_Cheapside", pod_lane_b)]
+        pods = [
+            PodSpec("PassengerPod_B0", pod_lane_b, speed=1.65, livery="warm", seed=510, with_passengers=True,
+                    with_luggage=False),
+            PodSpec("PassengerPod_B1", [(-406.0, 97.2), (-352.0, 82.2), (-298.0, 67.5)], speed=1.60, livery="sage",
+                    seed=524, with_passengers=True, with_luggage=True),
+        ]
 
     elif clip_u == "C":
         pair_chyd = [(-618.0, 98.2), (-594.0, 98.5), (-574.0, 98.8)]
@@ -623,84 +619,130 @@ def build_crowd_and_vehicles(
             (2, [(-562.0, 120.8), (-604.0, 117.8), (-656.0, 113.5)], 3.1, "f"),
             (3, [(-652.0, 114.2), (-602.0, 118.5), (-556.0, 121.0)], 3.0, "m"),
         ]
-
-        # A7: VISIBLE Cable Conservation Rig RIGHT ON ST PAUL'S NE DRUM (clearly visible in climax!)
-        rob_state.heritage_rigs.append(
-            robots.build_cable_conservation_rig(
-                "ConRig_StPaulsDrum", rmats,
-                rig_loc=(-633.0, 65.5, 58.6),
-                normal_xy=(0.68, 0.73),
-                cable_anchor_z=68.8,
-                cable_spread_x=4.8,
-                mesh_drop=4.8,
-                ground_zone_loc=(-616.5, 86.2, 0.0),
-                phase=1.1,
-                collection=rob_coll,
-            )
-        )
-        rob_state.humanoids.append(
-            robots.build_humanoid_robot(
-                "HumRob_ChydWaterer", rmats, role="water_bed", loc=(-581.8, 102.6, 0.0), heading=0.25, livery="sage", phase=0.9, collection=rob_coll
-            )
-        )
-        rob_state.quadrupeds.append(
-            robots.build_quadruped_porter(
-                "QuadPorter_NewChange", rmats, waypoints=quad_path_c, speed=1.16, phase=0.5, livery="sage", collection=rob_coll
-            )
-        )
         pod_lane_c = [(-548.0, 95.0), (-554.0, 122.0), (-594.0, 120.8), (-642.0, 117.0)]
-        robots.build_guided_lane_strip("GuidedLane_StPaulsOuter", pod_lane_c, rmats, collection=rob_coll)
-        rob_state.pods.append(
-            robots.build_passenger_pod(
-                "PassengerPod_C0", rmats, waypoints=pod_lane_c, speed=1.62, livery="warm", seed=610, with_passengers=True, with_luggage=False, collection=rob_coll
-            )
-        )
+        rigs = [
+            RigSpec("ConRig_StPaulsDrum", rig_loc=(-633.0, 65.5, 58.6), normal_xy=(0.68, 0.73),
+                    cable_anchor_z=68.8, cable_spread_x=4.8, mesh_drop=4.8, ground_zone_loc=(-616.5, 86.2, 0.0), phase=1.1),
+        ]
+        humanoids = [
+            HumanoidSpec("HumRob_ChydWaterer", "water_bed", (-581.8, 102.6, 0.0), 0.25, livery="sage", phase=0.9),
+        ]
+        quadrupeds = [QuadrupedSpec("QuadPorter_NewChange", quad_path_c, speed=1.16, phase=0.5, livery="sage")]
+        freight_lifts = []
+        pod_lanes = [("GuidedLane_StPaulsOuter", pod_lane_c)]
+        pods = [
+            PodSpec("PassengerPod_C0", pod_lane_c, speed=1.62, livery="warm", seed=610, with_passengers=True,
+                    with_luggage=False),
+        ]
     else:
         raise ValueError(f"Unknown clip '{clip}'")
 
-    seed_off = 0 if clip_u == "A" else (1000 if clip_u == "B" else 2000)
 
-    # B1 FIX: Automatic spatiotemporal camera clearance enforcement (zero pedestrians walk through camera!)
+    # Camera clearance: no pedestrian walks through the camera, and nobody stands on its route
     from .camera import build_walking_trajectory
-    _cam_traj = build_walking_trajectory(clip=clip_u)
-    _t_samples = [0.25 * k for k in range(int(_cam_traj.duration / 0.25) + 1)]
-    _cam_xy = [
-        (float(_cam_traj.pos[min(int(round(ts / _cam_traj.dt)), len(_cam_traj.pos) - 1)][0]),
-         float(_cam_traj.pos[min(int(round(ts / _cam_traj.dt)), len(_cam_traj.pos) - 1)][1]))
-        for ts in _t_samples
+    cam_traj = build_walking_trajectory(clip=clip_u)
+    t_samples = [0.25 * k for k in range(int(cam_traj.duration / 0.25) + 1)]
+    cam_xy = [
+        (float(cam_traj.pos[min(int(round(ts / cam_traj.dt)), len(cam_traj.pos) - 1)][0]),
+         float(cam_traj.pos[min(int(round(ts / cam_traj.dt)), len(cam_traj.pos) - 1)][1]))
+        for ts in t_samples
     ]
-
-    def _eval_path(wps: list[tuple[float, float]], spd: float, t_sec: float) -> tuple[float, float]:
-        slens = [math.hypot(wps[i + 1][0] - wps[i][0], wps[i + 1][1] - wps[i][1]) for i in range(len(wps) - 1)]
-        tot = max(sum(slens), 1e-4)
-        cycle = 2.0 * tot
-        d = (spd * t_sec) % cycle
-        if d > tot:
-            d = cycle - d
-        rem = d
-        for i, sl in enumerate(slens):
-            if rem <= sl or i == len(slens) - 1:
-                f = rem / max(sl, 1e-6)
-                return (wps[i][0] + (wps[i + 1][0] - wps[i][0]) * f, wps[i][1] + (wps[i + 1][1] - wps[i][1]) * f)
-            rem -= sl
-        return wps[0]
 
     def _clear_walker_path(wps: list[tuple[float, float]], spd: float, min_cam_d: float = 2.35) -> list[tuple[float, float]]:
         best_wps = wps
         for lat_try in (0.0, 2.4, -2.4, 3.8, -3.8, 5.2, -5.2):
             cand = _pair_offset(wps, lat_try) if lat_try != 0.0 else wps
             worst = min(
-                math.hypot(_eval_path(cand, spd, ts)[0] - cx, _eval_path(cand, spd, ts)[1] - cy)
-                for ts, (cx, cy) in zip(_t_samples, _cam_xy)
+                math.hypot(_eval_ping_pong(cand, spd, ts)[0] - cx, _eval_ping_pong(cand, spd, ts)[1] - cy)
+                for ts, (cx, cy) in zip(t_samples, cam_xy)
             )
             if worst >= min_cam_d:
                 return cand
             best_wps = cand
         return best_wps
 
-    # 1. Build diverse walking pedestrians (CMU mocap animated, camera-collision-free!)
-    for wi, (wps, spd, sex, age_grp, race, parasol, exo_k, cry) in enumerate(walker_specs):
-        wps_safe = _clear_walker_path(wps, spd)
+    walkers = [(_clear_walker_path(spec[0], spec[1]),) + tuple(spec[1:]) for spec in walker_specs]
+    standing = []
+    for px, py, hdg, sex, age_grp, race in standing_specs:
+        if min(math.hypot(px - cx, py - cy) for cx, cy in cam_xy) < 2.2:
+            py -= 2.5
+        standing.append((px, py, hdg, sex, age_grp, race))
+
+    return StreetPlan(
+        walkers=walkers, seated_indices=chosen_indices, standing=standing, balconies=balcony_specs,
+        parked_bikes=parked_base, moving_bikes=moving_bike_specs, rigs=rigs, humanoids=humanoids,
+        quadrupeds=quadrupeds, freight_lifts=freight_lifts, pod_lanes=pod_lanes, pods=pods,
+    )
+
+
+def build_crowd_and_vehicles(
+    mats: MaterialPalette,
+    seating_spots: list[tuple[float, float, float]],
+    clip: str = "A",
+    walbrook_seating: list[tuple[float, float, float, float]] | None = None,
+) -> tuple[bpy.types.Collection, StreetLife]:
+    """Populate the active clip's streetscape with photorealistic MakeHuman pedestrians
+    (varied ages, ethnicities, builds, close passersby walking in both directions, conversing
+    pairs, parent+child, seated & standing groups, exoskeleton assists), bicycles/cargo bikes,
+    and everyday 2300 robotics & guided autonomous passenger pods."""
+    coll = get_collection("Crowd")
+    rob_coll = get_collection("Robots")
+    clip_u = clip.upper()
+    rng = random.Random(23007 if clip_u == "A" else (23019 if clip_u == "B" else 23029))
+
+    walkers: list[MovingWalker] = []
+    vehicles: list[MovingVehicle] = []
+    idlers: list[IdlePerson] = []
+
+    rmats = robots.build_robot_materials()
+    rob_state = robots.RoboticsState()
+
+    plan = street_plan(clip_u)
+    walker_specs = plan.walkers
+    chosen_indices = plan.seated_indices
+    standing_specs = plan.standing
+    balcony_specs = plan.balconies
+    parked_base = plan.parked_bikes
+    moving_bike_specs = plan.moving_bikes
+
+    for rs in plan.rigs:
+        rob_state.heritage_rigs.append(
+            robots.build_cable_conservation_rig(
+                rs.name, rmats, rig_loc=rs.rig_loc, normal_xy=rs.normal_xy, cable_anchor_z=rs.cable_anchor_z,
+                cable_spread_x=rs.cable_spread_x, mesh_drop=rs.mesh_drop, ground_zone_loc=rs.ground_zone_loc,
+                phase=rs.phase, collection=rob_coll,
+            )
+        )
+    for hs in plan.humanoids:
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                hs.name, rmats, role=hs.role, loc=hs.loc, heading=hs.heading, waypoints=hs.waypoints,
+                speed=hs.speed, livery=hs.livery, phase=hs.phase, collection=rob_coll,
+            )
+        )
+    for qs in plan.quadrupeds:
+        rob_state.quadrupeds.append(
+            robots.build_quadruped_porter(
+                qs.name, rmats, waypoints=qs.waypoints, speed=qs.speed, phase=qs.phase, livery=qs.livery,
+                collection=rob_coll,
+            )
+        )
+    for name, loc, heading, lift_z in plan.freight_lifts:
+        robots.build_freight_lift(name, rmats, loc=loc, heading=heading, lift_z=lift_z, collection=rob_coll)
+    for name, lane in plan.pod_lanes:
+        robots.build_guided_lane_strip(name, lane, rmats, collection=rob_coll)
+    for ps in plan.pods:
+        rob_state.pods.append(
+            robots.build_passenger_pod(
+                ps.name, rmats, waypoints=ps.waypoints, speed=ps.speed, livery=ps.livery, seed=ps.seed,
+                with_passengers=ps.with_passengers, with_luggage=ps.with_luggage, collection=rob_coll,
+            )
+        )
+
+    seed_off = 0 if clip_u == "A" else (1000 if clip_u == "B" else 2000)
+
+    # 1. Build diverse walking pedestrians (CMU mocap animated, paths already clear of the camera)
+    for wi, (wps_safe, spd, sex, age_grp, race, parasol, exo_k, cry) in enumerate(walker_specs):
         h_scale = rng.uniform(0.96, 1.05)
         hum = humans.build_human(
             f"Walker_{wi:02d}",
@@ -753,9 +795,6 @@ def build_crowd_and_vehicles(
 
     # 3. Standing conversing groups/pairs (camera-clearance verified!)
     for sti, (px, py, hdg, sex, age_grp, race) in enumerate(standing_specs):
-        min_d = min(math.hypot(px - cx, py - cy) for cx, cy in _cam_xy)
-        if min_d < 2.2:
-            py -= 2.5
         hum = humans.build_human(
             f"Standing_{sti:02d}",
             seed=700 + seed_off + sti * 19,

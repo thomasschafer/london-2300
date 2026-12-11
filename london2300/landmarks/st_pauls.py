@@ -1011,6 +1011,20 @@ def _build_st_pauls_cross_monument(mats: MaterialPalette, coll: bpy.types.Collec
     link_obj(obj, coll)
 
 
+# Outline of the bound-stone garden walkways inside St Paul's Churchyard (the lawns are cut out of it); the
+# soundtrack also uses it to choose the footstep surface.
+GARDEN_WALK_OUTLINE: tuple[tuple[float, float], ...] = (
+    (-564.0, 114.0),
+    (-550.0, 90.0),
+    (-570.0, 62.0),
+    (-618.0, 68.0),
+    (-662.0, 92.0),
+    (-666.0, 110.0),
+    (-610.0, 115.0),
+    (-568.0, 116.5),
+)
+
+
 def _build_real_churchyard_gardens_and_railings(osm: OsmData, mats: MaterialPalette, coll: bpy.types.Collection) -> None:
     """Build the authentic real-OSM St Paul's Churchyard gardens, curved stone kerbs, flower borders,
     warm bound-stone garden walkways, heritage black wrought-iron perimeter railings (way/1373331437)
@@ -1037,16 +1051,7 @@ def _build_real_churchyard_gardens_and_railings(osm: OsmData, mats: MaterialPale
 
     # 2. Warm buff bound-stone garden walkway surface inside St Paul's Churchyard (distinguishes the
     # intimate churchyard paths from the outer York-stone City pavements!)
-    garden_walk_poly = Polygon([
-        (-564.0, 114.0),
-        (-550.0, 90.0),
-        (-570.0, 62.0),
-        (-618.0, 68.0),
-        (-662.0, 92.0),
-        (-666.0, 110.0),
-        (-610.0, 115.0),
-        (-568.0, 116.5),
-    ])
+    garden_walk_poly = Polygon(GARDEN_WALK_OUTLINE)
     for g in found_lawns:
         garden_walk_poly = garden_walk_poly.difference(g["polygon"].buffer(0.16, join_style=2))
     if garden_walk_poly.geom_type == "Polygon" and not garden_walk_poly.is_empty:

@@ -6,14 +6,18 @@
 #   ./assemble.sh [out-name]          (default: london-2300)
 # Expects full frame sequences in frames/clipA, frames/clipB and frames/clipC (from runpod_render.py).
 #
-# Soundtrack: if audio/<out-name>.wav exists (footsteps, the city, the air traffic; a later round), it is muxed into
-# both files as AAC 48 kHz stereo in the same pass. Without it the files have no audio track.
+# Soundtrack: audio/<out-name>.wav is muxed into both files as AAC 48 kHz stereo in the same pass. For the default
+# name it is (re)generated from the scene by london2300/soundtrack.py if it is missing; for any other name it must
+# already exist, or the files have no audio track.
 set -euo pipefail
 cd "${0:A:h}"
 name=${1:-london-2300}
 mkdir -p renders/final
 
 audio_args=()
+if [[ $name == london-2300 && ! -f audio/$name.wav ]]; then
+  .venv/bin/python -m london2300.soundtrack --out audio/$name.wav
+fi
 if [[ -f audio/$name.wav ]]; then
   audio_args=(--audio "audio/$name.wav")
 else

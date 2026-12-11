@@ -283,15 +283,9 @@ def animate_walbrook(mats: MaterialPalette, t_sec: float) -> None:
         mp.inputs["Location"].default_value = (t_sec * 0.55, t_sec * 0.22, 0.0)
 
 
-def _build_single_offcentre_rill_and_sett_bands(
-    clip: str,
-    walbrook_cutout: Polygon | None,
-    mats: MaterialPalette,
-    coll: bpy.types.Collection,
-) -> None:
-    """A3: Build ONE single flush off-centre granite drainage rill (22 cm wide, zero raised kerbs
-    or bright cheek blocks) plus narrow architectural flush granite-sett bands (never a wide
-    carriageway!) across the continuous level pale-slab civic street."""
+def rill_and_sett_layout(clip: str) -> tuple[list[LineString], list[tuple[float, float, float, float, float]]]:
+    """The clip's drainage rill centrelines and its transverse sett bands (cx, cy, length_across, width, rot_deg).
+    A 0.58 m sett ribbon runs beside each rill, centred 0.44 m to its left."""
     if clip == "A":
         # Single off-centre rill running along the south edge of Bank/Threadneedle -> Poultry
         rill_lines = [
@@ -330,6 +324,20 @@ def _build_single_offcentre_rill_and_sett_bands(
             (-544.0, 121.0, 16.0, 0.92, 82.0),
             (-562.0, 117.5, 14.0, 0.90, 86.0),
         ]
+
+    return rill_lines, band_specs
+
+
+def _build_single_offcentre_rill_and_sett_bands(
+    clip: str,
+    walbrook_cutout: Polygon | None,
+    mats: MaterialPalette,
+    coll: bpy.types.Collection,
+) -> None:
+    """A3: Build ONE single flush off-centre granite drainage rill (22 cm wide, zero raised kerbs
+    or bright cheek blocks) plus narrow architectural flush granite-sett bands (never a wide
+    carriageway!) across the continuous level pale-slab civic street."""
+    rill_lines, band_specs = rill_and_sett_layout(clip)
 
     bm_rill = bmesh.new()
     # Slots: 0 = drainage_stone (flush dished dark granite rill), 1 = bronze_patina (flush slotted drain grates)
