@@ -59,16 +59,18 @@ EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float
         "royal_exchange_detail": (36.0, 18.5, 1.65, 84.0, 11.5),
         "walbrook_detail": (-10.5, 4.4, 1.65, 204.0, -11.5),
         "poultry_canopies": (-50.5, 6.8, 1.65, 286.0, 12.0),
-        "bank_heritage_rig": (26.5, 29.0, 1.65, 48.0, 12.0),
-        "bank_robots_pods": (14.0, 11.5, 1.65, 112.0, -4.0),
-        "plane_tree_sky": (14.2, 16.5, 1.65, 49.0, 28.0),
-        "humanoid_robot_closeup": (22.0, 7.6, 1.38, 300.0, -5.0),
+        "robot_work_closeup": (21.7, 7.6, 1.35, 302.5, -6.0),
+        "conservation_rig_closeup": (61.5, 22.5, 20.2, 79.5, 11.5),
+        "pod_closeup": (19.4, 5.8, 1.48, 118.5, -5.0),
+        "shopfront_closeup": (29.5, 4.5, 1.65, 152.0, 4.0),
     },
     "B": {
         "st_mary_le_bow_detail": (-290.0, 73.0, 1.65, 244.0, 44.0),
+        "shopfront_closeup": (-322.0, 81.5, 1.65, 342.0, 4.0),
     },
     "C": {
         "st_pauls_close": (-596.0, 101.0, 1.65, 224.0, 26.0),
+        "st_pauls_rig_closeup": (-615.0, 84.5, 19.5, 194.0, 18.0),
         "st_pauls_west_front": (-795.0, 35.0, 1.65, 84.0, 18.0),
     },
 }

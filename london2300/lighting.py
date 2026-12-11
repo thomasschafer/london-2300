@@ -127,12 +127,12 @@ def setup_daylight(
     # Exposure calibrated for linear HDR handoff (or AgX preview); postprocess.py handles camera AE & tone curve
     scene.view_settings.exposure = -1.10
 
-    # Consistent hazy June morning aerial perspective across 42 m..2,842 m:
-    # foreground (<42 m) stays crisp; Rank 1 (~750 m) retains ~68% contrast; Rank 2 (~1.35 km) ~42%;
-    # Rank 3 (2.1-2.7 km) softens to ~14-20% contrast, nearly merging into the pale summer sky.
+    # Consistent hazy June morning aerial perspective across 36 m..2,536 m:
+    # foreground (<36 m) stays crisp; Rank 1 (~750 m) sits back at ~50% contrast; Rank 2 (~1.3 km) ~25%;
+    # Rank 3 (2.1-2.7 km) dissolves to ~9-12% contrast, nearly merging into the pale summer sky.
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 42.0
-    world.mist_settings.depth = 2800.0
+    world.mist_settings.start = 36.0
+    world.mist_settings.depth = 2500.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -202,10 +202,9 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(mist_premult.outputs["Value"], mist_geo.inputs[0])
     nt.links.new(safe_a.outputs["Value"], mist_geo.inputs[1])
 
-    # Beer-Lambert optical depth with mild boundary-layer horizon weighting:
-    #   tau = 1.25 * m + 1.90 * m^2  (over mist_start=42 m, mist_depth=2800 m)
-    #   Rank 1 (~750 m) -> ~67% contrast; Rank 2 (~1.35 km) -> ~42%; Rank 3 (2.1-2.7 km) -> ~14-20%,
-    #   nearly merging with the hazy summer sky behind each rank.
+    # Beer-Lambert optical depth with boundary-layer horizon weighting:
+    #   tau = 2.05 * m + 2.20 * m^2  (over mist_start=36 m, mist_depth=2500 m)
+    #   100 m -> ~95% contrast; Rank 1 (~750 m) -> ~50%; Rank 2 (~1.3 km) -> ~25%; Rank 3 (>2.1 km) -> ~9%.
     m_sq = nt.nodes.new("ShaderNodeMath")
     m_sq.operation = "MULTIPLY"
     nt.links.new(mist_geo.outputs["Value"], m_sq.inputs[0])
@@ -213,12 +212,12 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
 
     tau_lin = nt.nodes.new("ShaderNodeMath")
     tau_lin.operation = "MULTIPLY"
-    tau_lin.inputs[1].default_value = 1.25
+    tau_lin.inputs[1].default_value = 2.05
     nt.links.new(mist_geo.outputs["Value"], tau_lin.inputs[0])
 
     tau_quad = nt.nodes.new("ShaderNodeMath")
     tau_quad.operation = "MULTIPLY"
-    tau_quad.inputs[1].default_value = 1.90
+    tau_quad.inputs[1].default_value = 2.20
     nt.links.new(m_sq.outputs["Value"], tau_quad.inputs[0])
 
     tau_sum = nt.nodes.new("ShaderNodeMath")
@@ -241,8 +240,8 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     one_minus_t.inputs[0].default_value = 1.0
     nt.links.new(transmittance.outputs["Value"], one_minus_t.inputs[1])
 
-    # Cap asymptotic haze at 0.92 so the farthest 2.5-3 km horizon spires nearly merge with the sky
-    max_haze = min(0.92, max(0.92, haze_strength))
+    # Cap asymptotic haze at 0.94 so the farthest 2.1-2.7 km horizon ranks dissolve cleanly into the sky
+    max_haze = min(0.94, max(0.94, haze_strength))
     h_geo = nt.nodes.new("ShaderNodeMath")
     h_geo.operation = "MULTIPLY"
     h_geo.use_clamp = True
@@ -269,11 +268,11 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(img_out, geo_atten.inputs["A"])
     nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
 
-    # Inscatter radiance: luminous pale June morning haze blended 68% with local sky Environment
+    # Inscatter radiance: luminous pale June morning haze blended 74% with local sky Environment
     # so farthest ranks merge seamlessly into the actual sky behind them
     haze_sky_blend = nt.nodes.new("ShaderNodeMix")
     haze_sky_blend.data_type = "RGBA"
-    haze_sky_blend.inputs["Factor"].default_value = 0.68
+    haze_sky_blend.inputs["Factor"].default_value = 0.74
     haze_sky_blend.inputs["A"].default_value = (1.06, 1.13, 1.20, 1.0)
     nt.links.new(env_out, haze_sky_blend.inputs["B"])
 

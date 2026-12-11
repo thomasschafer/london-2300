@@ -949,7 +949,7 @@ def _build_west_towers_mesh(mats: MaterialPalette, coll: bpy.types.Collection) -
             height=3.2,
             loc=(wx, wy, 38.0),
             normal_xy=(math.cos(d_ang + rad), math.sin(d_ang + rad)),
-            material=mats.poultry_clock,
+            material=mats.stpauls_clock,
             collection=coll,
         )
     return obj

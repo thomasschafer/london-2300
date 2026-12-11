@@ -813,6 +813,23 @@ def _find_serif_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _find_sans_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = [
+        "/System/Library/Fonts/Supplemental/GillSans.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size=size)
+            except OSError:
+                pass
+    return _find_serif_font(size)
+
+
 def generate_royal_exchange_inscription() -> tuple[str, str]:
     """Generate crisp albedo + bump textures for the Royal Exchange frieze inscription."""
     os.makedirs(GENERATED_TEX_DIR, exist_ok=True)
@@ -883,43 +900,229 @@ def generate_bank_station_sign() -> str:
     return path
 
 
-def generate_clock_face(filename: str, bg_rgb: tuple[int, int, int], ring_rgb: tuple[int, int, int], hand_rgb: tuple[int, int, int]) -> str:
-    """Generate a crisp 10:30 classical/postmodern architectural clock dial texture."""
+def generate_clock_face(
+    filename: str,
+    bg_rgb: tuple[int, int, int],
+    ring_rgb: tuple[int, int, int],
+    hand_rgb: tuple[int, int, int],
+    hour: int = 10,
+    minute: int = 30,
+) -> str:
+    """Generate a high-resolution, 2x-supersampled, legible classical/postmodern architectural
+    clock dial texture with crisp bold Roman numerals and tapered hands set to `hour:minute`."""
     os.makedirs(GENERATED_TEX_DIR, exist_ok=True)
     path = os.path.join(GENERATED_TEX_DIR, filename)
     if os.path.exists(path):
         return path
 
-    sz = 512
+    # Render at 2048x2048 and downsample to 1024x1024 (LANCZOS) so thin serifs never alias or garble
+    sz = 2048
     img = Image.new("RGB", (sz, sz), bg_rgb)
     draw = ImageDraw.Draw(img)
     cx, cy = sz // 2, sz // 2
-    r_outer = 238
-    draw.ellipse((cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer), outline=ring_rgb, width=16)
-    draw.ellipse((cx - 196, cy - 196, cx + 196, cy + 196), outline=ring_rgb, width=4)
 
-    font = _find_serif_font(34)
+    # Outer bezel rings & crisp minute chapter track
+    draw.ellipse((cx - 960, cy - 960, cx + 960, cy + 960), outline=ring_rgb, width=54)
+    draw.ellipse((cx - 860, cy - 860, cx + 860, cy + 860), outline=ring_rgb, width=16)
+    draw.ellipse((cx - 778, cy - 778, cx + 778, cy + 778), outline=ring_rgb, width=10)
+    draw.ellipse((cx - 505, cy - 505, cx + 505, cy + 505), outline=ring_rgb, width=8)
+
+    # 60 crisp minute ticks around chapter ring
+    for m_i in range(60):
+        ang = math.radians(m_i * 6.0 - 90.0)
+        is_hr = (m_i % 5 == 0)
+        r0 = 782 if is_hr else 806
+        r1 = 852
+        w_t = 22 if is_hr else 8
+        draw.line(
+            [(cx + int(r0 * math.cos(ang)), cy + int(r0 * math.sin(ang))),
+             (cx + int(r1 * math.cos(ang)), cy + int(r1 * math.sin(ang)))],
+            fill=ring_rgb,
+            width=w_t,
+        )
+
+    # Bold high-contrast Roman numerals (watchmaker's IIII for classic London dials) centered accurately
+    font_big = _find_serif_font(156)
+    font_med = _find_serif_font(134)
     numerals = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
     for i, num in enumerate(numerals):
-        ang = math.radians(i * 30 - 90)
-        rx = cx + int(162 * math.cos(ang))
-        ry = cy + int(162 * math.sin(ang))
-        bb = draw.textbbox((0, 0), num, font=font)
-        draw.text((rx - (bb[2] - bb[0]) // 2, ry - (bb[3] - bb[1]) // 2), num, fill=ring_rgb, font=font)
-        # Minute tick
-        x0, y0 = cx + int(202 * math.cos(ang)), cy + int(202 * math.sin(ang))
-        x1, y1 = cx + int(222 * math.cos(ang)), cy + int(222 * math.sin(ang))
-        draw.line([(x0, y0), (x1, y1)], fill=ring_rgb, width=5)
+        ang = math.radians(i * 30.0 - 90.0)
+        r_num = 640
+        rx = cx + int(r_num * math.cos(ang))
+        ry = cy + int(r_num * math.sin(ang))
+        fnt = font_med if len(num) >= 3 else font_big
+        bb = draw.textbbox((0, 0), num, font=fnt)
+        tw = bb[2] - bb[0]
+        th = bb[3] - bb[1]
+        draw.text((rx - tw // 2 - bb[0], ry - th // 2 - bb[1]), num, fill=ring_rgb, font=fnt)
 
-    # Hands set to ~10:30 AM (June morning!)
-    hour_ang = math.radians((10.5 / 12.0) * 360.0 - 90.0)
-    min_ang = math.radians((30.0 / 60.0) * 360.0 - 90.0)
-    draw.line([(cx, cy), (cx + int(108 * math.cos(hour_ang)), cy + int(108 * math.sin(hour_ang)))], fill=hand_rgb, width=14)
-    draw.line([(cx, cy), (cx + int(158 * math.cos(min_ang)), cy + int(158 * math.sin(min_ang)))], fill=hand_rgb, width=9)
-    draw.ellipse((cx - 14, cy - 14, cx + 14, cy + 14), fill=hand_rgb)
+    def _draw_tapered_hand(ang_rad: float, length: float, tail: float, w_base: float, w_tip: float) -> None:
+        ca, sa = math.cos(ang_rad), math.sin(ang_rad)
+        px, py = -sa, ca
+        pts = [
+            (cx - tail * ca - w_base * 0.65 * px, cy - tail * sa - w_base * 0.65 * py),
+            (cx - tail * ca + w_base * 0.65 * px, cy - tail * sa + w_base * 0.65 * py),
+            (cx + length * 0.80 * ca + w_tip * 1.45 * px, cy + length * 0.80 * sa + w_tip * 1.45 * py),
+            (cx + length * ca, cy + length * sa),
+            (cx + length * 0.80 * ca - w_tip * 1.45 * px, cy + length * 0.80 * sa - w_tip * 1.45 * py),
+        ]
+        draw.polygon(pts, fill=hand_rgb)
 
+    hr_frac = ((hour % 12) + minute / 60.0) / 12.0
+    min_frac = (minute % 60) / 60.0
+    hour_ang = math.radians(hr_frac * 360.0 - 90.0)
+    min_ang = math.radians(min_frac * 360.0 - 90.0)
+
+    _draw_tapered_hand(hour_ang, length=460.0, tail=105.0, w_base=34.0, w_tip=18.0)
+    _draw_tapered_hand(min_ang, length=670.0, tail=135.0, w_base=24.0, w_tip=12.0)
+    draw.ellipse((cx - 56, cy - 56, cx + 56, cy + 56), fill=hand_rgb)
+    draw.ellipse((cx - 24, cy - 24, cx + 24, cy + 24), fill=bg_rgb)
+
+    img = img.resize((1024, 1024), Image.Resampling.LANCZOS)
     img.save(path)
     return path
+
+
+def generate_sign_panel(
+    filename: str,
+    lines: list[str],
+    style: str = "carved_stone",
+    bg_rgb: tuple[int, int, int] | None = None,
+    fg_rgb: tuple[int, int, int] | None = None,
+    width: int = 1024,
+    height: int = 256,
+) -> tuple[str, str]:
+    """Generate a crisp 2x-supersampled architectural signage texture (color + subtle bump)
+    in mature 2300 materials: carved_stone, brass_inlaid, painted_wood, or programmable_glass."""
+    os.makedirs(GENERATED_TEX_DIR, exist_ok=True)
+    col_path = os.path.join(GENERATED_TEX_DIR, filename)
+    bump_path = os.path.join(GENERATED_TEX_DIR, filename.replace(".png", "_bump.png"))
+    if os.path.exists(col_path) and os.path.exists(bump_path):
+        return col_path, bump_path
+
+    w2, h2 = width * 2, height * 2
+    defaults = {
+        "carved_stone": ((214, 206, 190), (84, 78, 69), (168, 160, 146)),
+        "brass_inlaid": ((44, 46, 48), (206, 180, 122), (144, 124, 84)),
+        "painted_wood": ((52, 66, 56), (228, 222, 206), (168, 162, 146)),
+        "programmable_glass": ((24, 28, 32), (196, 188, 168), (82, 92, 98)),
+    }
+    d_bg, d_fg, d_border = defaults.get(style, defaults["carved_stone"])
+    bg = bg_rgb or d_bg
+    fg = fg_rgb or d_fg
+
+    col = Image.new("RGB", (w2, h2), bg)
+    bump = Image.new("L", (w2, h2), 180 if style == "carved_stone" else 128)
+    dc = ImageDraw.Draw(col)
+    db = ImageDraw.Draw(bump)
+
+    # Subtle architectural border rule
+    pad = max(14, h2 // 18)
+    if style == "programmable_glass":
+        dc.rectangle((pad, pad, w2 - pad, h2 - pad), outline=d_border, width=4)
+        # Thin divider rule beneath header line
+        if len(lines) >= 2:
+            div_y = int(h2 * 0.30)
+            dc.line([(pad * 2, div_y), (w2 - pad * 2, div_y)], fill=d_border, width=3)
+    else:
+        dc.rectangle((pad, pad, w2 - pad, h2 - pad), outline=d_border, width=6)
+        db.rectangle((pad, pad, w2 - pad, h2 - pad), outline=90 if style == "carved_stone" else 175, width=6)
+
+    n_lines = max(1, len(lines))
+    for idx, txt in enumerate(lines):
+        if style == "programmable_glass":
+            f_sz = int(h2 * (0.135 if idx == 0 else 0.115))
+            fnt = _find_sans_font(f_sz)
+            bb = dc.textbbox((0, 0), txt, font=fnt)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            tx = pad * 2 + 12 - bb[0]
+            slot_h = (h2 - pad * 3) / float(n_lines)
+            ty = int(pad * 1.5 + (idx + 0.5) * slot_h - th * 0.5 - bb[1])
+            line_col = fg if idx == 0 else (168, 164, 152)
+            dc.text((tx, ty), txt, fill=line_col, font=fnt)
+        else:
+            base_frac = 0.42 if n_lines == 1 else (0.31 if idx == 0 else 0.19)
+            f_sz = int(h2 * base_frac)
+            fnt = _find_serif_font(f_sz) if style in ("carved_stone", "brass_inlaid") else _find_sans_font(f_sz)
+            # Shrink font cleanly if line exceeds 86% of panel width
+            while f_sz > 24:
+                bb = dc.textbbox((0, 0), txt, font=fnt)
+                if (bb[2] - bb[0]) <= w2 * 0.86:
+                    break
+                f_sz = int(f_sz * 0.88)
+                fnt = _find_serif_font(f_sz) if style in ("carved_stone", "brass_inlaid") else _find_sans_font(f_sz)
+            bb = dc.textbbox((0, 0), txt, font=fnt)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            tx = (w2 - tw) // 2 - bb[0]
+            if n_lines == 1:
+                ty = (h2 - th) // 2 - bb[1]
+            else:
+                cy_frac = 0.36 if idx == 0 else 0.72
+                ty = int(h2 * cy_frac - th * 0.5 - bb[1])
+            if style == "carved_stone":
+                dc.text((tx + 4, ty + 4), txt, fill=(64, 58, 50), font=fnt)
+                dc.text((tx, ty), txt, fill=fg, font=fnt)
+                db.text((tx, ty), txt, fill=32, font=fnt)
+            elif style == "brass_inlaid":
+                dc.text((tx, ty), txt, fill=fg, font=fnt)
+                db.text((tx, ty), txt, fill=228, font=fnt)
+            else:
+                dc.text((tx, ty), txt, fill=fg, font=fnt)
+                db.text((tx, ty), txt, fill=148, font=fnt)
+
+    col = col.resize((width, height), Image.Resampling.LANCZOS)
+    bump = bump.resize((width, height), Image.Resampling.LANCZOS)
+    col.save(col_path)
+    bump.save(bump_path)
+    return col_path, bump_path
+
+
+def make_sign_panel_mat(
+    name: str,
+    filename: str,
+    lines: list[str],
+    style: str = "carved_stone",
+    bg_rgb: tuple[int, int, int] | None = None,
+    fg_rgb: tuple[int, int, int] | None = None,
+    width: int = 1024,
+    height: int = 256,
+) -> bpy.types.Material:
+    """Build a physically grounded 2300 signage material (carved stone, brass inlaid, painted wood,
+    or low-contrast matte programmable-glass civic panel)."""
+    col_path, bump_path = generate_sign_panel(filename, lines, style=style, bg_rgb=bg_rgb, fg_rgb=fg_rgb, width=width, height=height)
+    m, nt, bsdf = _new_principled(name)
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+
+    t_col = nt.nodes.new("ShaderNodeTexImage")
+    t_col.image = bpy.data.images.load(col_path, check_existing=True)
+    t_col.image.colorspace_settings.name = "sRGB"
+    t_col.extension = "CLIP"
+    nt.links.new(tc.outputs["UV"], t_col.inputs["Vector"])
+    nt.links.new(t_col.outputs["Color"], bsdf.inputs["Base Color"])
+
+    if style == "programmable_glass":
+        bsdf.inputs["Roughness"].default_value = 0.24
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 0.65
+            bsdf.inputs["Coat Roughness"].default_value = 0.08
+        if "Emission Color" in bsdf.inputs:
+            nt.links.new(t_col.outputs["Color"], bsdf.inputs["Emission Color"])
+            bsdf.inputs["Emission Strength"].default_value = 0.35
+    else:
+        t_bmp = nt.nodes.new("ShaderNodeTexImage")
+        t_bmp.image = bpy.data.images.load(bump_path, check_existing=True)
+        t_bmp.image.colorspace_settings.name = "Non-Color"
+        t_bmp.extension = "CLIP"
+        nt.links.new(tc.outputs["UV"], t_bmp.inputs["Vector"])
+
+        bsdf.inputs["Roughness"].default_value = 0.78 if style == "carved_stone" else (0.36 if style == "brass_inlaid" else 0.64)
+        bsdf.inputs["Metallic"].default_value = 0.42 if style == "brass_inlaid" else 0.0
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.38 if style == "carved_stone" else 0.22
+        bump.inputs["Distance"].default_value = 0.02
+        nt.links.new(t_bmp.outputs["Color"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
 
 
 def make_frieze_inscription_mat() -> bpy.types.Material:
@@ -968,8 +1171,16 @@ def make_frieze_inscription_mat() -> bpy.types.Material:
     return m
 
 
-def make_clock_mat(name: str, filename: str, bg_rgb, ring_rgb, hand_rgb) -> bpy.types.Material:
-    path = generate_clock_face(filename, bg_rgb, ring_rgb, hand_rgb)
+def make_clock_mat(
+    name: str,
+    filename: str,
+    bg_rgb,
+    ring_rgb,
+    hand_rgb,
+    hour: int = 10,
+    minute: int = 30,
+) -> bpy.types.Material:
+    path = generate_clock_face(filename, bg_rgb, ring_rgb, hand_rgb, hour=hour, minute=minute)
     m, nt, bsdf = _new_principled(name)
     tc = nt.nodes.new("ShaderNodeTexCoord")
     tex = nt.nodes.new("ShaderNodeTexImage")
@@ -977,7 +1188,7 @@ def make_clock_mat(name: str, filename: str, bg_rgb, ring_rgb, hand_rgb) -> bpy.
     tex.image.colorspace_settings.name = "sRGB"
     nt.links.new(tc.outputs["UV"], tex.inputs["Vector"])
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Roughness"].default_value = 0.35
+    bsdf.inputs["Roughness"].default_value = 0.32
     return m
 
 
@@ -1671,6 +1882,148 @@ def make_distant_facade_material(
     return m
 
 
+def make_rammed_earth_mat(name: str = "rammed_earth_2300") -> bpy.types.Material:
+    """Compacted layered warm-limestone & ochre rammed-earth ground-storey walls for 2300 infill."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = "BANDS"
+    wave.bands_direction = "Z"
+    wave.inputs["Scale"].default_value = 1.65
+    wave.inputs["Distortion"].default_value = 4.2
+    wave.inputs["Detail"].default_value = 6.0
+    wave.inputs["Detail Scale"].default_value = 2.2
+    nt.links.new(pos, wave.inputs["Vector"])
+
+    grit = nt.nodes.new("ShaderNodeTexNoise")
+    grit.inputs["Scale"].default_value = 18.0
+    grit.inputs["Detail"].default_value = 8.0
+    grit.inputs["Roughness"].default_value = 0.75
+    nt.links.new(pos, grit.inputs["Vector"])
+
+    col = nt.nodes.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    col.inputs["A"].default_value = (0.48, 0.39, 0.29, 1.0)
+    col.inputs["B"].default_value = (0.61, 0.53, 0.42, 1.0)
+    nt.links.new(wave.outputs["Fac"], col.inputs["Factor"])
+
+    r_val = nt.nodes.new("ShaderNodeValue")
+    r_val.outputs[0].default_value = 0.88
+
+    col_w, rough_w = _add_world_weathering_chain(
+        nt, col.outputs["Result"],
+        r_val.outputs[0],
+        ao_soot_strength=0.32,
+        bleach_rgb=(0.68, 0.62, 0.52),
+        bleach_strength=0.14,
+        base_grime_height=1.15,
+        base_grime_strength=0.38,
+        streak_strength=0.22,
+    )
+    nt.links.new(col_w, bsdf.inputs["Base Color"])
+    nt.links.new(rough_w, bsdf.inputs["Roughness"])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.45
+    bump.inputs["Distance"].default_value = 0.025
+    nt.links.new(grit.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_timber_shutter_mat(name: str = "timber_shutter_2300", rgb: tuple[float, float, float] = (0.38, 0.27, 0.17)) -> bpy.types.Material:
+    """Horizontal louvered external timber/ceramic sun shutters for 2300 mid-rise facades."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    louvre = nt.nodes.new("ShaderNodeTexWave")
+    louvre.wave_type = "BANDS"
+    louvre.bands_direction = "Z"
+    louvre.inputs["Scale"].default_value = 14.0
+    louvre.inputs["Distortion"].default_value = 0.25
+    nt.links.new(pos, louvre.inputs["Vector"])
+
+    col = nt.nodes.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    col.inputs["A"].default_value = (*(c * 0.42 for c in rgb), 1.0)
+    col.inputs["B"].default_value = (*rgb, 1.0)
+    nt.links.new(louvre.outputs["Fac"], col.inputs["Factor"])
+    nt.links.new(col.outputs["Result"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.72
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.65
+    bump.inputs["Distance"].default_value = 0.03
+    nt.links.new(louvre.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_robot_fabric_mat(
+    name: str,
+    base_rgb: tuple[float, float, float],
+    wear_rgb: tuple[float, float, float],
+) -> bpy.types.Material:
+    """Knitted/woven technical fabric cover for 2300 service robots with real weave grain,
+    cloth sheen, and subtle wear/wash marks from daily urban use."""
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    weave = nt.nodes.new("ShaderNodeTexNoise")
+    weave.inputs["Scale"].default_value = 85.0
+    weave.inputs["Detail"].default_value = 6.0
+    weave.inputs["Roughness"].default_value = 0.75
+    nt.links.new(pos, weave.inputs["Vector"])
+
+    wear = nt.nodes.new("ShaderNodeTexNoise")
+    wear.inputs["Scale"].default_value = 5.5
+    wear.inputs["Detail"].default_value = 5.0
+    wear.inputs["Roughness"].default_value = 0.65
+    nt.links.new(pos, wear.inputs["Vector"])
+
+    wear_fac = nt.nodes.new("ShaderNodeMapRange")
+    wear_fac.clamp = True
+    wear_fac.inputs["From Min"].default_value = 0.44
+    wear_fac.inputs["From Max"].default_value = 0.68
+    wear_fac.inputs["To Min"].default_value = 0.0
+    wear_fac.inputs["To Max"].default_value = 0.55
+    nt.links.new(wear.outputs["Fac"], wear_fac.inputs["Value"])
+
+    col = nt.nodes.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    col.inputs["A"].default_value = (*base_rgb, 1.0)
+    col.inputs["B"].default_value = (*wear_rgb, 1.0)
+    nt.links.new(wear_fac.outputs["Result"], col.inputs["Factor"])
+    nt.links.new(col.outputs["Result"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Roughness"].default_value = 0.86
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = 0.62
+        bsdf.inputs["Sheen Roughness"].default_value = 0.55
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.28
+    bump.inputs["Distance"].default_value = 0.004
+    nt.links.new(weave.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_conservation_mesh_mat(name: str = "conservation_mesh_2300") -> bpy.types.Material:
+    """Translucent woven architectural heritage conservation scrim draped below spider rigs."""
+    m, nt, bsdf = _new_principled(name)
+    bsdf.inputs["Base Color"].default_value = (0.76, 0.74, 0.69, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.84
+    bsdf.inputs["Alpha"].default_value = 0.36
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = 0.35
+    return m
+
+
 def make_simple_mat(name: str, rgb: tuple[float, float, float], rough: float = 0.65, metal: float = 0.0) -> bpy.types.Material:
     m, _, bsdf = _new_principled(name)
     bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
@@ -1692,7 +2045,22 @@ class MaterialPalette:
     royal_exchange_inscription: bpy.types.Material
     poultry_clock: bpy.types.Material
     royal_exchange_clock: bpy.types.Material
+    bow_clock: bpy.types.Material
+    stpauls_clock: bpy.types.Material
     bank_station_sign: bpy.types.Material
+    rammed_earth: bpy.types.Material
+    engineered_timber: bpy.types.Material
+    timber_shutter: bpy.types.Material
+    laundry_linens: list[bpy.types.Material]
+    shop_signs: dict[str, bpy.types.Material]
+    wayfinding_inlay: bpy.types.Material
+    robot_fabric_sage: bpy.types.Material
+    robot_fabric_oat: bpy.types.Material
+    robot_fabric_slate: bpy.types.Material
+    robot_fabric_apron: bpy.types.Material
+    robot_light_strip: bpy.types.Material
+    conservation_mesh: bpy.types.Material
+    portland_fresh_cut: bpy.types.Material
     poultry_striped: bpy.types.Material
     poultry_trim: bpy.types.Material
     york_stone: bpy.types.Material
@@ -4067,19 +4435,136 @@ def build_materials() -> MaterialPalette:
 
     royal_exchange_inscription = make_frieze_inscription_mat()
     bank_station_sign = make_bank_station_sign_mat()
+    # Distinct crisp 2x-supersampled clocks (~10:30 am with natural 1-3 min landmark variation!)
     poultry_clock = make_clock_mat(
         "no1_poultry_clock",
-        "no1_poultry_clock.png",
+        "no1_poultry_clock_v2.png",
         bg_rgb=(36, 36, 38),
-        ring_rgb=(218, 196, 146),
-        hand_rgb=(235, 215, 165),
+        ring_rgb=(224, 200, 144),
+        hand_rgb=(238, 218, 166),
+        hour=10,
+        minute=28,
     )
     royal_exchange_clock = make_clock_mat(
         "royal_exchange_clock",
-        "royal_exchange_clock.png",
-        bg_rgb=(225, 218, 204),
-        ring_rgb=(34, 34, 36),
-        hand_rgb=(28, 28, 30),
+        "royal_exchange_clock_v2.png",
+        bg_rgb=(228, 221, 206),
+        ring_rgb=(34, 33, 32),
+        hand_rgb=(24, 24, 26),
+        hour=10,
+        minute=27,
+    )
+    bow_clock = make_clock_mat(
+        "bow_clock",
+        "bow_clock_v2.png",
+        bg_rgb=(28, 30, 34),
+        ring_rgb=(232, 202, 128),
+        hand_rgb=(244, 216, 142),
+        hour=10,
+        minute=31,
+    )
+    stpauls_clock = make_clock_mat(
+        "stpauls_clock",
+        "stpauls_clock_v2.png",
+        bg_rgb=(26, 28, 30),
+        ring_rgb=(234, 206, 132),
+        hand_rgb=(244, 218, 148),
+        hour=10,
+        minute=33,
+    )
+
+    # A3 2300 mid-rise infill materials: rammed earth, engineered CLT timber, louvered shutters, drying linens
+    rammed_earth = make_rammed_earth_mat("rammed_earth_2300")
+    engineered_timber = make_pbr_weathered_material(
+        "engineered_timber_2300",
+        "brown_planks_03",
+        scale=0.52,
+        tint=(0.82, 0.68, 0.50),
+        rough_mult=0.92,
+        normal_strength=0.55,
+        ao_soot_strength=0.24,
+        bleach_rgb=(0.72, 0.64, 0.54),
+        bleach_strength=0.22,
+        base_grime_height=0.8,
+        base_grime_strength=0.18,
+        streak_strength=0.18,
+    )
+    timber_shutter = make_timber_shutter_mat("timber_shutter_2300", (0.40, 0.29, 0.19))
+    laundry_linens = [
+        make_robot_fabric_mat("laundry_linen_oat", (0.76, 0.72, 0.64), (0.68, 0.64, 0.56)),
+        make_robot_fabric_mat("laundry_linen_sage", (0.48, 0.54, 0.46), (0.40, 0.46, 0.39)),
+        make_robot_fabric_mat("laundry_linen_clay", (0.62, 0.44, 0.34), (0.54, 0.38, 0.30)),
+    ]
+
+    # A6 Quiet 2300 signage (carved stone, inlaid brass, painted wood, calm matte programmable-glass panels)
+    shop_signs = {
+        "bank_museum": make_sign_panel_mat(
+            "sign_bank_museum", "sign_bank_museum_2300.png",
+            ["BANK OF ENGLAND MUSEUM", "FREE ENTRY  ·  COURTYARD OPEN"],
+            style="brass_inlaid", width=1024, height=256,
+        ),
+        "cool_refuge": make_sign_panel_mat(
+            "sign_cool_refuge", "sign_cool_refuge_2300.png",
+            ["PUBLIC COOL REFUGE", "BATHHOUSE & DRINKING WATER"],
+            style="carved_stone", width=1024, height=256,
+        ),
+        "repair_workshop": make_sign_panel_mat(
+            "sign_repair_workshop", "sign_repair_workshop_2300.png",
+            ["REPAIR & REMAKE", "TEXTILES · OPTICS · HARDWARE"],
+            style="brass_inlaid", bg_rgb=(48, 44, 40), width=1024, height=256,
+        ),
+        "tea_room": make_sign_panel_mat(
+            "sign_tea_room", "sign_tea_room_2300_v2.png",
+            ["CITY TEA ROOM", "BAKERY & SHADE GARDEN"],
+            style="painted_wood", bg_rgb=(46, 62, 52), width=1024, height=256,
+        ),
+        "grocer": make_sign_panel_mat(
+            "sign_grocer", "sign_grocer_2300.png",
+            ["CHEAPSIDE GROCER", "VERTICAL FARM PRODUCE"],
+            style="painted_wood", bg_rgb=(78, 52, 38), width=1024, height=256,
+        ),
+        "clinic": make_sign_panel_mat(
+            "sign_clinic", "sign_clinic_2300.png",
+            ["CITY NEIGHBOURHOOD CLINIC", "OPEN ACCESS · GROUND FLOOR"],
+            style="carved_stone", width=1024, height=256,
+        ),
+        "prog_glass_bank": make_sign_panel_mat(
+            "sign_prog_glass_bank", "sign_prog_glass_bank_2300.png",
+            ["CITY OF LONDON · BANK", "10:28   29°C   CANOPIES ACTIVE", "ST PAUL'S 6 MIN  ·  POD LANE 8 KM/H", "WALBROOK COOLING CHANNEL OPEN"],
+            style="programmable_glass", width=768, height=512,
+        ),
+        "prog_glass_cheapside": make_sign_panel_mat(
+            "sign_prog_glass_cheapside", "sign_prog_glass_cheapside_2300.png",
+            ["CHEAPSIDE · BOW WARD", "10:31   29°C   MISTING ACTIVE", "COOL REFUGE 40 M  ·  REPAIR COURT", "ST PAUL'S CHURCHYARD 3 MIN WEST"],
+            style="programmable_glass", width=768, height=512,
+        ),
+        "prog_glass_stpauls": make_sign_panel_mat(
+            "sign_prog_glass_stpauls", "sign_prog_glass_stpauls_2300.png",
+            ["ST PAUL'S PRECINCT", "10:33   28°C   CONSERVATION WORKS", "NORTH MEADOW OPEN · WATER FOUNTAIN", "SHADE REFUGE · PATERNOSTER WALK"],
+            style="programmable_glass", width=768, height=512,
+        ),
+    }
+    wayfinding_inlay = make_emissive_nav_mat("wayfinding_inlay_2300", (0.86, 0.74, 0.50), strength=0.38)
+
+    # A8/A9/A10 mature-industry robot knitted covers, calm light-strip face, conservation scrim & fresh stone
+    robot_fabric_sage = make_robot_fabric_mat("robot_fabric_sage", (0.28, 0.34, 0.29), (0.36, 0.40, 0.35))
+    robot_fabric_oat = make_robot_fabric_mat("robot_fabric_oat", (0.58, 0.54, 0.47), (0.48, 0.44, 0.38))
+    robot_fabric_slate = make_robot_fabric_mat("robot_fabric_slate", (0.24, 0.27, 0.30), (0.32, 0.34, 0.36))
+    robot_fabric_apron = make_robot_fabric_mat("robot_fabric_apron", (0.44, 0.32, 0.22), (0.52, 0.40, 0.30))
+    robot_light_strip = make_emissive_nav_mat("robot_light_strip", (0.98, 0.90, 0.72), strength=1.8)
+    conservation_mesh = make_conservation_mesh_mat("conservation_mesh_2300")
+    portland_fresh_cut = make_pbr_weathered_material(
+        "portland_fresh_cut",
+        "concrete_wall_006",
+        scale=0.9,
+        tint=(0.94, 0.91, 0.85),
+        rough_mult=0.92,
+        normal_strength=0.40,
+        ao_soot_strength=0.06,
+        bleach_rgb=None,
+        base_grime_height=0.0,
+        base_grime_strength=0.0,
+        streak_strength=0.0,
     )
 
     return MaterialPalette(
@@ -4094,7 +4579,22 @@ def build_materials() -> MaterialPalette:
         royal_exchange_inscription=royal_exchange_inscription,
         poultry_clock=poultry_clock,
         royal_exchange_clock=royal_exchange_clock,
+        bow_clock=bow_clock,
+        stpauls_clock=stpauls_clock,
         bank_station_sign=bank_station_sign,
+        rammed_earth=rammed_earth,
+        engineered_timber=engineered_timber,
+        timber_shutter=timber_shutter,
+        laundry_linens=laundry_linens,
+        shop_signs=shop_signs,
+        wayfinding_inlay=wayfinding_inlay,
+        robot_fabric_sage=robot_fabric_sage,
+        robot_fabric_oat=robot_fabric_oat,
+        robot_fabric_slate=robot_fabric_slate,
+        robot_fabric_apron=robot_fabric_apron,
+        robot_light_strip=robot_light_strip,
+        conservation_mesh=conservation_mesh,
+        portland_fresh_cut=portland_fresh_cut,
         poultry_striped=poultry_striped,
         poultry_trim=poultry_trim,
         york_stone=york_stone,

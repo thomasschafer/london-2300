@@ -19,6 +19,7 @@ from ..scene_utils import (
     add_cylinder,
     add_entablature,
     add_pediment,
+    add_uv_quad,
     extrude_polygon,
     get_collection,
 )
@@ -228,6 +229,35 @@ def build_bank_of_england(osm: OsmData, mats: MaterialPalette) -> tuple[set[int]
     # Monumental bronze-gated central entrance doorway with moulded architrave
     add_box("BoE_MainDoorFrame", (4.8, 0.65, 7.6), (portico_cx - nx * 0.15, portico_cy - ny * 0.15, 3.8), mats.portland_clean, rot_z=rot_z, collection=coll)
     add_box("BoE_MainDoorway", (3.6, 0.75, 6.6), (portico_cx - nx * 0.12, portico_cy - ny * 0.12, 3.3), mats.bronze_patina, rot_z=rot_z, collection=coll)
+
+    # A6: Quiet heritage signage showing the Bank of England is now a public museum (respecting Soane's facade):
+    # (1) Understated inlaid-bronze fascia tablet over the central entrance doorway
+    add_box("BoE_MuseumPlaqueBack", (4.2, 0.16, 1.12), (portico_cx + nx * 0.28, portico_cy + ny * 0.28, 7.95), mats.bronze_patina, rot_z=rot_z, collection=coll)
+    add_uv_quad(
+        "BoE_MuseumPlaque",
+        width=4.0,
+        height=1.0,
+        loc=(portico_cx + nx * 0.38, portico_cy + ny * 0.38, 7.95),
+        normal_xy=(nx, ny),
+        material=mats.shop_signs["bank_museum"],
+        collection=coll,
+    )
+    # (2) Low architectural stone-and-bronze museum entrance plinth beside the west wing facing Bank junction
+    # (clearly legible as the walker crosses Bank toward Poultry!)
+    plinth_s = 20.5
+    plx = p_sw[0] + tx * plinth_s + nx * 2.15
+    ply = p_sw[1] + ty * plinth_s + ny * 2.15
+    add_box("BoE_MuseumSteleBase", (3.35, 0.42, 1.55), (plx, ply, 0.775), mats.portland_clean, rot_z=rot_z, collection=coll)
+    add_box("BoE_MuseumSteleFrame", (3.18, 0.46, 0.88), (plx, ply, 1.12), mats.bronze_patina, rot_z=rot_z, collection=coll)
+    add_uv_quad(
+        "BoE_MuseumSteleSign",
+        width=3.04,
+        height=0.76,
+        loc=(plx + nx * 0.25, ply + ny * 0.25, 1.12),
+        normal_xy=(nx, ny),
+        material=mats.shop_signs["bank_museum"],
+        collection=coll,
+    )
     # Dentilled central entablature + stepped triumphal attic parapet
     add_entablature("BoE_CentralEntab", 23.6, 3.3, 2.3, (portico_cx, portico_cy, 11.5), rot_z, mats.portland_clean, collection=coll, dentils=True)
     add_box("BoE_CentralAttic", (22.4, 2.5, 2.2), (portico_cx, portico_cy, 14.9), mats.portland_weathered, rot_z=rot_z, collection=coll)

@@ -21,6 +21,7 @@ from .scene_utils import reset_scene
 from .street_furniture import build_street_furniture
 from .streets import build_streets
 from .vertical_city import VerticalCityState, build_vertical_city
+from .wildlife import WildlifeState, build_wildlife
 
 
 @dataclass
@@ -33,6 +34,7 @@ class SceneState:
     street_life: StreetLife
     vertical_city: VerticalCityState | None = None
     air_traffic: AirTrafficState | None = None
+    wildlife: WildlifeState | None = None
     clip: str = DEFAULT_CLIP
 
 
@@ -80,6 +82,7 @@ def build_scene(
         mats, seating_spots=seating_spots, walbrook_seating=walbrook_seating, clip=clip_u,
     )
     air_traffic = build_air_traffic(mats, vertical_city, clip=clip_u)
+    wildlife = build_wildlife(clip=clip_u)
 
     cam_obj = create_walking_camera(scene)
     traj = build_walking_trajectory(duration=duration, clip=clip_u)
@@ -96,5 +99,6 @@ def build_scene(
         street_life=street_life,
         vertical_city=vertical_city,
         air_traffic=air_traffic,
+        wildlife=wildlife,
         clip=clip_u,
     )

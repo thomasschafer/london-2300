@@ -480,7 +480,7 @@ def build_st_mary_le_bow(osm: OsmData, mats: MaterialPalette) -> tuple[set[int],
             height=1.82,
             loc=(wx, wy, wz),
             normal_xy=(side * cr, side * sr),
-            material=mats.poultry_clock,
+            material=mats.bow_clock,
             collection=coll,
         )
 

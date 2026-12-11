@@ -70,7 +70,7 @@ class TowerSpec:
     base_r: float       # base circumscribed radius (so overall base width ~ 1.7-2.0 * base_r -> 75-120 m)
     height: float
     rot_deg: float
-    archetype: str      # "tripod_megaframe" | "buttress_diagrid" | "timber_twin_portal"
+    archetype: str      # "tripod_megaframe" | "buttress_diagrid" | "timber_twin_portal" | "broad_buttress_crown" | "stepped_arch_monolith"
     skin_variant: int
     has_port: bool = False
     port_z: float = 280.0
@@ -911,6 +911,271 @@ def _build_timber_twin_portal_tower(
     return obj
 
 
+def _build_broad_buttress_crown_tower(
+    spec: TowerSpec,
+    lod: str,
+    mats: MaterialPalette,
+    coll: bpy.types.Collection,
+    state: VerticalCityState,
+    rng: random.Random,
+) -> bpy.types.Object:
+    """Broad-shouldered stepped-buttress supertall with a calm, flat/chamfered summit crown garden
+    and cantilevered timber-and-PV solar pergola (breaks up the skyline against needle spires)."""
+    bm = bmesh.new()
+    mat_slots = _pick_materials(mats, spec.skin_variant)
+    rot_z = math.radians(spec.rot_deg)
+    cr, sr = math.cos(rot_z), math.sin(rot_z)
+    h = spec.height
+    br = spec.base_r * 1.12
+    subdiv = 1 if lod == "hero" else 0
+
+    def _to_w(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        return (spec.x + lx * cr - ly * sr, spec.y + lx * sr + ly * cr, lz)
+
+    # Gentle taper: keeps a stately broad upper silhouette (0.58 at summit, NOT a needle!)
+    def _taper(z: float) -> float:
+        u = min(1.0, max(0.0, z / h))
+        return 1.0 - 0.42 * (u ** 1.05)
+
+    void_z = [h * 0.34, h * 0.66]
+    void_half = 32.0
+    built_voids: set[int] = set()
+
+    # 1. Broad chamfered octagonal-like core body with rhythmic deep horizontal sun-shades & wind voids
+    n_tiers = 16 if lod == "hero" else (11 if lod == "mid" else 7)
+    th = (h * 0.96) / n_tiers
+    for ti in range(n_tiers):
+        z0, z1 = ti * th, (ti + 1) * th
+        zm = 0.5 * (z0 + z1)
+        r0, r1 = br * _taper(z0), br * _taper(z1)
+        vi = next((i for i, vc in enumerate(void_z) if abs(zm - vc) <= void_half), -1)
+        if vi >= 0 and lod != "far":
+            # Full-width open wind-void atrium held by 4 massive corner mega-piers
+            for sx in (-0.72, 0.72):
+                for sy in (-0.54, 0.54):
+                    px, py, _ = _to_w(sx * r0, sy * r0, 0.0)
+                    _bm_box(bm, r0 * 0.24, r0 * 0.24, z1 - z0 + 0.6, px, py, zm, rot_z=rot_z, mat_idx=0)
+            if vi not in built_voids:
+                built_voids.add(vi)
+                vc = void_z[vi]
+                zf = vc - void_half
+                rf = br * _taper(zf)
+                _bm_box(bm, rf * 1.90, rf * 1.44, 4.4, spec.x, spec.y, zf + 2.0, rot_z=rot_z, mat_idx=0)
+                _bm_add_forest_terrace(
+                    bm, spec.x, spec.y, zf + 4.0, rf * 0.86, rf * 0.64, 21.0, rot_z, rng,
+                    mat_foliage=4, mat_soil=3, n_trees=20 if lod == "hero" else 10, subdiv=subdiv, ring_only=False,
+                )
+                if lod in ("hero", "mid"):
+                    zt = vc + 8.0
+                    rt = br * _taper(zt)
+                    _bm_strut(bm, _to_w(-rt * 0.74, 0.0, zt), _to_w(rt * 0.74, 0.0, zt), max(2.0, rt * 0.045), mat_idx=0)
+                    rotor = _create_wind_turbine_rotor(
+                        f"{spec.name}_Turbine_{vi}", (spec.x, spec.y, zt), radius=min(20.0, max(10.0, rt * 0.42)),
+                        axis_yaw=rot_z, mats=mats, coll=coll,
+                    )
+                    state.turbines.append(WindTurbineRotor(rotor, rot_z, rng.uniform(0.55, 0.85), rng.uniform(0.0, 6.28)))
+        else:
+            wall_m = 2 if (ti % 3 == 1) else 1
+            _bm_polygon_prism(
+                bm, spec.x, spec.y, z0, z1,
+                _hex_ring(r0 * 1.06, r0 * 0.78),
+                _hex_ring(r1 * 1.06, r1 * 0.78),
+                rot_z, wall_m, 0,
+            )
+            if ti % 2 == 0 and lod != "far":
+                _bm_polygon_prism(
+                    bm, spec.x, spec.y, z0, z0 + 2.6,
+                    _hex_ring(r0 * 1.12, r0 * 0.84),
+                    _hex_ring(r0 * 1.12, r0 * 0.84),
+                    rot_z, 0, 0,
+                )
+
+    # 2. Broad stepped structural shoulder wings on ±X stepping back into forested sky plazas
+    for side, frac_h in ((-1.0, 0.46), (1.0, 0.62)):
+        wh = h * frac_h
+        n_ws = 5 if lod != "far" else 3
+        wsh = wh / n_ws
+        for si in range(n_ws):
+            z0, z1 = si * wsh, (si + 1) * wsh
+            u0, u1 = z0 / wh, z1 / wh
+            ox = side * br * (0.86 - 0.16 * 0.5 * (u0 + u1))
+            wx0, wy0 = br * (0.42 - 0.08 * u0), br * (0.58 - 0.12 * u0)
+            wx1, wy1 = br * (0.42 - 0.08 * u1), br * (0.58 - 0.12 * u1)
+            mx, my, _ = _to_w(ox, 0.0, 0.0)
+            _bm_polygon_prism(bm, mx, my, z0, z1, _hex_ring(wx0, wy0), _hex_ring(wx1, wy1), rot_z, 1 if si % 2 == 0 else 2, 0)
+        # Bold angled mega-buttress legs bracketing each shoulder
+        if lod in ("hero", "mid"):
+            for sy_f in (-0.48, 0.48):
+                p0 = _to_w(side * br * 1.28, sy_f * br, 0.0)
+                p1 = _to_w(side * br * 0.92, sy_f * br * 0.82, wh)
+                _bm_strut(bm, p0, p1, max(3.4, br * 0.068), mat_idx=0)
+        # Lush forested sky shoulder terrace
+        sx, sy, _ = _to_w(side * br * 0.72, 0.0, 0.0)
+        _bm_add_forest_terrace(
+            bm, sx, sy, wh + 0.5, br * 0.36, br * 0.46, 20.0, rot_z, rng,
+            mat_foliage=4, mat_soil=3, n_trees=18 if lod == "hero" else 9, subdiv=subdiv, ring_only=False,
+        )
+        if lod == "hero":
+            state.sky_gardens.append(SkyGardenAnchor(f"{spec.name}_Shoulder_{int(side > 0)}", sx, sy, wh + 14.0, br * 0.36, spec.name))
+
+    # 3. Exposed orthogonal-plus-brace exterior megaframe
+    if lod in ("hero", "mid"):
+        n_b = 8 if lod == "hero" else 5
+        bh = (h * 0.96) / n_b
+        for bi in range(n_b):
+            z0, z1 = bi * bh, (bi + 1) * bh
+            r0, r1 = br * _taper(z0), br * _taper(z1)
+            ct = max(2.8, br * 0.056)
+            for sx in (-0.98, 0.0, 0.98):
+                for sy in (-0.72, 0.72):
+                    _bm_strut(bm, _to_w(sx * r0, sy * r0, z0), _to_w(sx * r1, sy * r1, z1), ct, mat_idx=0)
+            # Belt transfer truss every 2nd bay
+            if bi % 2 == 1:
+                for sy in (-0.72, 0.72):
+                    _bm_strut(bm, _to_w(-0.98 * r1, sy * r1, z1), _to_w(0.98 * r1, sy * r1, z1), ct * 0.85, mat_idx=0)
+
+    # 4. Flat / Chamfered Summit Crown Garden & Cantilevered Solar Pergola (distinctive flat-topped crown!)
+    zc = h * 0.96
+    rc = br * _taper(zc)
+    _bm_box(bm, rc * 2.15, rc * 1.56, 4.8, spec.x, spec.y, zc + 2.4, rot_z=rot_z, mat_idx=0)
+    _bm_add_forest_terrace(
+        bm, spec.x, spec.y, zc + 4.8, rc * 0.94, rc * 0.68, 22.0, rot_z, rng,
+        mat_foliage=4, mat_soil=3, n_trees=24 if lod == "hero" else 12, subdiv=subdiv, ring_only=False,
+    )
+    # Floating cantilevered open-lattice solar pergola canopy 24 m above the crown forest
+    z_perg = zc + 26.0
+    _bm_box(bm, rc * 2.28, rc * 1.62, 2.2, spec.x, spec.y, z_perg, rot_z=rot_z, mat_idx=0)
+    if lod in ("hero", "mid"):
+        for sx in (-0.94, 0.94):
+            for sy in (-0.66, 0.66):
+                _bm_strut(bm, _to_w(sx * rc, sy * rc, zc + 3.0), _to_w(sx * rc * 1.05, sy * rc * 1.02, z_perg), 2.4, mat_idx=0)
+
+    if spec.has_port and lod in ("hero", "mid"):
+        ang_rad = math.radians(spec.port_side_deg)
+        r_p = br * _taper(spec.port_z) * 1.18
+        px, py = _bm_add_slender_tower_port(bm, spec.x, spec.y, spec.port_z, r_p, ang_rad, 0, 5, 6)
+        state.docking_ports.append(DockingPort(f"{spec.name}_Port", px, py, spec.port_z + 0.4, ang_rad, 5.5))
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(spec.name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for m in mat_slots:
+        mesh.materials.append(m)
+    obj = bpy.data.objects.new(spec.name, mesh)
+    link_obj(obj, coll)
+    return obj
+
+
+def _build_stepped_arch_monolith_tower(
+    spec: TowerSpec,
+    lod: str,
+    mats: MaterialPalette,
+    coll: bpy.types.Collection,
+    state: VerticalCityState,
+    rng: random.Random,
+) -> bpy.types.Object:
+    """Monumental twin-slab portal arch: two broad vertical/lightly-battered terraced towers joined at
+    the summit by a wide chamfered sky-arch crown garden and crossed by mid-height forested wind portals."""
+    bm = bmesh.new()
+    mat_slots = _pick_materials(mats, spec.skin_variant)
+    rot_z = math.radians(spec.rot_deg)
+    cr, sr = math.cos(rot_z), math.sin(rot_z)
+    h = spec.height
+    br = spec.base_r * 1.15
+    subdiv = 1 if lod == "hero" else 0
+
+    def _to_w(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        return (spec.x + lx * cr - ly * sr, spec.y + lx * sr + ly * cr, lz)
+
+    # Twin broad stepped monolith piers standing parallel with a generous central wind canyon
+    # rising seamlessly all the way into the underside of the 22 m summit sky-arch bridge!
+    n_segs = 12 if lod != "far" else 7
+    crown_h = 22.0
+    z_arch0 = h - crown_h
+    sh = z_arch0 / n_segs
+    for side in (-1.0, 1.0):
+        for si in range(n_segs):
+            z0, z1 = si * sh, (si + 1) * sh
+            u0, u1 = z0 / h, z1 / h
+            # Slight outward-to-inward architectural batter (broad, grounded silhouette!)
+            ox0 = side * br * (0.72 - 0.14 * u0)
+            ox1 = side * br * (0.72 - 0.14 * u1)
+            wx0 = br * (0.44 - 0.08 * u0)
+            wy0 = br * (0.68 - 0.14 * u0)
+            wx1 = br * (0.44 - 0.08 * u1)
+            wy1 = br * (0.68 - 0.14 * u1)
+            mx, my, _ = _to_w(0.5 * (ox0 + ox1), 0.0, 0.0)
+            wall_m = 2 if (si % 3 == 2) else 1
+            _bm_polygon_prism(bm, mx, my, z0, z1, _hex_ring(wx0, wy0), _hex_ring(wx1, wy1), rot_z, wall_m, 0)
+            if lod in ("hero", "mid"):
+                for sy_f in (-0.64, 0.64):
+                    _bm_strut(
+                        bm,
+                        _to_w(ox0 + side * wx0 * 0.94, sy_f * wy0, z0),
+                        _to_w(ox1 + side * wx1 * 0.94, sy_f * wy1, z1),
+                        max(2.6, br * 0.052), mat_idx=0,
+                    )
+
+    # Mid-height forested cross-decks & wind turbines spanning the open central portal
+    for di, z_frac in enumerate((0.28, 0.56)):
+        zd = h * z_frac
+        span_w = br * (1.28 - 0.24 * z_frac)
+        deck_d = br * (1.16 - 0.22 * z_frac)
+        _bm_box(bm, span_w, deck_d, 6.2, spec.x, spec.y, zd, rot_z=rot_z, mat_idx=0)
+        _bm_add_forest_terrace(
+            bm, spec.x, spec.y, zd + 3.2, span_w * 0.44, deck_d * 0.44, 21.0, rot_z, rng,
+            mat_foliage=4, mat_soil=3, n_trees=20 if lod == "hero" else 10, subdiv=subdiv, ring_only=False,
+        )
+        if lod == "hero":
+            state.sky_gardens.append(SkyGardenAnchor(f"{spec.name}_Portal_{di}", spec.x, spec.y, zd + 15.0, span_w * 0.46, spec.name))
+        zt = zd + 56.0
+        if lod in ("hero", "mid") and zt < z_arch0 - 30.0:
+            _bm_strut(bm, _to_w(-span_w * 0.44, 0.0, zt), _to_w(span_w * 0.44, 0.0, zt), 2.0, mat_idx=0)
+            rotor = _create_wind_turbine_rotor(
+                f"{spec.name}_Turbine_{di}", (spec.x, spec.y, zt), radius=min(20.0, max(11.0, span_w * 0.30)),
+                axis_yaw=rot_z, mats=mats, coll=coll,
+            )
+            state.turbines.append(WindTurbineRotor(rotor, rot_z, rng.uniform(0.55, 0.85), rng.uniform(0.0, 6.28)))
+
+    # Grand slim open-framed summit sky-arch bridge & tall lush forested crown park (never a solid box!)
+    crown_w = br * 1.98
+    crown_d = br * 1.12
+    crown_h = 22.0
+    z_bridge = h - crown_h
+    # Slim pale-composite lower & upper arch deck chords framing an open glazed wind-gallery
+    _bm_box(bm, crown_w, crown_d, 4.5, spec.x, spec.y, z_bridge + 2.2, rot_z=rot_z, mat_idx=0)
+    _bm_box(bm, crown_w * 1.04, crown_d * 1.04, 4.2, spec.x, spec.y, h - 2.1, rot_z=rot_z, mat_idx=0)
+    _bm_box(bm, crown_w * 0.88, crown_d * 0.88, crown_h - 8.0, spec.x, spec.y, z_bridge + crown_h * 0.5, rot_z=rot_z, mat_idx=2)
+    if lod in ("hero", "mid"):
+        # Open diagonal sky-arch truss braces along the slim summit bridge
+        for bi in range(-2, 3):
+            ox_b = bi * (crown_w * 0.22)
+            for sy_f in (-0.48, 0.48):
+                _bm_strut(bm, _to_w(ox_b, sy_f * crown_d, z_bridge + 3.0), _to_w(ox_b, sy_f * crown_d, h - 2.0), 2.4, mat_idx=0)
+    # Lush tall branching woodland rising 24-36 m above the flat summit terrace!
+    _bm_add_forest_terrace(
+        bm, spec.x, spec.y, h + 0.4, crown_w * 0.47, crown_d * 0.47, 34.0, rot_z, rng,
+        mat_foliage=4, mat_soil=3, n_trees=32 if lod == "hero" else 14, subdiv=subdiv, ring_only=False,
+    )
+
+    if spec.has_port and lod in ("hero", "mid"):
+        ang_rad = math.radians(spec.port_side_deg)
+        r_p = br * 1.08
+        px, py = _bm_add_slender_tower_port(bm, spec.x, spec.y, spec.port_z, r_p, ang_rad, 0, 5, 6)
+        state.docking_ports.append(DockingPort(f"{spec.name}_Port", px, py, spec.port_z + 0.4, ang_rad, 5.5))
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(spec.name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for m in mat_slots:
+        mesh.materials.append(m)
+    obj = bpy.data.objects.new(spec.name, mesh)
+    link_obj(obj, coll)
+    return obj
+
+
 # ---------------------------------------------------------------------------
 # A2: Wide (36-54 m) Elevated Sky Parks & Sky Bridges ("The Second Ground")
 # ---------------------------------------------------------------------------
@@ -1105,53 +1370,51 @@ def _build_sky_bridge(
 # ---------------------------------------------------------------------------
 
 def _get_tower_masterplan() -> list[TowerSpec]:
-    """28 well-spaced tapering supertalls (720 m - 1,480 m) standing well back beyond
-    Bishopsgate, Liverpool Street, Moorgate, and Farringdon — 200-350 m apart in three
-    distinct mountain-range ranks fading from ~70% contrast to ~15% in the pale summer sky."""
+    """28 well-spaced supertalls (680 m - 1,480 m) standing well back beyond Bishopsgate,
+    Liverpool Street, Moorgate, and Farringdon — 200-350 m apart in three distinct ranks fading
+    through summer haze, mixing five distinct architectural families (broad flat-topped crown
+    gardens, monumental stepped-arch monoliths, timber twin portals, buttressed diagrids, and
+    tripod megaframes) so the skyline reads as built over decades by different architects."""
     return [
         # --- RANK 1: East & North-East (beyond Bishopsgate & Liverpool St, d ~ 720-950 m, spaced ~250 m apart!) ---
-        # Generous open sky between every tower; full tapering silhouettes & spires frame cleanly in Clip A look-up!
-        TowerSpec("VC_CornhillTripod",     750.0, -150.0, 50.0,  780.0,  22.0, "tripod_megaframe",   0),
-        TowerSpec("VC_BishopsgateSpire",   770.0,  118.0, 56.0,  980.0,  14.0, "buttress_diagrid",   0, has_port=True, port_z=310.0, port_side_deg=258.0),
-        TowerSpec("VC_LiverpoolTripod",    705.0,  390.0, 52.0,  890.0,  36.0, "tripod_megaframe",   1, has_port=True, port_z=270.0, port_side_deg=242.0),
-        TowerSpec("VC_BroadgatePortal",    545.0,  640.0, 48.0,  830.0, -24.0, "timber_twin_portal", 1),
-        TowerSpec("VC_MoorgateTripod",     230.0,  740.0, 50.0,  870.0,  18.0, "tripod_megaframe",   0, has_port=True, port_z=285.0, port_side_deg=210.0),
+        TowerSpec("VC_CornhillTripod",     750.0, -150.0, 54.0,  710.0,  22.0, "broad_buttress_crown",  0),
+        TowerSpec("VC_BishopsgateSpire",   770.0,  118.0, 56.0,  995.0,  14.0, "buttress_diagrid",      0, has_port=True, port_z=310.0, port_side_deg=258.0),
+        TowerSpec("VC_LiverpoolTripod",    705.0,  390.0, 54.0,  845.0,  32.0, "stepped_arch_monolith", 1, has_port=True, port_z=270.0, port_side_deg=242.0),
+        TowerSpec("VC_BroadgatePortal",    545.0,  640.0, 50.0,  790.0, -24.0, "timber_twin_portal",    1),
+        TowerSpec("VC_MoorgateTripod",     230.0,  740.0, 52.0,  910.0,  18.0, "tripod_megaframe",      0, has_port=True, port_z=285.0, port_side_deg=210.0),
 
         # --- RANK 2: Mid East & North-East (Shoreditch / Aldgate / Spitalfields / Old St, d ~ 1,220-1,680 m) ---
-        # Staggered into the sky gaps between Rank 1 towers so a true layered mountain range reads through haze!
-        TowerSpec("VC_AldgateTripod",     1260.0,  -15.0, 58.0, 1180.0, -18.0, "tripod_megaframe",   3),
-        TowerSpec("VC_SpitalfieldsSpire", 1290.0,  305.0, 62.0, 1290.0,  28.0, "buttress_diagrid",   0, has_port=True, port_z=370.0, port_side_deg=256.0),
-        TowerSpec("VC_ShoreditchPortal",  1160.0,  685.0, 56.0, 1140.0,  12.0, "timber_twin_portal", 1),
-        TowerSpec("VC_FenchurchFarSpire", 1360.0, -340.0, 56.0, 1080.0,  34.0, "buttress_diagrid",   2),
-        TowerSpec("VC_OldStSummit",        760.0, 1140.0, 60.0, 1260.0, -22.0, "tripod_megaframe",   0),
-        TowerSpec("VC_FinsburyMassif",     185.0, 1280.0, 60.0, 1310.0,  30.0, "buttress_diagrid",   3),
+        TowerSpec("VC_AldgateTripod",     1260.0,  -15.0, 60.0, 1140.0, -18.0, "stepped_arch_monolith", 3),
+        TowerSpec("VC_SpitalfieldsSpire", 1290.0,  305.0, 62.0, 1320.0,  28.0, "tripod_megaframe",      0, has_port=True, port_z=370.0, port_side_deg=256.0),
+        TowerSpec("VC_ShoreditchPortal",  1160.0,  685.0, 58.0, 1080.0,  12.0, "broad_buttress_crown",  1),
+        TowerSpec("VC_FenchurchFarSpire", 1360.0, -340.0, 56.0, 1040.0,  34.0, "buttress_diagrid",      2),
+        TowerSpec("VC_OldStSummit",        760.0, 1140.0, 60.0, 1260.0, -22.0, "timber_twin_portal",    0),
+        TowerSpec("VC_FinsburyMassif",     185.0, 1280.0, 62.0, 1210.0,  30.0, "broad_buttress_crown",  3),
 
         # --- RANK 3: Far East & NE Horizon (Whitechapel / Bethnal Green / Mile End / Hackney, d ~ 2,050-2,750 m) ---
-        # Fading to ~15% contrast, nearly merging into the milky June sky!
-        TowerSpec("VC_WhitechapelPeak",   2140.0,  195.0, 64.0, 1420.0,  20.0, "tripod_megaframe",   0),
-        TowerSpec("VC_WappingHorizon",    2280.0, -220.0, 60.0, 1260.0, -16.0, "buttress_diagrid",   2),
-        TowerSpec("VC_BethnalGreenPeak",  2080.0,  720.0, 62.0, 1360.0,  32.0, "tripod_megaframe",   1),
-        TowerSpec("VC_MileEndSummit",     2680.0,  460.0, 66.0, 1480.0,  10.0, "buttress_diagrid",   0),
-        TowerSpec("VC_HaggerstonPeak",    1760.0, 1420.0, 62.0, 1380.0, -26.0, "tripod_megaframe",   3),
-        TowerSpec("VC_AngelHorizon",       960.0, 1920.0, 62.0, 1400.0,  24.0, "buttress_diagrid",   0),
+        TowerSpec("VC_WhitechapelPeak",   2140.0,  195.0, 66.0, 1420.0,  20.0, "broad_buttress_crown",  0),
+        TowerSpec("VC_WappingHorizon",    2280.0, -220.0, 60.0, 1220.0, -16.0, "buttress_diagrid",      2),
+        TowerSpec("VC_BethnalGreenPeak",  2080.0,  720.0, 62.0, 1340.0,  32.0, "stepped_arch_monolith", 1),
+        TowerSpec("VC_MileEndSummit",     2680.0,  460.0, 66.0, 1480.0,  10.0, "tripod_megaframe",      0),
+        TowerSpec("VC_HaggerstonPeak",    1760.0, 1420.0, 62.0, 1360.0, -26.0, "broad_buttress_crown",  3),
+        TowerSpec("VC_AngelHorizon",       960.0, 1920.0, 62.0, 1390.0,  24.0, "buttress_diagrid",      0),
 
         # --- NORTH & WNW RANGE (Barbican-North / Clerkenwell / Farringdon / Holborn-North) ---
-        # Cleanly NORTH of St Paul's SW protected view corridor (y >= +225 m), closing Cheapside vista & Clip C NNE look-up!
-        TowerSpec("VC_BunhillSpire",      -125.0,  810.0, 50.0,  850.0, -16.0, "buttress_diagrid",   1),
-        TowerSpec("VC_BarbicanTripod",    -445.0,  805.0, 52.0,  890.0,  26.0, "tripod_megaframe",   0),
-        TowerSpec("VC_ClerkenwellPortal", -790.0,  735.0, 52.0,  930.0, -20.0, "timber_twin_portal", 1, has_port=True, port_z=290.0, port_side_deg=165.0),
-        TowerSpec("VC_FarringdonTripod", -1155.0,  475.0, 54.0,  980.0,  24.0, "tripod_megaframe",   0, has_port=True, port_z=305.0, port_side_deg=115.0),
-        TowerSpec("VC_HolbornSpire",     -1275.0,  230.0, 50.0,  900.0, -18.0, "buttress_diagrid",   1),
+        TowerSpec("VC_BunhillSpire",      -125.0,  810.0, 54.0,  815.0, -16.0, "broad_buttress_crown",  1),
+        TowerSpec("VC_BarbicanTripod",    -445.0,  805.0, 54.0,  920.0,  26.0, "stepped_arch_monolith", 0),
+        TowerSpec("VC_ClerkenwellPortal", -790.0,  735.0, 52.0,  880.0, -20.0, "timber_twin_portal",    1, has_port=True, port_z=290.0, port_side_deg=165.0),
+        TowerSpec("VC_FarringdonTripod", -1155.0,  475.0, 56.0,  990.0,  24.0, "tripod_megaframe",      0, has_port=True, port_z=305.0, port_side_deg=115.0),
+        TowerSpec("VC_HolbornSpire",     -1275.0,  230.0, 54.0,  825.0, -18.0, "broad_buttress_crown",  1),
 
         # Rank 2 WNW & North (staggered behind the Cheapside canyon & Barbican gaps)
-        TowerSpec("VC_HattonSummit",     -1690.0,  430.0, 60.0, 1240.0,  18.0, "tripod_megaframe",   3),
-        TowerSpec("VC_ClerkenwellPeak",  -1520.0,  860.0, 60.0, 1280.0, -24.0, "buttress_diagrid",   0),
-        TowerSpec("VC_GoswellMassif",     -960.0, 1320.0, 60.0, 1310.0,  22.0, "tripod_megaframe",   2),
-        TowerSpec("VC_IslingtonSpire",    -340.0, 1460.0, 58.0, 1260.0, -14.0, "buttress_diagrid",   1),
+        TowerSpec("VC_HattonSummit",     -1690.0,  430.0, 60.0, 1210.0,  18.0, "stepped_arch_monolith", 3),
+        TowerSpec("VC_ClerkenwellPeak",  -1520.0,  860.0, 60.0, 1310.0, -24.0, "buttress_diagrid",      0),
+        TowerSpec("VC_GoswellMassif",     -960.0, 1320.0, 62.0, 1260.0,  22.0, "broad_buttress_crown",  2),
+        TowerSpec("VC_IslingtonSpire",    -340.0, 1460.0, 58.0, 1290.0, -14.0, "tripod_megaframe",      1),
 
         # Rank 3 Far WNW & North Horizon (nearly merging into sky)
-        TowerSpec("VC_BloomsburyHorizon",-2380.0,  560.0, 64.0, 1390.0,  20.0, "tripod_megaframe",   0),
-        TowerSpec("VC_KingsCrossHorizon",-1980.0, 1280.0, 64.0, 1440.0, -18.0, "buttress_diagrid",   3),
+        TowerSpec("VC_BloomsburyHorizon",-2380.0,  560.0, 64.0, 1370.0,  20.0, "broad_buttress_crown",  0),
+        TowerSpec("VC_KingsCrossHorizon",-1980.0, 1280.0, 64.0, 1440.0, -18.0, "stepped_arch_monolith", 3),
     ]
 
 
@@ -1194,6 +1457,8 @@ def build_vertical_city(mats: MaterialPalette, clip: str = "A") -> VerticalCityS
         "tripod_megaframe": _build_tripod_megaframe_tower,
         "buttress_diagrid": _build_buttress_diagrid_tower,
         "timber_twin_portal": _build_timber_twin_portal_tower,
+        "broad_buttress_crown": _build_broad_buttress_crown_tower,
+        "stepped_arch_monolith": _build_stepped_arch_monolith_tower,
     }
 
     hero_r = 1600.0 if clip_u in ("B", "C") else 1450.0

@@ -441,4 +441,88 @@ def build_streets(
         for idx, poly in enumerate(_iter_polys(roads_inset)):
             add_polygon_surface(f"Street_GraniteSetts_{idx}", poly, z=0.002, material=mats.granite_setts, collection=coll)
 
+    # 3. A6: Faint flush wayfinding light lines inlaid in the stone paving at junctions & Bank station entrances
+    _build_wayfinding_inlays(mats, coll, clip_u)
+
     return coll, walbrook_line, walbrook_seating
+
+
+def _bm_box_rot(bm: bmesh.types.BMesh, sx: float, sy: float, sz: float, cx: float, cy: float, cz: float, rot_z: float, mat_idx: int = 0) -> None:
+    ret = bmesh.ops.create_cube(bm, size=1.0)
+    cr, sr = math.cos(rot_z), math.sin(rot_z)
+    faces = set()
+    for v in ret["verts"]:
+        lx, ly, lz = v.co.x * sx, v.co.y * sy, v.co.z * sz
+        v.co.x = cx + lx * cr - ly * sr
+        v.co.y = cy + lx * sr + ly * cr
+        v.co.z = cz + lz
+        for f in v.link_faces:
+            faces.add(f)
+    for f in faces:
+        f.material_index = mat_idx
+
+
+def _build_wayfinding_inlays(mats: MaterialPalette, coll: bpy.types.Collection, clip: str) -> None:
+    """Thin (4 cm) recessed brass-edged warm-white wayfinding strips inlaid flush into the York stone
+    at Bank junction, Bank station entrances, Cheapside crossings, and St Paul's approach."""
+    if clip == "A":
+        paths = [
+            # Bank junction pedestrian flow lines guiding between Bank station, Mansion House & Poultry
+            [(46.0, 2.0), (14.0, 4.0), (-24.0, 7.5), (-76.0, 12.0), (-155.0, 34.0)],
+            # Branch to Bank station NW & NE entrances
+            [(14.0, 4.0), (18.0, 16.5), (28.0, 21.0)],
+            [(-24.0, 7.5), (-18.0, 19.0), (-6.0, 24.5)],
+            # Branch toward Walbrook channel / Mansion House forecourt
+            [(14.0, 4.0), (8.0, -10.5), (-8.0, -18.5)],
+        ]
+    elif clip == "B":
+        paths = [
+            # Cheapside pedestrian wayfinding spine + branch into Bow Lane / St Mary-le-Bow forecourt
+            [(-155.0, 34.0), (-260.0, 62.0), (-340.0, 81.5), (-470.0, 108.0)],
+            [(-328.0, 79.0), (-325.0, 68.0)],
+            [(-275.0, 66.0), (-278.0, 78.0)],
+        ]
+    else:
+        paths = [
+            # West Cheapside into St Paul's Churchyard NE gate & Paternoster Walk
+            [(-470.0, 108.0), (-535.0, 118.0), (-566.0, 114.0), (-584.0, 105.0)],
+            [(-535.0, 118.0), (-548.0, 134.0)],
+        ]
+
+    bm = bmesh.new()
+    # Slot 0 = bronze_patina (flush 7 cm casing), Slot 1 = wayfinding_inlay (3.2 cm warm-amber hairline)
+    for pts in paths:
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]
+            x1, y1 = pts[i + 1]
+            seg_len = math.hypot(x1 - x0, y1 - y0)
+            if seg_len < 0.2:
+                continue
+            ang = math.atan2(y1 - y0, x1 - x0)
+            mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            # Dashed/segmented flush paving inlays (2.6 m bars with 0.45 m stone gaps — looks architecturally inlaid!)
+            n_dash = max(1, int(seg_len / 3.1))
+            ux, uy = (x1 - x0) / seg_len, (y1 - y0) / seg_len
+            for di in range(n_dash):
+                u0 = (di + 0.08) / float(n_dash)
+                u1 = (di + 0.88) / float(n_dash)
+                dlen = (u1 - u0) * seg_len
+                if dlen < 0.25:
+                    continue
+                um = 0.5 * (u0 + u1)
+                cx = x0 + ux * (seg_len * um)
+                cy = y0 + uy * (seg_len * um)
+                _bm_box_rot(bm, dlen + 0.03, 0.055, 0.004, cx, cy, 0.002, ang, mat_idx=0)
+                _bm_box_rot(bm, dlen, 0.022, 0.005, cx, cy, 0.0025, ang, mat_idx=1)
+
+    if len(bm.verts) > 0:
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new(f"Street_WayfindingInlays_{clip}")
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mats.bronze_patina)
+        mesh.materials.append(mats.wayfinding_inlay)
+        obj = bpy.data.objects.new(f"Street_WayfindingInlays_{clip}", mesh)
+        link_obj(obj, coll)
+    else:
+        bm.free()

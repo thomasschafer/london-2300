@@ -50,31 +50,32 @@ _OBJ_CACHE: dict[str, dict] = {}
 # Blender datablock cache (cleared by reset_library() on every scene reset)
 _BL_IMG_CACHE: dict[str, bpy.types.Image] = {}
 
-# 2300 warm June morning London summer clothing palette (linear RGB, rich sunlit linen & technical tones)
+# 2300 hot-climate London summer clothing palette (linear RGB: pale linen, ecru, undyed oat,
+# bone, pale sage, muted terracotta & washed technical weaves — adapted to 28-32 C London summers!)
 SUMMER_TOP_COLOURS: tuple[tuple[float, float, float], ...] = (
-    (0.62, 0.58, 0.51),  # warm ecru linen
-    (0.50, 0.44, 0.34),  # warm sand
-    (0.24, 0.36, 0.48),  # dusty cornflower blue
-    (0.20, 0.31, 0.22),  # muted sage green
-    (0.46, 0.18, 0.12),  # clay terracotta
-    (0.52, 0.36, 0.14),  # warm ochre
-    (0.44, 0.28, 0.29),  # dusty plum-rose
-    (0.10, 0.15, 0.24),  # summer navy
-    (0.36, 0.37, 0.36),  # cool stone grey
-    (0.14, 0.15, 0.16),  # soft charcoal
-    (0.22, 0.33, 0.36),  # slate teal
-    (0.54, 0.49, 0.41),  # raw flax
+    (0.72, 0.68, 0.60),  # pale ecru linen
+    (0.66, 0.61, 0.50),  # warm undyed oat
+    (0.76, 0.74, 0.69),  # sunlit bone white
+    (0.46, 0.54, 0.45),  # pale sage linen
+    (0.56, 0.48, 0.36),  # light sandstone flax
+    (0.58, 0.32, 0.24),  # sun-washed terracotta
+    (0.62, 0.48, 0.26),  # pale warm ochre
+    (0.38, 0.48, 0.56),  # faded sky-linen blue
+    (0.56, 0.44, 0.42),  # muted dusty clay-rose
+    (0.46, 0.48, 0.46),  # pale limestone grey
+    (0.34, 0.46, 0.47),  # soft celadon teal
+    (0.64, 0.59, 0.49),  # raw hemp cream
 )
 
 SUMMER_BOTTOM_COLOURS: tuple[tuple[float, float, float], ...] = (
-    (0.34, 0.30, 0.23),  # stone chino
-    (0.44, 0.40, 0.33),  # oatmeal linen
-    (0.08, 0.12, 0.20),  # washed indigo
-    (0.13, 0.15, 0.18),  # slate cotton
-    (0.06, 0.08, 0.11),  # deep navy
-    (0.17, 0.20, 0.15),  # muted olive
-    (0.22, 0.17, 0.13),  # warm taupe-brown
-    (0.26, 0.27, 0.28),  # ash grey
+    (0.54, 0.49, 0.40),  # pale stone linen
+    (0.62, 0.58, 0.49),  # light oatmeal linen
+    (0.32, 0.38, 0.32),  # muted sage-olive weave
+    (0.26, 0.32, 0.40),  # washed indigo-linen (NOT denim!)
+    (0.44, 0.38, 0.31),  # warm taupe flax
+    (0.38, 0.40, 0.41),  # cool ash-linen grey
+    (0.50, 0.34, 0.26),  # faded sienna linen
+    (0.24, 0.26, 0.28),  # soft slate technical weave
 )
 
 SHOE_COLOURS: tuple[tuple[float, float, float], ...] = (
@@ -105,56 +106,45 @@ HAIR_STYLES_F = ("bob01", "bob02", "long01", "ponytail01", "braid01", "afro01", 
 HAIR_STYLES_M = ("short01", "short02", "short03", "short04", "afro01")
 EYE_MATERIALS = ("brown", "brownlight", "blue", "bluegreen", "green", "grey")
 
-# Wardrobe outfits referencing exact CC0 MakeHuman clothes folders (each entry is a list of asset folder names)
+# A12 2300 hot-climate wardrobe: loose, layered, draped silhouettes (wraps, tunics, wide cropped
+# trousers, tiered linen dresses) — ZERO 2020s jeans, cargo shorts, logo T-shirts, or dark business suits!
 OUTFITS_FEMALE: list[tuple[list[str], str]] = [
-    (["toigo_shift_dress"], "dress"),
-    (["toigo_halter_dress_midi"], "dress"),
-    (["toigo_halter_dress_knee_length"], "dress"),
-    (["toigo_dress_with_tiered_skirt"], "dress"),
     (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
-    (["toigo_basic_tucked_t-shirt", "toigo_harem_pants"], "two_piece"),
+    (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["toigo_dress_with_tiered_skirt"], "dress"),
+    (["toigo_halter_dress_midi"], "dress"),
+    (["toigo_shift_dress"], "dress"),
+    (["toigo_halter_dress_knee_length"], "dress"),
     (["toigo_camisole_top", "toigo_harem_pants"], "two_piece"),
-    (["toigo_basic_tucked_t-shirt", "toigo_wool_pants"], "two_piece"),
-    (["toigo_basic_tucked_t-shirt", "cortu_jeans_shorts"], "two_piece"),
-    (["joepal_crude_t-shirt_female", "cortu_cargo_pants"], "two_piece"),
-    (["female_casualsuit01"], "suit"),
-    (["female_casualsuit02"], "suit"),
-    (["female_elegantsuit01"], "suit"),
 ]
 
 OUTFITS_MALE: list[tuple[list[str], str]] = [
-    (["namuhekam_male_polo_shirt", "toigo_wool_pants"], "two_piece"),
-    (["namuhekam_male_polo_shirt", "cortu_cargo_pants"], "two_piece"),
-    (["toigo_basic_tucked_t-shirt", "toigo_wool_pants"], "two_piece"),
-    (["toigo_basic_tucked_t-shirt", "cortu_jeans_shorts"], "two_piece"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
     (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
-    (["male_casualsuit01"], "suit"),
-    (["male_casualsuit02"], "suit"),
-    (["male_casualsuit03"], "suit"),
-    (["male_casualsuit04"], "suit"),
-    (["male_casualsuit05"], "suit"),
-    (["male_casualsuit06"], "suit"),
-    (["male_elegantsuit01"], "suit"),
+    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
+    (["toigo_basic_tucked_t-shirt", "toigo_harem_pants"], "two_piece"),
+    (["namuhekam_male_polo_shirt", "toigo_wool_pants"], "two_piece"),
 ]
 
 OUTFITS_WORKER: list[tuple[list[str], str]] = [
-    (["male_worksuit01"], "work"),
-    (["namuhekam_male_polo_shirt", "cortu_cargo_pants"], "two_piece"),
+    (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
+    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
 ]
 
 OUTFITS_CHILD_M: list[tuple[list[str], str]] = [
-    (["toigo_basic_tucked_t-shirt", "cortu_jeans_shorts"], "two_piece"),
-    (["namuhekam_male_polo_shirt", "cortu_cargo_pants"], "two_piece"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
 ]
 OUTFITS_CHILD_F: list[tuple[list[str], str]] = [
     (["toigo_shift_dress"], "dress"),
-    (["toigo_basic_tucked_t-shirt", "cortu_jeans_shorts"], "two_piece"),
+    (["toigo_dress_with_tiered_skirt"], "dress"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
 ]
 OUTFITS_FEMALE_TROUSERS: list[tuple[list[str], str]] = [
-    (["toigo_basic_tucked_t-shirt", "toigo_wool_pants"], "two_piece"),
-    (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
-    (["female_casualsuit01"], "suit"),
-    (["female_casualsuit02"], "suit"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["toigo_camisole_top", "toigo_harem_pants"], "two_piece"),
+    (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
 ]
 
 GLASSES_CATALOG = (
@@ -1234,6 +1224,96 @@ def _attach_phone_slate(
     _rigid_skinned_prop(f"{name}_phone", bm, [m0], arm_obj, f"hand_{side}", coll)
 
 
+def _attach_wide_brim_hat(
+    name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], tail_pos: dict[str, Vector], coll: bpy.types.Collection, rnd: random.Random
+) -> None:
+    """Attach a 2300 hot-climate woven wide-brimmed summer sun hat skinned cleanly to the `head` bone."""
+    hp = head_pos["head"]
+    tp = tail_pos["head"]
+    # Seat hat crown around the upper cranium (~70% up from head base to head tip)
+    center = hp.lerp(tp, 0.68) + Vector((0.0, 0.008, 0.0))
+    bm = bmesh.new()
+    segs = 28
+    r_head = 0.098
+    r_brim = rnd.uniform(0.225, 0.275)
+    crown_h = rnd.uniform(0.088, 0.106)
+
+    # Smooth gently undulating wide sun brim (3 radial rings) + rounded woven crown
+    radii_z = [
+        (r_brim, -0.022, 0),
+        (r_head + (r_brim - r_head) * 0.55, -0.004, 0),
+        (r_head * 1.03, 0.004, 1),          # woven ribbon band base
+        (r_head * 1.01, 0.028, 1),          # ribbon band top
+        (r_head * 0.96, crown_h * 0.68, 0),
+        (r_head * 0.72, crown_h * 0.96, 0),
+        (0.012, crown_h, 0),
+    ]
+    rings = []
+    wave_ph = rnd.uniform(0.0, 6.28)
+    for ri, (rad, dz, _) in enumerate(radii_z):
+        ring = []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            # Soft natural organic brim wave on outer rings (never rigid flying-saucer disc!)
+            wob = (0.012 * math.sin(2.0 * ang + wave_ph)) if ri == 0 else ((0.005 * math.sin(2.0 * ang + wave_ph)) if ri == 1 else 0.0)
+            vx = center.x + math.cos(ang) * rad * 0.96
+            vy = center.y + math.sin(ang) * rad * 1.04
+            vz = center.z + dz + wob
+            ring.append(bm.verts.new((vx, vy, vz)))
+        rings.append(ring)
+    for ri in range(len(rings) - 1):
+        mi = radii_z[ri][2]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((rings[ri][s], rings[ri][sn], rings[ri + 1][sn], rings[ri + 1][s]))
+            f.material_index = mi
+            f.smooth = True
+
+    hat_rgb = rnd.choice(((0.68, 0.60, 0.46), (0.74, 0.68, 0.55), (0.58, 0.52, 0.42), (0.50, 0.54, 0.46)))
+    band_rgb = rnd.choice(((0.22, 0.28, 0.24), (0.44, 0.24, 0.18), (0.18, 0.22, 0.28), (0.36, 0.30, 0.22)))
+    m_hat = _simple_pbr(f"{name}_sunhat", hat_rgb, rough=0.88, sheen=0.45)
+    m_band = _simple_pbr(f"{name}_sunhat_band", band_rgb, rough=0.84, sheen=0.35)
+    _rigid_skinned_prop(f"{name}_widehat", bm, [m_hat, m_band], arm_obj, "head", coll)
+
+
+def _attach_draped_wrap(
+    name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], coll: bpy.types.Collection, rnd: random.Random
+) -> None:
+    """Attach a lightweight 2300 draped linen shoulder wrap / UV neck cape skinned to `spine_03`."""
+    sp = head_pos["spine_03"]
+    nk = head_pos["neck_01"]
+    bm = bmesh.new()
+    segs = 22
+    # Open-front flowing shoulder shawl & rear UV neck cape hanging cleanly over spine_03
+    layers = [
+        (nk.z + 0.015, 0.088, 0.082, 0.01),
+        (sp.z + 0.060, 0.195, 0.135, 0.03),
+        (sp.z - 0.045, 0.225, 0.158, 0.05),
+        (sp.z - 0.185, 0.205, 0.145, 0.07),
+    ]
+    rings = []
+    for z_l, rx, ry, back_off in layers:
+        ring = []
+        # Cover shoulders, back, and draped lapels (-25 deg around front to +205 deg)
+        for s in range(segs):
+            u = s / float(segs - 1)
+            ang = math.radians(-30.0 + u * 240.0)  # 0=+X, 90=+Y (back), 180=-X
+            vx = sp.x + math.cos(ang) * rx
+            vy = sp.y + math.sin(ang) * ry + back_off * max(0.0, math.sin(ang))
+            vz = z_l - 0.045 * max(0.0, math.sin(ang))
+            ring.append(bm.verts.new((vx, vy, vz)))
+        rings.append(ring)
+    for ri in range(len(rings) - 1):
+        for s in range(segs - 1):
+            f = bm.faces.new((rings[ri][s], rings[ri][s + 1], rings[ri + 1][s + 1], rings[ri + 1][s]))
+            f.material_index = 0
+            f.smooth = True
+
+    wrap_rgb = rnd.choice(((0.76, 0.72, 0.64), (0.64, 0.58, 0.48), (0.48, 0.56, 0.47), (0.60, 0.42, 0.34), (0.50, 0.56, 0.62)))
+    m_wrap = _simple_pbr(f"{name}_wrap_mat", wrap_rgb, rough=0.88, sheen=0.58)
+    _rigid_skinned_prop(f"{name}_uv_wrap", bm, [m_wrap], arm_obj, "spine_03", coll)
+
+
 def _attach_wrist_wearable(
     name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], coll: bpy.types.Collection
 ) -> None:
@@ -1341,6 +1421,8 @@ def build_human(
     exo_kind: str | None = None,
     carry: str | None = None,
     eyewear: bool | None = None,
+    is_elderly: bool = False,
+    is_cyclist: bool = False,
     collection: bpy.types.Collection | None = None,
 ) -> dict:
     """Build a unique, morphed, clothed, rigged MakeHuman 2300 pedestrian at `loc` facing `heading`."""
@@ -1350,8 +1432,10 @@ def build_human(
     packs_dir = core["packs_dir"]
 
     sex = sex or rnd.choice(("m", "f"))
-    if age_group is None:
-        age_group = rnd.choices(("young", "middle", "old"), weights=(0.48, 0.34, 0.18))[0]
+    if is_elderly:
+        age_group = "old"
+    elif age_group is None:
+        age_group = rnd.choices(("young", "middle", "old"), weights=(0.45, 0.35, 0.20))[0]
     if race is None:
         race = rnd.choices(("caucasian", "african", "asian", "mixed_ac", "mixed_sc"), weights=(0.46, 0.22, 0.18, 0.08, 0.06))[0]
     if weight is None:
@@ -1366,6 +1450,8 @@ def build_human(
     # 2. Pick outfit, shoes, hair, eyewear, hat, and carried props
     if age_group == "child":
         cloth_folders, outfit_kind = rnd.choice(OUTFITS_CHILD_M if sex == "m" else OUTFITS_CHILD_F)
+    elif is_cyclist:
+        cloth_folders, outfit_kind = rnd.choice(OUTFITS_FEMALE_TROUSERS if sex == "f" else OUTFITS_WORKER)
     elif exo_kind == "carry":
         cloth_folders, outfit_kind = rnd.choice(OUTFITS_WORKER)
     elif exo_kind == "gait" and sex == "f":
@@ -1379,16 +1465,15 @@ def build_human(
     all_garment_specs: list[tuple[str, str]] = [(f, "cloth") for f in cloth_folders]
     all_garment_specs.append((shoe_folder, "shoe"))
 
-    # Eyewear (~38% of adults wear slim 2300 AR eyewear)
+    # A12 Eyewear (~66% of adults wear slim wraparound 2300 eyewear in bright summer sun!)
     if eyewear is None:
-        eyewear = (age_group != "child") and (rnd.random() < 0.38)
+        eyewear = (age_group != "child") and (rnd.random() < 0.66)
     if eyewear:
         all_garment_specs.append((rnd.choice(GLASSES_CATALOG), "glasses"))
 
-    # Hat (~14% of adults wear MakeHuman fedora if no parasol)
-    has_hat = allow_hat and not with_parasol and age_group != "child" and (rnd.random() < 0.14)
-    if has_hat:
-        all_garment_specs.append((rnd.choice(("fedora01", "fedora_cocked")), "hat"))
+    # A12 Wide-brimmed summer sun hats (~38% of adults when not carrying a parasol)
+    has_wide_hat = allow_hat and (not with_parasol) and (age_group != "child") and (rnd.random() < 0.38)
+    has_wrap = (age_group != "child") and (exo_kind != "carry") and (rnd.random() < 0.42)
 
     # Load and fit shoes first so we know exact shoe-sole Z floor!
     fitted_garments: list[tuple[str, str, dict, np.ndarray]] = []
@@ -1550,6 +1635,10 @@ def build_human(
 
     if with_parasol:
         _attach_real_parasol(name, arm_obj, head_pos, coll, rnd)
+    if has_wide_hat:
+        _attach_wide_brim_hat(name, arm_obj, head_pos, tail_pos, coll, rnd)
+    if has_wrap:
+        _attach_draped_wrap(name, arm_obj, head_pos, coll, rnd)
     if carry in ("backpack", "backpack_coffee"):
         _attach_backpack(name, arm_obj, head_pos, coll, rnd)
     if carry == "satchel":
@@ -1875,86 +1964,179 @@ def pose_standing(h: dict, variant: int = 0, t_sec: float = 0.0) -> None:
 
 
 def pose_sitting(h: dict, variant: int = 0, t_sec: float = 0.0, seat_height: float = 0.45) -> None:
-    """Natural seated posture on benches, café chairs, and autonomous passenger pods (feet planted at Z=0)."""
+    """Natural, varied seated postures (6 distinct asymmetric templates) for benches, café chairs,
+    Walbrook stone steps, and open-sided passenger pods (feet firmly planted at Z=0)."""
     seed = h["seed"]
     arm_len = h["arm_len"]
     leg_len = h["leg_len"]
-    # Pelvis drops from standing hip height (~leg_len + 0.08) down to seat_height + 0.08
     hip_stand_z = h["head"]["pelvis"].z
     hip_drop = (seat_height + 0.07) - hip_stand_z
 
-    lean = 0.10 if variant % 3 == 0 else (-0.06 if variant % 3 == 1 else 0.04)
-    head_yaw = (0.24 if variant % 2 == 0 else -0.22) + 0.08 * math.sin(0.55 * t_sec + seed)
-    head_pitch = 0.03 * math.sin(0.95 * t_sec + seed * 1.4)
+    v = abs(int(variant)) % 6
+    breathe = 0.025 * math.sin(0.95 * t_sec + seed * 1.4)
+    sway = 0.07 * math.sin(0.55 * t_sec + seed)
+    gest = 0.03 * math.sin(1.25 * t_sec + seed)
+
+    # Six genuinely distinct seated upper-body, arm & foot configurations (eliminates B8 cloned poses!)
+    if v == 0:
+        # Relaxed lean-back, right foot extended, left hand on knee, looking left
+        lean, twist = -0.10, -0.06
+        head_yaw, head_pitch = 0.28 + sway, 0.04 + breathe
+        arms_ik = {
+            "l": (Vector((-0.02, -0.26, -arm_len * 0.54)), Vector((0.26, 0.14, -0.45))),
+            "r": (Vector((-0.10, -0.18, -arm_len * 0.58)), Vector((-0.30, 0.16, -0.45))),
+        }
+        fl_x, fr_x = 0.11, -0.12
+        fl_y, fr_y = -leg_len * 0.34, -leg_len * 0.48
+        fl_yaw, fr_yaw = 0.10, -0.14
+    elif v == 1:
+        # Leaning forward engaged in conversation, elbows near knees, gesturing gently
+        lean, twist = 0.16, 0.08
+        head_yaw, head_pitch = -0.26 + sway, -0.04 + breathe
+        arms_ik = {
+            "l": (Vector((-0.05, -0.34, -arm_len * 0.46 + gest)), Vector((0.28, 0.08, -0.42))),
+            "r": (Vector((0.06, -0.35, -arm_len * 0.42 - gest)), Vector((-0.26, 0.08, -0.42))),
+        }
+        fl_x, fr_x = 0.13, -0.11
+        fl_y, fr_y = -leg_len * 0.30, -leg_len * 0.26
+        fl_yaw, fr_yaw = 0.16, -0.12
+    elif v == 2:
+        # Casual side-turn on bench: left arm draped back along seat rail, right hand in lap
+        lean, twist = -0.05, 0.15
+        head_yaw, head_pitch = -0.32 + sway, 0.05 + breathe
+        arms_ik = {
+            "l": (Vector((0.28, 0.12, -arm_len * 0.32)), Vector((0.35, 0.45, -0.20))),
+            "r": (Vector((0.04, -0.25, -arm_len * 0.52)), Vector((-0.22, 0.16, -0.45))),
+        }
+        fl_x, fr_x = 0.15, -0.08
+        fl_y, fr_y = -leg_len * 0.44, -leg_len * 0.36
+        fl_yaw, fr_yaw = 0.20, 0.04
+    elif v == 3:
+        # Contemplative upright gaze toward landmarks, ankles tucked asymmetrically, hands clasped low
+        lean, twist = 0.02, -0.12
+        head_yaw, head_pitch = 0.18 + sway, 0.12 + breathe
+        arms_ik = {
+            "l": (Vector((-0.09, -0.26, -arm_len * 0.56)), Vector((0.24, 0.15, -0.45))),
+            "r": (Vector((0.09, -0.26, -arm_len * 0.56)), Vector((-0.24, 0.15, -0.45))),
+        }
+        fl_x, fr_x = 0.07, -0.14
+        fl_y, fr_y = -leg_len * 0.46, -leg_len * 0.25
+        fl_yaw, fr_yaw = -0.04, -0.18
+    elif v == 4:
+        # Relaxed reverse side-turn: right arm draped along backrest, left hand resting on thigh
+        lean, twist = -0.07, -0.15
+        head_yaw, head_pitch = 0.30 + sway, 0.02 + breathe
+        arms_ik = {
+            "l": (Vector((-0.03, -0.27, -arm_len * 0.50)), Vector((0.24, 0.15, -0.45))),
+            "r": (Vector((-0.28, 0.12, -arm_len * 0.34)), Vector((-0.35, 0.45, -0.20))),
+        }
+        fl_x, fr_x = 0.08, -0.15
+        fl_y, fr_y = -leg_len * 0.36, -leg_len * 0.45
+        fl_yaw, fr_yaw = -0.02, -0.22
+    else:
+        # Reading/relaxing forward tilt with relaxed knees apart and hand raised gently
+        lean, twist = 0.11, 0.04
+        head_yaw, head_pitch = -0.10 + sway, -0.18 + breathe
+        arms_ik = {
+            "l": (Vector((-0.06, -0.32, -arm_len * 0.44)), Vector((0.24, 0.14, -0.45))),
+            "r": (Vector((0.04, -0.31, -arm_len * 0.40)), Vector((-0.24, 0.14, -0.45))),
+        }
+        fl_x, fr_x = 0.14, -0.13
+        fl_y, fr_y = -leg_len * 0.38, -leg_len * 0.32
+        fl_yaw, fr_yaw = 0.14, -0.14
 
     rots = {
-        "pelvis": rot(X=-0.12),
-        "spine_01": rot(X=0.06 + lean * 0.4),
-        "spine_02": rot(X=0.06 + lean * 0.6),
+        "pelvis": rot(X=-0.12 + lean * 0.25, Z=twist * 0.35),
+        "spine_01": rot(X=0.06 + lean * 0.40, Z=twist * 0.35),
+        "spine_02": rot(X=0.05 + lean * 0.45, Z=twist * 0.30),
         "spine_03": rot(X=0.02),
         "neck_01": rot(Z=head_yaw * 0.4, X=head_pitch * 0.4),
         "head": rot(Z=head_yaw * 0.6, X=head_pitch * 0.6),
     }
 
-    gest = 0.03 * math.sin(1.3 * t_sec + seed)
-    arms_ik: dict[str, tuple[Vector, Vector | None]] = {
-        "l": (Vector((-0.02, -0.26, -arm_len * 0.52)), Vector((0.24, 0.15, -0.45))),
-        "r": (Vector((0.02, -0.28, -arm_len * 0.48 + gest)), Vector((-0.24, 0.15, -0.45))),
-    }
     if h["carry"] in ("coffee_r", "backpack_coffee"):
         arms_ik["r"] = (Vector((-0.03, -0.30, -arm_len * 0.34)), Vector((-0.24, 0.16, -0.45)))
     elif h["carry"] == "phone_r":
         arms_ik["r"] = (Vector((0.02, -0.29, -arm_len * 0.34)), Vector((-0.24, 0.16, -0.45)))
-        rots["head"] = rot(X=-0.22, Z=0.05)
+        rots["head"] = rot(X=-0.22, Z=0.06)
 
-    # Varied natural foot placement (narrow seated ankle width, shifted forward ~0.34 m, firmly planted at Z=0!)
-    narrow_l = 0.105 - h["head"]["foot_l"].x
-    narrow_r = -0.105 - h["head"]["foot_r"].x
-    fwd_l = -leg_len * (0.40 if variant % 2 == 0 else 0.34)
-    fwd_r = -leg_len * (0.34 if variant % 2 == 0 else 0.44)
+    narrow_l = fl_x - h["head"]["foot_l"].x
+    narrow_r = fr_x - h["head"]["foot_r"].x
     _apply_pose(
         h,
         rots,
         hips=(0.0, 0.06, hip_drop),
         feet={
-            "l": ((narrow_l, fwd_l, 0.0), 0.08, 0.0),
-            "r": ((narrow_r, fwd_r, 0.0), -0.10, 0.0),
+            "l": ((narrow_l, fl_y, 0.0), fl_yaw, 0.0),
+            "r": ((narrow_r, fr_y, 0.0), fr_yaw, 0.0),
         },
         arms_ik=arms_ik,
     )
 
 
 def pose_sitting_lawn(h: dict, variant: int = 0, t_sec: float = 0.0) -> None:
-    """Relaxed seated-on-grass/blanket posture for summer churchyard lawns."""
+    """Five varied, relaxed seated-on-blanket postures for St Paul's churchyard meadow."""
     seed = h["seed"]
     arm_len = h["arm_len"]
     leg_len = h["leg_len"]
     hip_drop = 0.10 - h["head"]["pelvis"].z
+    v = abs(int(variant)) % 5
+    sway = 0.06 * math.sin(0.5 * t_sec + seed)
 
-    head_yaw = (0.26 if variant % 2 == 0 else -0.24) + 0.07 * math.sin(0.5 * t_sec + seed)
-    rots = {
-        "pelvis": rot(X=-0.14),
-        "spine_01": rot(X=0.06),
-        "spine_02": rot(X=0.08),
-        "head": rot(X=-0.03, Z=head_yaw),
-    }
-    if variant % 2 == 0:
+    if v == 0:
+        # Leaning back on right hand, left arm resting on bent knee, gazing up slightly
+        rots = {"pelvis": rot(X=-0.18), "spine_01": rot(X=0.04, Z=-0.08), "spine_02": rot(X=0.04), "head": rot(X=0.10, Z=0.28 + sway)}
         arms_ik = {
-            "l": (Vector((-0.02, -0.24, -arm_len * 0.46)), Vector((0.26, 0.15, -0.45))),
-            "r": (Vector((-0.14, 0.16, -arm_len * 0.72)), Vector((-0.20, 0.40, -0.20))),
+            "l": (Vector((-0.02, -0.26, -arm_len * 0.44)), Vector((0.26, 0.15, -0.45))),
+            "r": (Vector((-0.16, 0.18, -arm_len * 0.72)), Vector((-0.20, 0.42, -0.20))),
         }
         feet = {
-            "l": ((0.14, -leg_len * 0.52, 0.01), 0.24, 0.15),
-            "r": ((-0.12, -leg_len * 0.44, 0.01), -0.26, 0.12),
+            "l": ((0.14, -leg_len * 0.54, 0.01), 0.24, 0.15),
+            "r": ((-0.12, -leg_len * 0.42, 0.01), -0.28, 0.12),
+        }
+    elif v == 1:
+        # Leaning back on BOTH hands enjoying the June morning sun & St Paul's view
+        rots = {"pelvis": rot(X=-0.24), "spine_01": rot(X=-0.06), "spine_02": rot(X=-0.04), "head": rot(X=0.16, Z=-0.12 + sway)}
+        arms_ik = {
+            "l": (Vector((0.15, 0.20, -arm_len * 0.72)), Vector((0.22, 0.45, -0.18))),
+            "r": (Vector((-0.15, 0.20, -arm_len * 0.72)), Vector((-0.22, 0.45, -0.18))),
+        }
+        feet = {
+            "l": ((0.18, -leg_len * 0.68, 0.01), 0.18, 0.18),
+            "r": ((-0.16, -leg_len * 0.62, 0.01), -0.22, 0.14),
+        }
+    elif v == 2:
+        # Upright leaning slightly forward chatting, knees drawn comfortably close
+        rots = {"pelvis": rot(X=-0.08), "spine_01": rot(X=0.12, Z=0.10), "spine_02": rot(X=0.12), "head": rot(X=-0.04, Z=-0.26 + sway)}
+        arms_ik = {
+            "l": (Vector((-0.06, -0.32, -arm_len * 0.44)), Vector((0.28, 0.12, -0.42))),
+            "r": (Vector((0.06, -0.30, -arm_len * 0.46)), Vector((-0.28, 0.12, -0.42))),
+        }
+        feet = {
+            "l": ((0.08, -leg_len * 0.36, 0.01), 0.32, 0.08),
+            "r": ((-0.08, -leg_len * 0.38, 0.01), -0.34, 0.08),
+        }
+    elif v == 3:
+        # Propped on left hand, right leg stretched long, reading/holding cup
+        rots = {"pelvis": rot(X=-0.15), "spine_01": rot(X=0.05, Z=0.08), "spine_02": rot(X=0.06), "head": rot(X=-0.14, Z=0.14 + sway)}
+        arms_ik = {
+            "l": (Vector((0.16, 0.16, -arm_len * 0.70)), Vector((0.20, 0.40, -0.20))),
+            "r": (Vector((0.02, -0.28, -arm_len * 0.40)), Vector((-0.26, 0.15, -0.45))),
+        }
+        feet = {
+            "l": ((0.12, -leg_len * 0.42, 0.01), 0.22, 0.10),
+            "r": ((-0.18, -leg_len * 0.72, 0.01), -0.18, 0.18),
         }
     else:
+        # Relaxed cross-legged upright meditation/conversation pose
+        rots = {"pelvis": rot(X=-0.06), "spine_01": rot(X=0.06, Z=-0.06), "spine_02": rot(X=0.06), "head": rot(X=0.04, Z=0.22 + sway)}
         arms_ik = {
-            "l": (Vector((0.14, 0.16, -arm_len * 0.72)), Vector((0.20, 0.40, -0.20))),
-            "r": (Vector((0.02, -0.26, -arm_len * 0.44)), Vector((-0.26, 0.15, -0.45))),
+            "l": (Vector((0.04, -0.22, -arm_len * 0.56)), Vector((0.28, 0.14, -0.45))),
+            "r": (Vector((-0.04, -0.22, -arm_len * 0.56)), Vector((-0.28, 0.14, -0.45))),
         }
         feet = {
-            "l": ((0.10, -leg_len * 0.46, 0.01), 0.18, 0.12),
-            "r": ((-0.16, -leg_len * 0.56, 0.01), -0.20, 0.15),
+            "l": ((-0.04, -leg_len * 0.34, 0.02), -0.45, 0.12),
+            "r": ((0.04, -leg_len * 0.36, 0.02), 0.45, 0.12),
         }
     _apply_pose(h, rots, hips=(0.0, 0.10, hip_drop), feet=feet, arms_ik=arms_ik)
 
@@ -2014,33 +2196,58 @@ def pose_custom(
     _apply_pose(h, rots, hips=hips, feet=feet_norm, arms_ik=arms_ik if arms_ik else None)
 
 
-def pose_cycling(h: dict, pedal_phase: float) -> None:
-    """Upright city-commuter cyclist pose (leaning naturally forward to handlebars, pedalling in phase)."""
+def pose_cycling(h: dict, pedal_phase: float, is_cargo: bool = False) -> None:
+    """B8-fixed city-commuter / cargo cyclist pose: pelvis seated squarely on the saddle, both
+    ankles/feet locked onto the exact external pedal coordinates (x = +/-0.175 m, clearing frame &
+    cargo box completely), and hands resting cleanly on the handlebar grips."""
+    hp = h["head"]
     arm_len = h["arm_len"]
+    # Exact bike-to-rider coordinates matching `_build_bicycle_mesh` in crowd.py:
+    # Rider armature origin sits at bike-local (0.0, 0.44, 0.0) for cargo or (0.0, 0.30, 0.0) for commuter.
+    # Bottom bracket sits at bike-local (0.0, +0.08, 0.31) for cargo or (0.0, -0.02, 0.31) for commuter.
+    # => Crank center relative to rider origin:
+    bb_y = -0.36 if is_cargo else -0.32
+    bb_z = 0.31
     crank_r = 0.155
+    pedal_x = 0.175  # cleanly outside chainstay/frame tubes!
+
     s, c = math.sin(pedal_phase), math.cos(pedal_phase)
-    ly = -0.24 - crank_r * c
-    lz = 0.28 + crank_r * s
-    ry = -0.24 + crank_r * c
-    rz = 0.28 - crank_r * s
+    # Exact pedal positions in rider local space + ankle height offset (+0.075 m above pedal top)
+    fl_target = Vector((pedal_x, bb_y - crank_r * c, bb_z + crank_r * s + 0.075))
+    fr_target = Vector((-pedal_x, bb_y + crank_r * c, bb_z - crank_r * s + 0.075))
+
+    # Seat pelvis squarely on the saddle top (z ~ 0.96 m -> pelvis joint ~ 0.99 m)
+    saddle_pelvis_z = 0.98 if is_cargo else 0.97
+    hip_drop = saddle_pelvis_z - hp["pelvis"].z
 
     rots = {
-        "pelvis": rot(X=0.22),
-        "spine_01": rot(X=0.14),
-        "spine_02": rot(X=0.10),
-        "head": rot(X=-0.22),
+        "pelvis": rot(X=0.16),
+        "spine_01": rot(X=0.12),
+        "spine_02": rot(X=0.08),
+        "spine_03": rot(X=0.04),
+        "neck_01": rot(X=-0.10),
+        "head": rot(X=-0.18),
     }
+    # Lock hands directly onto the exact handlebar grip coordinates in rider-local space!
+    # Cargo bike: rider at y=0.44, handlebar grips at (±0.27, -0.14, 1.08) -> rider-local (±0.27, -0.58, 1.08)
+    # Commuter:   rider at y=0.30, handlebar grips at (±0.26, -0.40, 1.04) -> rider-local (±0.26, -0.70, 1.04)
+    grip_x = 0.27 if is_cargo else 0.26
+    grip_y = -0.58 if is_cargo else -0.70
+    grip_z = 1.08 if is_cargo else 1.04
+    # Approximate posed shoulder location (shifted by hip_drop + forward spine lean)
+    sh_l_approx = hp["upperarm_l"] + Vector((0.0, -0.14, hip_drop - 0.03))
+    sh_r_approx = hp["upperarm_r"] + Vector((0.0, -0.14, hip_drop - 0.03))
     arms_ik = {
-        "l": (Vector((0.04, -arm_len * 0.72, -arm_len * 0.30)), Vector((0.25, 0.15, -0.45))),
-        "r": (Vector((-0.04, -arm_len * 0.72, -arm_len * 0.30)), Vector((-0.25, 0.15, -0.45))),
+        "l": (Vector((grip_x, grip_y, grip_z)) - sh_l_approx, Vector((0.28, 0.20, -0.55))),
+        "r": (Vector((-grip_x, grip_y, grip_z)) - sh_r_approx, Vector((-0.28, 0.20, -0.55))),
     }
     _apply_pose(
         h,
         rots,
-        hips=(0.0, 0.10, -0.10),
+        hips=(0.0, 0.02, hip_drop),
         feet={
-            "l": ((0.04, ly, lz), 0.0, 0.0),
-            "r": ((-0.04, ry, rz), 0.0, 0.0),
+            "l": (tuple(fl_target - hp["foot_l"]), 0.0, 0.05),
+            "r": (tuple(fr_target - hp["foot_r"]), 0.0, 0.05),
         },
         arms_ik=arms_ik,
     )
