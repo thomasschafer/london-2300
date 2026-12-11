@@ -30,6 +30,7 @@ from london2300.build import build_scene
 from london2300.camera import (
     EXTRA_VIEWS_BY_CLIP,
     KEY_MOMENTS_BY_CLIP,
+    _angles_to_axes_np,
     pose_camera_at_frame,
     pose_camera_static,
 )
@@ -37,15 +38,20 @@ from london2300.config import CLIP_DURATIONS, DEFAULT_CLIP, FPS, FRAMES_DIR, REN
 from london2300.crowd import animate_street_life
 from london2300.postprocess import (
     DEFAULT_POST_CONFIG,
+    _measure_scene_awb_target,
     _measure_scene_ev_target,
     compute_lagged_ae_sequence,
+    compute_lagged_awb_sequence,
+    compute_shutter_sec,
     compute_trajectory_ae_ev,
+    compute_trajectory_awb_gains,
     load_exr_via_bpy,
     process_hdr_frame,
     save_rgb_png,
 )
 from london2300.streets import animate_walbrook
 from london2300.vertical_city import animate_vertical_city
+from london2300.video_post import encode_sequence_with_device_post
 from london2300.wildlife import animate_wildlife
 
 
@@ -71,12 +77,24 @@ def _set_output_format(scene: bpy.types.Scene, use_exr: bool) -> None:
         scene.render.image_settings.color_depth = "8"
 
 
-def _render_raw_frame(state, frame: int, filepath: str, motion_blur: bool = True) -> float:
+def _render_raw_frame(
+    state,
+    frame: int,
+    filepath: str,
+    motion_blur: bool = True,
+    shutter_sec: float | None = None,
+) -> float:
+    t_sec = frame / float(FPS)
+    if motion_blur:
+        if shutter_sec is None:
+            ae_ev = compute_trajectory_ae_ev(t_sec, clip=state.clip)
+            shutter_sec = compute_shutter_sec(ae_ev)
+        state.scene.render.motion_blur_shutter = float(shutter_sec * FPS)
     animate_street_life(state.street_life, state.scene, frame, fps=FPS, motion_blur=motion_blur)
     animate_vertical_city(state.vertical_city, state.scene, frame, fps=FPS, motion_blur=motion_blur)
     animate_air_traffic(state.air_traffic, state.scene, frame, fps=FPS, motion_blur=motion_blur)
     animate_wildlife(state.wildlife, state.scene, frame, fps=FPS, motion_blur=motion_blur)
-    animate_walbrook(state.materials, frame / float(FPS))
+    animate_walbrook(state.materials, t_sec)
     pose_camera_at_frame(state.scene, state.camera, state.trajectory, frame, fps=FPS, keyframe_motion_blur=motion_blur)
     state.scene.render.filepath = filepath
     t0 = time.time()
@@ -92,20 +110,39 @@ def _render_frame_with_post(
     apply_post: bool = True,
     keep_exr: bool = False,
 ) -> tuple[float, float]:
-    """Render `frame` and apply the linear-HDR smart-glasses camera post-processing pipeline.
+    """Render `frame` with exposure-driven short shutter and apply the head-cam optical/ISP pipeline.
+    100% deterministic per frame for distributed multi-worker Runpod rendering.
     Returns `(render_sec, post_sec)`."""
+    t_sec = frame / float(FPS)
+    ae_ev = compute_trajectory_ae_ev(t_sec, clip=state.clip)
+    shutter_sec = compute_shutter_sec(ae_ev)
+
     if not apply_post:
         _set_output_format(state.scene, use_exr=False)
-        return _render_raw_frame(state, frame, out_png_path, motion_blur=motion_blur), 0.0
+        return _render_raw_frame(state, frame, out_png_path, motion_blur=motion_blur, shutter_sec=shutter_sec), 0.0
 
     _set_output_format(state.scene, use_exr=True)
     exr_path = os.path.splitext(out_png_path)[0] + ".exr"
-    dt_ren = _render_raw_frame(state, frame, exr_path, motion_blur=motion_blur)
+    dt_ren = _render_raw_frame(state, frame, exr_path, motion_blur=motion_blur, shutter_sec=shutter_sec)
 
     t_p0 = time.time()
     hdr = load_exr_via_bpy(exr_path)
-    ae_ev = compute_trajectory_ae_ev(frame / float(FPS), clip=state.clip)
-    rgb_u8 = process_hdr_frame(hdr, frame_seed=frame, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+    awb_gains = compute_trajectory_awb_gains(t_sec, clip=state.clip)
+    rs_deltas = (
+        state.trajectory.rolling_shutter_deltas(t_sec, hdr.shape[0], DEFAULT_POST_CONFIG.rolling_shutter_sec)
+        if motion_blur
+        else None
+    )
+    cam_axes = state.trajectory.camera_axes(t_sec)
+    rgb_u8 = process_hdr_frame(
+        hdr,
+        frame_seed=frame,
+        ae_ev_offset=ae_ev,
+        awb_gains=awb_gains,
+        rolling_shutter_deltas=rs_deltas,
+        camera_axes=cam_axes,
+        cfg=DEFAULT_POST_CONFIG,
+    )
     save_rgb_png(rgb_u8, out_png_path)
     if not keep_exr and os.path.exists(exr_path):
         os.remove(exr_path)
@@ -169,7 +206,18 @@ def cmd_still(args: argparse.Namespace) -> None:
                 tp0 = time.time()
                 hdr = load_exr_via_bpy(exr_path)
                 ae_ev = _measure_scene_ev_target(hdr, DEFAULT_POST_CONFIG.base_ev)
-                rgb_u8 = process_hdr_frame(hdr, frame_seed=1000 + idx, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+                awb_gains = _measure_scene_awb_target(hdr)
+                import math as _math
+                cam_axes = _angles_to_axes_np(_math.radians(target[3]), _math.radians(target[4]), 0.0)
+                rgb_u8 = process_hdr_frame(
+                    hdr,
+                    frame_seed=1000 + idx,
+                    ae_ev_offset=ae_ev,
+                    awb_gains=awb_gains,
+                    rolling_shutter_deltas=None,
+                    camera_axes=cam_axes,
+                    cfg=DEFAULT_POST_CONFIG,
+                )
                 save_rgb_png(rgb_u8, out_path)
                 if not args.keep_exr and os.path.exists(exr_path):
                     os.remove(exr_path)
@@ -195,8 +243,9 @@ def cmd_still(args: argparse.Namespace) -> None:
                 keep_exr=args.keep_exr,
             )
             ae_ev = compute_trajectory_ae_ev(target, clip=clip) if apply_post else 0.0
+            shutter_inv = int(round(1.0 / compute_shutter_sec(ae_ev)))
             print(
-                f"still {filename} (clip {clip}, t={target:.2f}s, f={frame}, AE={ae_ev:+.2f}EV): "
+                f"still {filename} (clip {clip}, t={target:.2f}s, f={frame}, AE={ae_ev:+.2f}EV, 1/{shutter_inv}s): "
                 f"{dt_ren:.1f}s render + {dt_post:.2f}s post -> {out_path}",
                 flush=True,
             )
@@ -281,55 +330,97 @@ def cmd_preview(args: argparse.Namespace) -> None:
     if apply_post:
         _set_output_format(state.scene, use_exr=True)
         ev_targets: list[float] = []
+        awb_targets: list[tuple[float, float, float]] = []
         exr_paths: list[str] = []
         for idx, f in enumerate(frames_list):
             exr_path = os.path.join(tmp_dir, f"{idx:05d}.exr")
             dt = _render_raw_frame(state, f, exr_path, motion_blur=not args.no_motion_blur)
             hdr = load_exr_via_bpy(exr_path)
             ev_targets.append(_measure_scene_ev_target(hdr, DEFAULT_POST_CONFIG.base_ev))
+            awb_targets.append(_measure_scene_awb_target(hdr))
             exr_paths.append(exr_path)
-            if idx % 15 == 0 or idx == len(frames_list) - 1:
+            if idx % 20 == 0 or idx == len(frames_list) - 1:
+                sh_inv = int(round(1.0 / compute_shutter_sec(compute_trajectory_ae_ev(f / float(FPS), clip=clip))))
                 print(
-                    f"preview clip {clip} render {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s, "
-                    f"target_AE={ev_targets[-1]:+.2f}EV",
+                    f"preview clip {clip} render {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s, 1/{sh_inv}s): "
+                    f"{dt:.2f}s, target_AE={ev_targets[-1]:+.2f}EV",
                     flush=True,
                 )
 
         dt_step = step / float(FPS)
-        ev_lagged = compute_lagged_ae_sequence(ev_targets, dt=dt_step, tau_sec=0.68)
+        ev_lagged = compute_lagged_ae_sequence(ev_targets, dt=dt_step, wn=3.0, zeta=0.60)
+        awb_lagged = compute_lagged_awb_sequence(awb_targets, dt=dt_step, tau_sec=2.0)
         t_post0 = time.time()
-        for idx, (f, exr_path, ae_ev) in enumerate(zip(frames_list, exr_paths, ev_lagged)):
+        use_mb = not args.no_motion_blur
+        for idx, (f, exr_path, ae_ev, awb_g) in enumerate(zip(frames_list, exr_paths, ev_lagged, awb_lagged)):
+            t_sec = f / float(FPS)
             hdr = load_exr_via_bpy(exr_path)
-            rgb_u8 = process_hdr_frame(hdr, frame_seed=f, ae_ev_offset=ae_ev, cfg=DEFAULT_POST_CONFIG)
+            rs_deltas = (
+                state.trajectory.rolling_shutter_deltas(t_sec, hdr.shape[0], DEFAULT_POST_CONFIG.rolling_shutter_sec)
+                if use_mb
+                else None
+            )
+            cam_axes = state.trajectory.camera_axes(t_sec)
+            rgb_u8 = process_hdr_frame(
+                hdr,
+                frame_seed=f,
+                ae_ev_offset=ae_ev,
+                awb_gains=awb_g,
+                rolling_shutter_deltas=rs_deltas,
+                camera_axes=cam_axes,
+                cfg=DEFAULT_POST_CONFIG,
+            )
             save_rgb_png(rgb_u8, os.path.join(tmp_dir, f"{idx:05d}.png"))
             os.remove(exr_path)
         print(
             f"Camera post-processed {len(frames_list)} preview frames (clip {clip}) in {time.time() - t_post0:.1f}s "
-            f"(AE range {min(ev_lagged):+.2f}..{max(ev_lagged):+.2f} EV)",
+            f"(AE range {min(ev_lagged):+.2f}..{max(ev_lagged):+.2f} EV, "
+            f"AWB R {min(a[0] for a in awb_lagged):.3f}..{max(a[0] for a in awb_lagged):.3f})",
             flush=True,
         )
+        # Emit compact 1.5 s AE/AWB calibration profile for matching distributed trajectory curves
+        stride = max(1, int(round(1.5 / max(dt_step, 1e-3))))
+        cal_pts = [
+            f"({frames_list[i] / FPS:.1f}s:EV={ev_targets[i]:+.2f},R={awb_targets[i][0]:.3f},B={awb_targets[i][2]:.3f})"
+            for i in range(0, len(frames_list), stride)
+        ]
+        print(f"AE/AWB profile clip {clip}: " + " ".join(cal_pts), flush=True)
     else:
         _set_output_format(state.scene, use_exr=False)
         for idx, f in enumerate(frames_list):
             out_path = os.path.join(tmp_dir, f"{idx:05d}.png")
             dt = _render_raw_frame(state, f, out_path, motion_blur=not args.no_motion_blur)
-            if idx % 15 == 0 or idx == len(frames_list) - 1:
+            if idx % 20 == 0 or idx == len(frames_list) - 1:
                 print(f"preview clip {clip} {idx + 1}/{len(frames_list)} (f={f:04d}, t={f / FPS:.2f}s): {dt:.2f}s", flush=True)
 
     in_fps = FPS / float(step)
-    ffmpeg_cmd = [
-        "ffmpeg", "-y",
-        "-framerate", f"{in_fps:.6f}",
-        "-i", os.path.join(tmp_dir, "%05d.png"),
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-        "-r", str(FPS),
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-crf", "21",
-        "-movflags", "+faststart",
-        out_mp4,
-    ]
-    subprocess.run(ffmpeg_cmd, check=True)
+    if apply_post:
+        encode_sequence_with_device_post(
+            clip_specs=[(clip, tmp_dir)],
+            out_mp4=out_mp4,
+            in_fps=in_fps,
+            out_fps=FPS,
+            bitrate_1080p_mbps=args.bitrate,
+            gop=30,
+            codec=args.codec,
+            temporal_nr_strength=0.28,
+            enable_glitches=not args.no_glitches,
+            check_gaps=False,
+        )
+    else:
+        ffmpeg_cmd = [
+            "ffmpeg", "-y",
+            "-framerate", f"{in_fps:.6f}",
+            "-i", os.path.join(tmp_dir, "%05d.png"),
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-r", str(FPS),
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-crf", "21",
+            "-movflags", "+faststart",
+            out_mp4,
+        ]
+        subprocess.run(ffmpeg_cmd, check=True)
     if not args.keep_frames:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     print(f"Preview clip {clip} ({len(frames_list)} rendered frames, {time.time() - t_start:.1f}s) -> {out_mp4}", flush=True)
@@ -369,12 +460,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(sp_frames, default_samples=96, default_scale=100)
     sp_frames.set_defaults(func=cmd_frames)
 
-    sp_prev = sub.add_parser("preview", help="Render a low-res local preview clip as H.264 MP4")
+    sp_prev = sub.add_parser("preview", help="Render a low-res local preview clip through the full device pipeline")
     sp_prev.add_argument("--t0", type=float, default=0.0)
     sp_prev.add_argument("--t1", type=float, default=None)
-    sp_prev.add_argument("--step", type=int, default=_env_int("STEP", 3))
+    sp_prev.add_argument("--step", type=int, default=_env_int("STEP", 2))
     sp_prev.add_argument("--out", default=None)
     sp_prev.add_argument("--keep-frames", action="store_true")
+    sp_prev.add_argument("--bitrate", type=float, default=12.0, help="Equivalent 1080p device bitrate in Mbps (default 12)")
+    sp_prev.add_argument("--codec", default="h264", choices=["h264", "hevc"])
+    sp_prev.add_argument("--no-glitches", action="store_true")
     add_common(sp_prev, default_samples=6, default_scale=30)
     sp_prev.set_defaults(func=cmd_preview)
 

@@ -98,7 +98,7 @@ def reset_scene(
     sc.render.use_persistent_data = os.environ.get("L2300_PERSISTENT", "1") != "0"
 
     sc.render.use_motion_blur = motion_blur
-    sc.render.motion_blur_shutter = 0.5  # 180-degree shutter
+    sc.render.motion_blur_shutter = 0.025  # Default daylight short shutter (~1/1200s); driven per frame by AE
     sc.render.motion_blur_position = "CENTER"
 
     sc.view_settings.view_transform = "AgX"

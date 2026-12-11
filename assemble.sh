@@ -1,31 +1,26 @@
 #!/bin/zsh
 # Join the rendered clips into the final video: hard jump cuts between clips, as when the wearer stops and restarts
-# recording. Writes a 1080p H.264 master and a 720p copy for phones.
+# recording. Runs the whole-sequence head-cam finishing pass (motion-aware temporal NR, rare capture glitches,
+# and a 12 Mbps GOP-30 device codec pass), then writes a 720p copy for phones.
 #   ./assemble.sh [out-name]          (default: london-2300)
 # Expects full frame sequences in frames/clipA, frames/clipB and frames/clipC (from runpod_render.py).
 set -euo pipefail
 cd "${0:A:h}"
 name=${1:-london-2300}
 mkdir -p renders/final
-inputs=() filters=""
-i=0
-for clip in A B C; do
-  dir=frames/clip$clip
-  frames=($dir/*.png(N))
-  n=${#frames}
-  [ "$n" -gt 0 ] || { echo "no frames in $dir" >&2; exit 1; }
-  first=${frames[1]:t:r}
-  last=${frames[-1]:t:r}
-  if [ $(( 10#$last - 10#$first + 1 )) -ne "$n" ]; then
-    echo "$dir has gaps: $n frames from $first to $last" >&2; exit 1
-  fi
-  inputs+=(-framerate 30 -start_number $((10#$first)) -i "$dir/%05d.png")
-  filters+="[$i:v]"
-  i=$((i + 1))
-done
-filters+="concat=n=$i:v=1[v]"
-ffmpeg -v error -y "${inputs[@]}" -filter_complex "$filters" -map "[v]" \
-  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -movflags +faststart "renders/final/$name.mp4"
+
+# Whole-sequence temporal NR + rare capture glitches + device codec pass (12 Mbps, GOP 30)
+.venv/bin/python -m london2300.video_post \
+  --clips A:frames/clipA B:frames/clipB C:frames/clipC \
+  --out "renders/final/$name.mp4" \
+  --bitrate 12.0 \
+  --gop 30 \
+  --codec h264 \
+  --temporal-nr 0.28
+
+# Phone-friendly 720p copy derived from the finished master
 ffmpeg -v error -y -i "renders/final/$name.mp4" -vf scale=-2:720 \
-  -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart "renders/final/$name-720p.mp4"
+  -c:v libx264 -preset medium -b:v 6.0M -maxrate 7.8M -bufsize 9.0M -g 30 -keyint_min 30 \
+  -pix_fmt yuv420p -movflags +faststart "renders/final/$name-720p.mp4"
+
 ls -la renders/final/$name*.mp4
