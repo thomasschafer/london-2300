@@ -1436,39 +1436,47 @@ def make_foliage_mat(name: str, rgb1: tuple[float, float, float], rgb2: tuple[fl
 
 
 def make_churchyard_lawn_mat(name: str = "churchyard_lawn") -> bpy.types.Material:
-    """Sun-dappled summer London park turf for St Paul's Churchyard lawns (Clip C only).
-    Combines macro dry/lush grass patches, subtle mowing variation, fine blade-scale noise,
-    contact AO darkening along kerbs/blankets/trees, and crisp multi-scale grass bump."""
+    """Sun-dappled summer London park turf for St Paul's Churchyard lawns (Clip C).
+    Combines macro lush vs dry straw-warmed turf, realistic worn foot-traffic bare-earth patches,
+    fine blade-level colour & roughness variation, subtle clover/daisy flecks, deep contact AO
+    along kerbs/blankets/trees, and crisp multi-scale blade bump."""
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
 
-    # Macro summer lawn patches (lush green vs slightly sun-warmed dry June patches)
+    # Macro summer lawn patches (lush shaded olive turf vs sun-warmed dry June patches)
     macro = nt.nodes.new("ShaderNodeTexNoise")
-    macro.inputs["Scale"].default_value = 0.22
-    macro.inputs["Detail"].default_value = 5.0
-    macro.inputs["Roughness"].default_value = 0.65
+    macro.inputs["Scale"].default_value = 0.24
+    macro.inputs["Detail"].default_value = 6.0
+    macro.inputs["Roughness"].default_value = 0.68
     nt.links.new(pos, macro.inputs["Vector"])
+
+    # Worn foot-traffic / sitting bare-earth & thinned-straw patches
+    worn_n = nt.nodes.new("ShaderNodeTexNoise")
+    worn_n.inputs["Scale"].default_value = 0.38
+    worn_n.inputs["Detail"].default_value = 5.0
+    worn_n.inputs["Roughness"].default_value = 0.72
+    nt.links.new(pos, worn_n.inputs["Vector"])
 
     # Medium turf clumping
     med = nt.nodes.new("ShaderNodeTexNoise")
-    med.inputs["Scale"].default_value = 2.6
+    med.inputs["Scale"].default_value = 3.4
     med.inputs["Detail"].default_value = 7.0
-    med.inputs["Roughness"].default_value = 0.72
+    med.inputs["Roughness"].default_value = 0.75
     nt.links.new(pos, med.inputs["Vector"])
 
-    # Fine individual grass-blade grain
+    # High-frequency individual grass-blade grain
     fine = nt.nodes.new("ShaderNodeTexNoise")
-    fine.inputs["Scale"].default_value = 24.0
+    fine.inputs["Scale"].default_value = 38.0
     fine.inputs["Detail"].default_value = 10.0
-    fine.inputs["Roughness"].default_value = 0.85
+    fine.inputs["Roughness"].default_value = 0.88
     nt.links.new(pos, fine.inputs["Vector"])
 
-    # Base lush turf vs sun-warmed olive-straw grass
+    # Base realistic London park olive-green vs warm sunlit June grass (never washed-out mint!)
     mix_macro = nt.nodes.new("ShaderNodeMix")
     mix_macro.data_type = "RGBA"
-    mix_macro.inputs["A"].default_value = (0.075, 0.155, 0.042, 1.0)
-    mix_macro.inputs["B"].default_value = (0.185, 0.215, 0.075, 1.0)
+    mix_macro.inputs["A"].default_value = (0.026, 0.066, 0.013, 1.0)
+    mix_macro.inputs["B"].default_value = (0.072, 0.102, 0.026, 1.0)
     macro_ramp = nt.nodes.new("ShaderNodeMapRange")
     macro_ramp.clamp = True
     macro_ramp.inputs["From Min"].default_value = 0.34
@@ -1476,62 +1484,79 @@ def make_churchyard_lawn_mat(name: str = "churchyard_lawn") -> bpy.types.Materia
     nt.links.new(macro.outputs["Fac"], macro_ramp.inputs["Value"])
     nt.links.new(macro_ramp.outputs["Result"], mix_macro.inputs["Factor"])
 
-    # High-frequency blade-to-blade colour speckle (breaks up CG smoothness completely!)
+    # High-frequency blade-to-blade colour speckle (dark root thatch vs sunlit blade tips)
     mix_blade = nt.nodes.new("ShaderNodeMix")
     mix_blade.data_type = "RGBA"
-    mix_blade.inputs["B"].default_value = (0.048, 0.095, 0.028, 1.0)
+    mix_blade.inputs["B"].default_value = (0.013, 0.032, 0.007, 1.0)
     blade_fac = nt.nodes.new("ShaderNodeMapRange")
     blade_fac.clamp = True
-    blade_fac.inputs["From Min"].default_value = 0.25
-    blade_fac.inputs["From Max"].default_value = 0.75
+    blade_fac.inputs["From Min"].default_value = 0.22
+    blade_fac.inputs["From Max"].default_value = 0.76
     blade_fac.inputs["To Min"].default_value = 0.0
-    blade_fac.inputs["To Max"].default_value = 0.52
+    blade_fac.inputs["To Max"].default_value = 0.65
     nt.links.new(fine.outputs["Fac"], blade_fac.inputs["Value"])
     nt.links.new(blade_fac.outputs["Result"], mix_blade.inputs["Factor"])
     nt.links.new(mix_macro.outputs["Result"], mix_blade.inputs["A"])
 
+    # Sparse worn dry-earth / trampled-straw patches (characteristic of real busy summer London lawns!)
+    worn_fac = nt.nodes.new("ShaderNodeMapRange")
+    worn_fac.clamp = True
+    worn_fac.inputs["From Min"].default_value = 0.65
+    worn_fac.inputs["From Max"].default_value = 0.79
+    worn_fac.inputs["To Min"].default_value = 0.0
+    worn_fac.inputs["To Max"].default_value = 0.68
+    nt.links.new(worn_n.outputs["Fac"], worn_fac.inputs["Value"])
+
+    mix_worn = nt.nodes.new("ShaderNodeMix")
+    mix_worn.data_type = "RGBA"
+    mix_worn.inputs["B"].default_value = (0.115, 0.090, 0.052, 1.0)  # worn dusty dry earth & trampled straw
+    nt.links.new(worn_fac.outputs["Result"], mix_worn.inputs["Factor"])
+    nt.links.new(mix_blade.outputs["Result"], mix_worn.inputs["A"])
+
     # Contact AO darkening around stone kerbs, picnic blankets, benches & tree trunks
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 4
+    ao.samples = 2
     ao.inputs["Distance"].default_value = 1.4
     ao_inv = nt.nodes.new("ShaderNodeMapRange")
     ao_inv.clamp = True
-    ao_inv.inputs["From Min"].default_value = 0.20
-    ao_inv.inputs["From Max"].default_value = 0.92
-    ao_inv.inputs["To Min"].default_value = 0.55
+    ao_inv.inputs["From Min"].default_value = 0.18
+    ao_inv.inputs["From Max"].default_value = 0.90
+    ao_inv.inputs["To Min"].default_value = 0.62
     ao_inv.inputs["To Max"].default_value = 0.0
     nt.links.new(ao.outputs["AO"], ao_inv.inputs["Value"])
 
     mix_ao = nt.nodes.new("ShaderNodeMix")
     mix_ao.data_type = "RGBA"
-    mix_ao.inputs["B"].default_value = (0.035, 0.062, 0.022, 1.0)
+    mix_ao.inputs["B"].default_value = (0.012, 0.025, 0.007, 1.0)
     nt.links.new(ao_inv.outputs["Result"], mix_ao.inputs["Factor"])
-    nt.links.new(mix_blade.outputs["Result"], mix_ao.inputs["A"])
+    nt.links.new(mix_worn.outputs["Result"], mix_ao.inputs["A"])
     nt.links.new(mix_ao.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Matte grass roughness with subtle variation
+    # Matte grass roughness & restrained specular so grazing sunlight doesn't wash the lawn pale white!
     rough_map = nt.nodes.new("ShaderNodeMapRange")
     rough_map.clamp = True
     rough_map.inputs["From Min"].default_value = 0.25
     rough_map.inputs["From Max"].default_value = 0.75
-    rough_map.inputs["To Min"].default_value = 0.76
-    rough_map.inputs["To Max"].default_value = 0.94
+    rough_map.inputs["To Min"].default_value = 0.82
+    rough_map.inputs["To Max"].default_value = 0.96
     nt.links.new(med.outputs["Fac"], rough_map.inputs["Value"])
     nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
-
-    if "Subsurface Weight" in bsdf.inputs:
-        bsdf.inputs["Subsurface Weight"].default_value = 0.14
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.12
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = 0.04
+        bsdf.inputs["Sheen Roughness"].default_value = 0.85
 
     # Combined medium + fine grass blade bump so raking morning sunlight catches turf grain
     h_mix = nt.nodes.new("ShaderNodeMath")
     h_mix.operation = "MULTIPLY_ADD"
-    h_mix.inputs[1].default_value = 0.65
+    h_mix.inputs[1].default_value = 0.72
     nt.links.new(fine.outputs["Fac"], h_mix.inputs[0])
     nt.links.new(med.outputs["Fac"], h_mix.inputs[2])
 
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.72
-    bump.inputs["Distance"].default_value = 0.06
+    bump.inputs["Strength"].default_value = 0.85
+    bump.inputs["Distance"].default_value = 0.055
     nt.links.new(h_mix.outputs["Value"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
@@ -1665,6 +1690,8 @@ class MaterialPalette:
     foliage_skygarden: bpy.types.Material
     bark_london_plane: bpy.types.Material
     bark_mediterranean: bpy.types.Material
+    bark_stone_pine: bpy.types.Material
+    bark_olive: bpy.types.Material
     leaf_london_plane: bpy.types.Material
     leaf_holm_oak: bpy.types.Material
     leaf_stone_pine: bpy.types.Material
@@ -2786,58 +2813,283 @@ def make_emissive_nav_mat(name: str, rgb: tuple[float, float, float], strength: 
 
 
 def make_london_plane_bark(name: str = "bark_london_plane") -> bpy.types.Material:
-    """Characteristic flaking mottled cream-olive-brown London plane bark over CC0 PBR bark normal."""
+    """Photorealistic flaking London plane bark (Platanus x acerifolia):
+    - Domain-warped organic rounded flaking bark plates (7-15 cm, NOT giant geometric camo decals!)
+    - Physical stepped flaking plate-edge relief bump via Voronoi DISTANCE_TO_EDGE + CC0 bark micro-normal
+    - Multi-age bark layers (dark cracked charcoal-olive old plates -> warm khaki-grey -> pale buff inner bark)
+    - Roughness contrast (rough outer bark vs smoother freshly exposed buff inner bark)
+    - Base root-flare damp urban grime & subtle low green moss/algae (Z < 1.4 m) + crotch AO darkening."""
     paths = polyhaven_pbr_paths("bark_brown_02", res="1k")
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
 
     mp = nt.nodes.new("ShaderNodeMapping")
-    mp.inputs["Scale"].default_value = (0.9, 0.9, 0.9)
+    mp.inputs["Scale"].default_value = (1.35, 1.35, 1.35)
     nt.links.new(pos, mp.inputs["Vector"])
     nor = _load_image_box(nt, paths["nor"], mp.outputs["Vector"], is_color=False)
     rough = _load_image_box(nt, paths["rough"], mp.outputs["Vector"], is_color=False)
 
-    # Elongated vertical flaking camo patches (Platanus x acerifolia)
-    camo_map = nt.nodes.new("ShaderNodeMapping")
-    camo_map.inputs["Scale"].default_value = (2.8, 2.8, 1.1)
-    nt.links.new(pos, camo_map.inputs["Vector"])
-    vor = nt.nodes.new("ShaderNodeTexVoronoi")
-    vor.inputs["Scale"].default_value = 1.9
-    nt.links.new(camo_map.outputs["Vector"], vor.inputs["Vector"])
+    # Strong organic domain warp so flaking bark plates have rounded, flowing botanical edges (zero polygonal tiles!)
+    warp_n = nt.nodes.new("ShaderNodeTexNoise")
+    warp_n.inputs["Scale"].default_value = 3.2
+    warp_n.inputs["Detail"].default_value = 5.0
+    warp_n.inputs["Roughness"].default_value = 0.58
+    nt.links.new(pos, warp_n.inputs["Vector"])
 
-    n_det = nt.nodes.new("ShaderNodeTexNoise")
-    n_det.inputs["Scale"].default_value = 6.5
-    n_det.inputs["Detail"].default_value = 6.0
-    nt.links.new(pos, n_det.inputs["Vector"])
+    warp_mix = nt.nodes.new("ShaderNodeMix")
+    warp_mix.data_type = "VECTOR"
+    warp_mix.inputs["Factor"].default_value = 0.34
+    nt.links.new(pos, warp_mix.inputs["A"])
+    nt.links.new(warp_n.outputs["Color"], warp_mix.inputs["B"])
 
-    mix_idx = nt.nodes.new("ShaderNodeMix")
-    mix_idx.data_type = "FLOAT"
-    mix_idx.inputs["Factor"].default_value = 0.35
-    nt.links.new(vor.outputs["Color"], mix_idx.inputs["A"])
-    nt.links.new(n_det.outputs["Fac"], mix_idx.inputs["B"])
+    # Smooth vertically elongated organic flaking patches (10-22 cm exfoliating bark sheets)
+    plate_map = nt.nodes.new("ShaderNodeMapping")
+    plate_map.inputs["Scale"].default_value = (5.2, 5.2, 3.0)
+    nt.links.new(warp_mix.outputs["Result"], plate_map.inputs["Vector"])
+
+    # Smooth-F1 + soft noise blend produces realistic exfoliating London plane plates without harsh tile borders!
+    n_patch = nt.nodes.new("ShaderNodeTexNoise")
+    n_patch.inputs["Scale"].default_value = 1.65
+    n_patch.inputs["Detail"].default_value = 4.0
+    n_patch.inputs["Roughness"].default_value = 0.52
+    nt.links.new(plate_map.outputs["Vector"], n_patch.inputs["Vector"])
+
+    vor_plate = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor_plate.feature = "SMOOTH_F1"
+    vor_plate.inputs["Scale"].default_value = 1.05
+    vor_plate.inputs["Smoothness"].default_value = 0.32
+    vor_plate.inputs["Randomness"].default_value = 0.88
+    nt.links.new(plate_map.outputs["Vector"], vor_plate.inputs["Vector"])
+
+    # Subtle plate-edge peeling lip ONLY for relief normal bump (never painted as black grout lines!)
+    vor_edge = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor_edge.feature = "DISTANCE_TO_EDGE"
+    vor_edge.inputs["Scale"].default_value = 1.05
+    vor_edge.inputs["Randomness"].default_value = 0.88
+    nt.links.new(plate_map.outputs["Vector"], vor_edge.inputs["Vector"])
+
+    edge_step = nt.nodes.new("ShaderNodeMapRange")
+    edge_step.interpolation_type = "SMOOTHSTEP"
+    edge_step.clamp = True
+    edge_step.inputs["From Min"].default_value = 0.0
+    edge_step.inputs["From Max"].default_value = 0.065
+    edge_step.inputs["To Min"].default_value = 0.0
+    edge_step.inputs["To Max"].default_value = 1.0
+    nt.links.new(vor_edge.outputs["Distance"], edge_step.inputs["Value"])
+
+    # Combine organic noise sheets + rounded Voronoi plates for authentic exfoliating mottling
+    plate_bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(vor_plate.outputs["Color"], plate_bw.inputs["Color"])
+    idx_mix = nt.nodes.new("ShaderNodeMix")
+    idx_mix.data_type = "FLOAT"
+    idx_mix.inputs["Factor"].default_value = 0.58
+    nt.links.new(plate_bw.outputs["Val"], idx_mix.inputs["A"])
+    nt.links.new(n_patch.outputs["Fac"], idx_mix.inputs["B"])
 
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.25
-    ramp.color_ramp.elements[0].color = (0.14, 0.13, 0.10, 1.0)  # dark olive-brown outer bark
-    e1 = ramp.color_ramp.elements.new(0.55)
-    e1.color = (0.28, 0.27, 0.20, 1.0)  # sage-khaki middle plate
-    ramp.color_ramp.elements[2].position = 0.78
-    ramp.color_ramp.elements[2].color = (0.48, 0.45, 0.36, 1.0)  # pale cream-buff fresh flake
-    nt.links.new(mix_idx.outputs["Result"], ramp.inputs["Fac"])
-    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    ramp.color_ramp.elements[0].position = 0.24
+    ramp.color_ramp.elements[0].color = (0.088, 0.082, 0.066, 1.0)  # dark weathered grey-brown outer bark
+    e1 = ramp.color_ramp.elements.new(0.47)
+    e1.color = (0.165, 0.158, 0.125, 1.0)  # mature London grey-olive bark
+    e2 = ramp.color_ramp.elements.new(0.67)
+    e2.color = (0.275, 0.258, 0.192, 1.0)  # warm khaki-olive mid flake
+    ramp.color_ramp.elements[3].position = 0.80
+    ramp.color_ramp.elements[3].color = (0.395, 0.360, 0.270, 1.0)  # freshly exposed pale cream-buff inner bark
+    nt.links.new(idx_mix.outputs["Result"], ramp.inputs["Fac"])
 
-    r_mul = nt.nodes.new("ShaderNodeMath")
-    r_mul.operation = "MULTIPLY"
-    r_mul.use_clamp = True
-    r_mul.inputs[1].default_value = 1.05
-    nt.links.new(rough.outputs["Color"], r_mul.inputs[0])
-    nt.links.new(r_mul.outputs["Value"], bsdf.inputs["Roughness"])
+    # Very subtle shadow lip on exfoliating plate edges (never dark tiled seams!)
+    edge_dark = nt.nodes.new("ShaderNodeMix")
+    edge_dark.data_type = "RGBA"
+    edge_dark.blend_type = "MULTIPLY"
+    edge_dark.inputs["Factor"].default_value = 0.10
+    nt.links.new(ramp.outputs["Color"], edge_dark.inputs["A"])
+    nt.links.new(edge_step.outputs["Result"], edge_dark.inputs["B"])
+
+    # Mature London plane lower bole (Z < 2.2 m): persistent darker fissured grey-brown bark + mossy root grime!
+    sep_z = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep_z.inputs["Vector"])
+    z_fissure = nt.nodes.new("ShaderNodeMapRange")
+    z_fissure.interpolation_type = "SMOOTHSTEP"
+    z_fissure.clamp = True
+    z_fissure.inputs["From Min"].default_value = 0.35
+    z_fissure.inputs["From Max"].default_value = 2.35
+    z_fissure.inputs["To Min"].default_value = 0.62
+    z_fissure.inputs["To Max"].default_value = 0.0
+    nt.links.new(sep_z.outputs["Z"], z_fissure.inputs["Value"])
+
+    lower_mix = nt.nodes.new("ShaderNodeMix")
+    lower_mix.data_type = "RGBA"
+    lower_mix.inputs["B"].default_value = (0.092, 0.084, 0.070, 1.0)  # rough persistent lower-trunk urban grey-brown
+    nt.links.new(z_fissure.outputs["Result"], lower_mix.inputs["Factor"])
+    nt.links.new(edge_dark.outputs["Result"], lower_mix.inputs["A"])
+
+    z_grime = nt.nodes.new("ShaderNodeMapRange")
+    z_grime.interpolation_type = "SMOOTHSTEP"
+    z_grime.clamp = True
+    z_grime.inputs["From Min"].default_value = 0.12
+    z_grime.inputs["From Max"].default_value = 1.25
+    z_grime.inputs["To Min"].default_value = 0.72
+    z_grime.inputs["To Max"].default_value = 0.0
+    nt.links.new(sep_z.outputs["Z"], z_grime.inputs["Value"])
+
+    grime_mul = nt.nodes.new("ShaderNodeMath")
+    grime_mul.operation = "MULTIPLY"
+    grime_mul.use_clamp = True
+    nt.links.new(z_grime.outputs["Result"], grime_mul.inputs[0])
+    nt.links.new(warp_n.outputs["Fac"], grime_mul.inputs[1])
+
+    grime_mix = nt.nodes.new("ShaderNodeMix")
+    grime_mix.data_type = "RGBA"
+    grime_mix.inputs["B"].default_value = (0.044, 0.056, 0.032, 1.0)  # damp mossy urban root-flare grime
+    nt.links.new(grime_mul.outputs["Value"], grime_mix.inputs["Factor"])
+    nt.links.new(lower_mix.outputs["Result"], grime_mix.inputs["A"])
+
+    # Subtle Cycles AO in branch crotches and root buttresses
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 2
+    ao.inputs["Distance"].default_value = 0.85
+    ao_mix = nt.nodes.new("ShaderNodeMix")
+    ao_mix.data_type = "RGBA"
+    ao_mix.blend_type = "MULTIPLY"
+    ao_mix.inputs["Factor"].default_value = 0.55
+    nt.links.new(grime_mix.outputs["Result"], ao_mix.inputs["A"])
+    nt.links.new(ao.outputs["AO"], ao_mix.inputs["B"])
+    nt.links.new(ao_mix.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Roughness: outer dark plates rough (~0.92), freshly flaked inner buff bark slightly smoother (~0.70)
+    r_inv = nt.nodes.new("ShaderNodeMapRange")
+    r_inv.clamp = True
+    r_inv.inputs["From Min"].default_value = 0.20
+    r_inv.inputs["From Max"].default_value = 0.88
+    r_inv.inputs["To Min"].default_value = 0.92
+    r_inv.inputs["To Max"].default_value = 0.70
+    nt.links.new(idx_mix.outputs["Result"], r_inv.inputs["Value"])
+    r_comb = nt.nodes.new("ShaderNodeMath")
+    r_comb.operation = "MULTIPLY"
+    r_comb.use_clamp = True
+    nt.links.new(rough.outputs["Color"], r_comb.inputs[0])
+    nt.links.new(r_inv.outputs["Result"], r_comb.inputs[1])
+    nt.links.new(r_comb.outputs["Value"], bsdf.inputs["Roughness"])
+
+    # Layered relief normal: PBR bark micro-normal + crisp stepped flaking plate edge bump + plate depth
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 0.92
+    nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
+
+    plate_h = nt.nodes.new("ShaderNodeMath")
+    plate_h.operation = "MULTIPLY_ADD"
+    plate_h.inputs[1].default_value = 0.65
+    nt.links.new(edge_step.outputs["Result"], plate_h.inputs[0])
+    nt.links.new(plate_bw.outputs["Val"], plate_h.inputs[2])
+
+    bump_plate = nt.nodes.new("ShaderNodeBump")
+    bump_plate.inputs["Strength"].default_value = 0.78
+    bump_plate.inputs["Distance"].default_value = 0.014
+    nt.links.new(plate_h.outputs["Value"], bump_plate.inputs["Height"])
+    nt.links.new(nm.outputs["Normal"], bump_plate.inputs["Normal"])
+    nt.links.new(bump_plate.outputs["Normal"], bsdf.inputs["Normal"])
+    return m
+
+
+def make_species_bark(
+    name: str,
+    outer_rgb: tuple[float, float, float],
+    fissure_rgb: tuple[float, float, float],
+    fissure_scale: tuple[float, float, float] = (8.0, 8.0, 2.2),
+    bump_strength: float = 0.85,
+) -> bpy.types.Material:
+    """Fissured Mediterranean bark (Italian stone pine terracotta-grey plates, holm oak dark cracked
+    bark, or pale silvery gnarled olive bark) with deep fissure relief, AO, and base soil grime."""
+    paths = polyhaven_pbr_paths("bark_brown_02", res="1k")
+    m, nt, bsdf = _new_principled(name)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    pos = geom.outputs["Position"]
+
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (1.4, 1.4, 1.4)
+    nt.links.new(pos, mp.inputs["Vector"])
+    nor = _load_image_box(nt, paths["nor"], mp.outputs["Vector"], is_color=False)
+    rough = _load_image_box(nt, paths["rough"], mp.outputs["Vector"], is_color=False)
+
+    # Vertical domain-warped bark fissures
+    warp = nt.nodes.new("ShaderNodeTexNoise")
+    warp.inputs["Scale"].default_value = 4.0
+    warp.inputs["Detail"].default_value = 5.0
+    nt.links.new(pos, warp.inputs["Vector"])
+    wmix = nt.nodes.new("ShaderNodeMix")
+    wmix.data_type = "VECTOR"
+    wmix.inputs["Factor"].default_value = 0.16
+    nt.links.new(pos, wmix.inputs["A"])
+    nt.links.new(warp.outputs["Color"], wmix.inputs["B"])
+
+    fmap = nt.nodes.new("ShaderNodeMapping")
+    fmap.inputs["Scale"].default_value = fissure_scale
+    nt.links.new(wmix.outputs["Result"], fmap.inputs["Vector"])
+    vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor.feature = "DISTANCE_TO_EDGE"
+    vor.inputs["Scale"].default_value = 1.0
+    nt.links.new(fmap.outputs["Vector"], vor.inputs["Vector"])
+
+    fiss = nt.nodes.new("ShaderNodeMapRange")
+    fiss.interpolation_type = "SMOOTHSTEP"
+    fiss.clamp = True
+    fiss.inputs["From Min"].default_value = 0.02
+    fiss.inputs["From Max"].default_value = 0.22
+    fiss.inputs["To Min"].default_value = 0.0
+    fiss.inputs["To Max"].default_value = 1.0
+    nt.links.new(vor.outputs["Distance"], fiss.inputs["Value"])
+
+    col = nt.nodes.new("ShaderNodeMix")
+    col.data_type = "RGBA"
+    col.inputs["A"].default_value = (*fissure_rgb, 1.0)
+    col.inputs["B"].default_value = (*outer_rgb, 1.0)
+    nt.links.new(fiss.outputs["Result"], col.inputs["Factor"])
+
+    # Base grime near soil/mulch (Z < 1.1 m) + AO
+    sep_z = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(pos, sep_z.inputs["Vector"])
+    zg = nt.nodes.new("ShaderNodeMapRange")
+    zg.clamp = True
+    zg.inputs["From Min"].default_value = 0.12
+    zg.inputs["From Max"].default_value = 1.15
+    zg.inputs["To Min"].default_value = 0.55
+    zg.inputs["To Max"].default_value = 0.0
+    nt.links.new(sep_z.outputs["Z"], zg.inputs["Value"])
+
+    gmix = nt.nodes.new("ShaderNodeMix")
+    gmix.data_type = "RGBA"
+    gmix.inputs["B"].default_value = (0.045, 0.042, 0.032, 1.0)
+    nt.links.new(zg.outputs["Result"], gmix.inputs["Factor"])
+    nt.links.new(col.outputs["Result"], gmix.inputs["A"])
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 2
+    ao.inputs["Distance"].default_value = 0.75
+    aom = nt.nodes.new("ShaderNodeMix")
+    aom.data_type = "RGBA"
+    aom.blend_type = "MULTIPLY"
+    aom.inputs["Factor"].default_value = 0.55
+    nt.links.new(gmix.outputs["Result"], aom.inputs["A"])
+    nt.links.new(ao.outputs["AO"], aom.inputs["B"])
+    nt.links.new(aom.outputs["Result"], bsdf.inputs["Base Color"])
+
+    rm = nt.nodes.new("ShaderNodeMath")
+    rm.operation = "MULTIPLY"
+    rm.use_clamp = True
+    rm.inputs[1].default_value = 1.08
+    nt.links.new(rough.outputs["Color"], rm.inputs[0])
+    nt.links.new(rm.outputs["Value"], bsdf.inputs["Roughness"])
 
     nm = nt.nodes.new("ShaderNodeNormalMap")
-    nm.inputs["Strength"].default_value = 0.65
+    nm.inputs["Strength"].default_value = 1.05
     nt.links.new(nor.outputs["Color"], nm.inputs["Color"])
-    nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = bump_strength
+    bump.inputs["Distance"].default_value = 0.022
+    nt.links.new(fiss.outputs["Result"], bump.inputs["Height"])
+    nt.links.new(nm.outputs["Normal"], bump.inputs["Normal"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
@@ -2845,36 +3097,126 @@ def make_botanical_leaf_mat(
     name: str,
     rgb1: tuple[float, float, float],
     rgb2: tuple[float, float, float],
-    rough: float = 0.48,
-    sss: float = 0.22,
+    translucency_rgb: tuple[float, float, float] = (0.24, 0.38, 0.045),
+    translucency_fac: float = 0.34,
+    underside_rgb: tuple[float, float, float] | None = None,
+    rough: float = 0.42,
+    coat: float = 0.16,
+    inner_ao_dist: float = 3.0,
 ) -> bpy.types.Material:
-    """Fast-rendering botanical leaf shader (zero alpha transparency stack!) with world/object variation
-    and warm sunlit subsurface translucency."""
-    m, nt, bsdf = _new_principled(name)
+    """Photorealistic thin-sheet botanical leaf shader (ZERO alpha-transparency ray stack!):
+    - Darker natural olive-green albedo with macro branch-cluster + high-frequency per-leaf variation
+    - Deep inner-canopy Ambient Occlusion shading so crowns have rich shaded interiors and sunlit crests
+    - True Cycles `Translucent BSDF` backlighting so morning sunlight glows warm yellow-green through leaves
+    - Realistic waxy cuticle upper-face specular vs paler/silvery matte underside via `Backfacing`
+    - Subtle organic leaf-vein micro-bump."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    out = nt.nodes["Material Output"]
+    bsdf = nt.nodes["Principled BSDF"]
+
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     oi = nt.nodes.new("ShaderNodeObjectInfo")
-    noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 1.4
-    noise.inputs["Detail"].default_value = 4.0
-    nt.links.new(geom.outputs["Position"], noise.inputs["Vector"])
+    pos = geom.outputs["Position"]
+
+    # Macro branch-level tone variation (~1.4 m) + per-leaf variation (~14 cm)
+    n_macro = nt.nodes.new("ShaderNodeTexNoise")
+    n_macro.inputs["Scale"].default_value = 0.95
+    n_macro.inputs["Detail"].default_value = 4.0
+    nt.links.new(pos, n_macro.inputs["Vector"])
+
+    n_leaf = nt.nodes.new("ShaderNodeTexNoise")
+    n_leaf.inputs["Scale"].default_value = 11.5
+    n_leaf.inputs["Detail"].default_value = 3.0
+    nt.links.new(pos, n_leaf.inputs["Vector"])
+
+    fac_a = nt.nodes.new("ShaderNodeMix")
+    fac_a.data_type = "FLOAT"
+    fac_a.inputs["Factor"].default_value = 0.48
+    nt.links.new(n_macro.outputs["Fac"], fac_a.inputs["A"])
+    nt.links.new(n_leaf.outputs["Fac"], fac_a.inputs["B"])
 
     fac_mix = nt.nodes.new("ShaderNodeMix")
     fac_mix.data_type = "FLOAT"
-    fac_mix.inputs["Factor"].default_value = 0.35
-    nt.links.new(noise.outputs["Fac"], fac_mix.inputs["A"])
+    fac_mix.inputs["Factor"].default_value = 0.25
+    nt.links.new(fac_a.outputs["Result"], fac_mix.inputs["A"])
     nt.links.new(oi.outputs["Random"], fac_mix.inputs["B"])
 
-    col = nt.nodes.new("ShaderNodeMix")
-    col.data_type = "RGBA"
-    col.inputs["A"].default_value = (*rgb1, 1.0)
-    col.inputs["B"].default_value = (*rgb2, 1.0)
-    nt.links.new(fac_mix.outputs["Result"], col.inputs["Factor"])
-    nt.links.new(col.outputs["Result"], bsdf.inputs["Base Color"])
+    upper_col = nt.nodes.new("ShaderNodeMix")
+    upper_col.data_type = "RGBA"
+    upper_col.inputs["A"].default_value = (*rgb1, 1.0)
+    upper_col.inputs["B"].default_value = (*rgb2, 1.0)
+    nt.links.new(fac_mix.outputs["Result"], upper_col.inputs["Factor"])
 
-    bsdf.inputs["Roughness"].default_value = rough
-    if "Subsurface Weight" in bsdf.inputs:
-        bsdf.inputs["Subsurface Weight"].default_value = sss
-        bsdf.inputs["Subsurface Radius"].default_value = (0.015, 0.025, 0.006)
+    # Underside colour (paler/silvery matte for holm oak & olive; slightly paler olive for plane/pine)
+    under = underside_rgb or (min(1.0, rgb2[0] * 1.18), min(1.0, rgb2[1] * 1.15), min(1.0, rgb2[2] * 1.25))
+    side_mix = nt.nodes.new("ShaderNodeMix")
+    side_mix.data_type = "RGBA"
+    side_mix.inputs["B"].default_value = (*under, 1.0)
+    nt.links.new(geom.outputs["Backfacing"], side_mix.inputs["Factor"])
+    nt.links.new(upper_col.outputs["Result"], side_mix.inputs["A"])
+
+    # Deep inner-canopy shade via Cycles Ambient Occlusion (gives real volumetric crown depth!)
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 2
+    ao.inputs["Distance"].default_value = inner_ao_dist
+    ao_remap = nt.nodes.new("ShaderNodeMapRange")
+    ao_remap.clamp = True
+    ao_remap.inputs["From Min"].default_value = 0.12
+    ao_remap.inputs["From Max"].default_value = 0.88
+    ao_remap.inputs["To Min"].default_value = 0.34
+    ao_remap.inputs["To Max"].default_value = 1.05
+    nt.links.new(ao.outputs["AO"], ao_remap.inputs["Value"])
+
+    col_shaded = nt.nodes.new("ShaderNodeMix")
+    col_shaded.data_type = "RGBA"
+    col_shaded.blend_type = "MULTIPLY"
+    col_shaded.inputs["Factor"].default_value = 1.0
+    nt.links.new(side_mix.outputs["Result"], col_shaded.inputs["A"])
+    nt.links.new(ao_remap.outputs["Result"], col_shaded.inputs["B"])
+    nt.links.new(col_shaded.outputs["Result"], bsdf.inputs["Base Color"])
+
+    # Waxy cuticle upper-surface roughness vs matte underside
+    r_side = nt.nodes.new("ShaderNodeMix")
+    r_side.data_type = "FLOAT"
+    r_side.inputs["A"].default_value = rough
+    r_side.inputs["B"].default_value = min(0.85, rough + 0.26)
+    nt.links.new(geom.outputs["Backfacing"], r_side.inputs["Factor"])
+    nt.links.new(r_side.outputs["Result"], bsdf.inputs["Roughness"])
+
+    if "Coat Weight" in bsdf.inputs:
+        c_side = nt.nodes.new("ShaderNodeMix")
+        c_side.data_type = "FLOAT"
+        c_side.inputs["A"].default_value = coat
+        c_side.inputs["B"].default_value = 0.0
+        nt.links.new(geom.outputs["Backfacing"], c_side.inputs["Factor"])
+        nt.links.new(c_side.outputs["Result"], bsdf.inputs["Coat Weight"])
+        bsdf.inputs["Coat Roughness"].default_value = 0.28
+
+    # Fine botanical leaf-vein micro-bump
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.16
+    bump.inputs["Distance"].default_value = 0.004
+    nt.links.new(n_leaf.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    # Real thin-sheet backlit translucency (glows warm yellow-green when sunlight hits the opposite face!)
+    trans = nt.nodes.new("ShaderNodeBsdfTranslucent")
+    t_shaded = nt.nodes.new("ShaderNodeMix")
+    t_shaded.data_type = "RGBA"
+    t_shaded.blend_type = "MULTIPLY"
+    t_shaded.inputs["Factor"].default_value = 1.0
+    t_shaded.inputs["A"].default_value = (*translucency_rgb, 1.0)
+    nt.links.new(ao_remap.outputs["Result"], t_shaded.inputs["B"])
+    nt.links.new(t_shaded.outputs["Result"], trans.inputs["Color"])
+    nt.links.new(bump.outputs["Normal"], trans.inputs["Normal"])
+
+    mix_sh = nt.nodes.new("ShaderNodeMixShader")
+    mix_sh.inputs["Fac"].default_value = translucency_fac
+    nt.links.new(bsdf.outputs["BSDF"], mix_sh.inputs[1])
+    nt.links.new(trans.outputs["BSDF"], mix_sh.inputs[2])
+    nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
     return m
 
 
@@ -3439,32 +3781,89 @@ def build_materials() -> MaterialPalette:
     foliage_planter = make_foliage_mat("foliage_planter", (0.11, 0.21, 0.08), (0.20, 0.30, 0.13))
     foliage_skygarden = make_foliage_mat("foliage_skygarden", (0.14, 0.24, 0.11), (0.22, 0.32, 0.16))
     bark_london_plane = make_london_plane_bark("bark_london_plane")
-    bark_mediterranean = make_pbr_weathered_material(
+    bark_mediterranean = make_species_bark(
         "bark_mediterranean",
-        "bark_brown_02",
-        scale=0.95,
-        tint=(0.68, 0.56, 0.46),
-        rough_mult=1.05,
-        normal_strength=0.95,
-        ao_soot_strength=0.28,
-        bleach_rgb=None,
-        base_grime_height=0.8,
-        base_grime_strength=0.25,
-        streak_strength=0.0,
+        outer_rgb=(0.11, 0.095, 0.082),
+        fissure_rgb=(0.042, 0.036, 0.030),
+        fissure_scale=(10.5, 10.5, 3.8),
+        bump_strength=0.88,
     )
-    leaf_london_plane = make_botanical_leaf_mat("leaf_london_plane", (0.055, 0.14, 0.032), (0.13, 0.23, 0.06), rough=0.48, sss=0.20)
-    leaf_holm_oak = make_botanical_leaf_mat("leaf_holm_oak", (0.035, 0.085, 0.032), (0.08, 0.14, 0.055), rough=0.44, sss=0.14)
-    leaf_stone_pine = make_botanical_leaf_mat("leaf_stone_pine", (0.045, 0.105, 0.038), (0.095, 0.16, 0.06), rough=0.52, sss=0.15)
-    leaf_olive = make_botanical_leaf_mat("leaf_olive", (0.12, 0.17, 0.11), (0.21, 0.25, 0.18), rough=0.56, sss=0.18)
-    leaf_rain_garden = make_botanical_leaf_mat("leaf_rain_garden", (0.065, 0.15, 0.042), (0.15, 0.24, 0.075), rough=0.50, sss=0.20)
+    bark_stone_pine = make_species_bark(
+        "bark_stone_pine",
+        outer_rgb=(0.20, 0.145, 0.115),
+        fissure_rgb=(0.24, 0.115, 0.062),  # characteristic warm reddish-terracotta stone pine bark fissures!
+        fissure_scale=(6.5, 6.5, 2.0),
+        bump_strength=0.95,
+    )
+    bark_olive = make_species_bark(
+        "bark_olive",
+        outer_rgb=(0.23, 0.215, 0.195),   # pale silvery-ash ancient olive bark
+        fissure_rgb=(0.068, 0.062, 0.052),
+        fissure_scale=(9.0, 9.0, 2.4),
+        bump_strength=0.92,
+    )
+    # Darker realistic olive-green albedos + true warm yellow-green backlit translucency + inner-canopy shade!
+    leaf_london_plane = make_botanical_leaf_mat(
+        "leaf_london_plane",
+        rgb1=(0.026, 0.058, 0.014),
+        rgb2=(0.068, 0.112, 0.026),
+        translucency_rgb=(0.25, 0.40, 0.045),
+        translucency_fac=0.36,
+        underside_rgb=(0.072, 0.105, 0.036),
+        rough=0.40,
+        coat=0.18,
+        inner_ao_dist=3.4,
+    )
+    leaf_holm_oak = make_botanical_leaf_mat(
+        "leaf_holm_oak",
+        rgb1=(0.018, 0.042, 0.018),
+        rgb2=(0.048, 0.076, 0.032),
+        translucency_rgb=(0.11, 0.18, 0.05),
+        translucency_fac=0.22,
+        underside_rgb=(0.16, 0.185, 0.145),  # signature silvery-felted holm oak underside!
+        rough=0.36,
+        coat=0.22,
+        inner_ao_dist=2.4,
+    )
+    leaf_stone_pine = make_botanical_leaf_mat(
+        "leaf_stone_pine",
+        rgb1=(0.022, 0.054, 0.022),
+        rgb2=(0.056, 0.092, 0.035),
+        translucency_rgb=(0.16, 0.26, 0.05),
+        translucency_fac=0.28,
+        rough=0.46,
+        coat=0.12,
+        inner_ao_dist=2.6,
+    )
+    leaf_olive = make_botanical_leaf_mat(
+        "leaf_olive",
+        rgb1=(0.068, 0.098, 0.058),
+        rgb2=(0.125, 0.152, 0.098),
+        translucency_rgb=(0.18, 0.24, 0.10),
+        translucency_fac=0.26,
+        underside_rgb=(0.24, 0.27, 0.22),  # signature silvery-white Mediterranean olive underside!
+        rough=0.48,
+        coat=0.10,
+        inner_ao_dist=1.8,
+    )
+    leaf_rain_garden = make_botanical_leaf_mat(
+        "leaf_rain_garden",
+        rgb1=(0.036, 0.082, 0.022),
+        rgb2=(0.095, 0.148, 0.042),
+        translucency_rgb=(0.24, 0.36, 0.06),
+        translucency_fac=0.34,
+        rough=0.44,
+        coat=0.12,
+        inner_ao_dist=0.9,
+    )
     soil_mulch = make_pbr_weathered_material(
         "soil_mulch_pbr",
         "brown_mud_leaves_01",
-        scale=0.90,
-        tint=(0.62, 0.55, 0.46),
-        rough_mult=1.02,
-        normal_strength=0.90,
-        ao_soot_strength=0.25,
+        scale=1.35,
+        tint=(0.44, 0.38, 0.31),
+        rough_mult=1.06,
+        normal_strength=1.15,
+        ao_soot_strength=0.42,
         bleach_rgb=None,
         base_grime_height=0.0,
         base_grime_strength=0.0,
@@ -3642,6 +4041,8 @@ def build_materials() -> MaterialPalette:
         foliage_skygarden=foliage_skygarden,
         bark_london_plane=bark_london_plane,
         bark_mediterranean=bark_mediterranean,
+        bark_stone_pine=bark_stone_pine,
+        bark_olive=bark_olive,
         leaf_london_plane=leaf_london_plane,
         leaf_holm_oak=leaf_holm_oak,
         leaf_stone_pine=leaf_stone_pine,

@@ -61,6 +61,8 @@ EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float
         "poultry_canopies": (-52.0, 6.8, 1.65, 286.0, 6.5),
         "bank_heritage_rig": (26.5, 29.0, 1.65, 48.0, 12.0),
         "bank_robots_pods": (14.0, 11.5, 1.65, 112.0, -4.0),
+        "plane_tree_sky": (14.2, 16.5, 1.65, 49.0, 28.0),
+        "humanoid_robot_closeup": (22.0, 7.6, 1.38, 300.0, -5.0),
     },
     "B": {
         "st_mary_le_bow_detail": (-290.0, 73.0, 1.65, 244.0, 44.0),

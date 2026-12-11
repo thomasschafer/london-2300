@@ -1,24 +1,26 @@
 """2300 City of London street robotics and guided autonomous passenger pods (DESIGN.md).
 
-Designed as believable products of a mature, unremarkable everyday robotics industry — muted
-matte ceramic/composite shells, soft woven-fabric joint coverings, anodized actuators, realistic
-wear and lower road-dust grime, tiny subdued operational status indicators (zero sci-fi neon or
-chrome). Built from bevelled procedural meshes with hierarchical rigid parts so per-frame
-animation only updates object transforms (minimal Cycles persistent-data sync overhead):
+Designed as refined, cohesive products of a mature 2300 robotics industry sharing a unified
+design language — continuous lofted organic surfaces (zero boxy primitive tin-toy silhouettes),
+tailored matte woven technical fabrics over sculpted warm-ceramic composite shells, flush curved
+smoked-sapphire optical fascias, subtle joint gaiters, authentic street-level dust/scuff wear,
+and tiny subdued operational indicators (zero chrome or neon):
 
-  1. HumanoidServiceRobot — soft-covered ~1.64 m service humanoids (parcel courier, pavement
-     sweeper, planter/café tender) with calm walking gait & articulated working arm motion.
-  2. HeritageMaintenanceRig — compact stabilised scissor-lift conservation rig with outriggers,
-     safety barriers, umbilical hose, and dual-arm Portland stone restoration robot working calmly
-     on historic facades.
-  3. QuadrupedPorter — ~0.78 m 4-legged cargo porter carrying strapped weatherproof cases with
-     synchronized diagonal quadruped walking gait.
-  4. DeliveryBot — detailed 6-wheel rocker-bogie kerb-crawling autonomous courier with spinning
-     hub-motor wheels, chamfered cargo hatch, sensor bar, and perimeter rub-rail.
-  5. PassengerPod — ~2.75 m walking-pace autonomous urban transit pod on guided lanes, with
-     curved panoramic glass, interior benches, rotating wheels, and seated MakeHuman passengers.
+  1. HumanoidServiceRobot — graceful ~1.65 m soft-covered civic humanoid (parcel courier,
+     quiet pavement sweeper, planter tender) with tailored woven-fabric torso/sleeves/trousers,
+     contoured ceramic shell accents, organic tapered limbs, and calm articulated motion.
+  2. HeritageMaintenanceRig — compact stabilised wheeled scissor-lift conservation rig with
+     outriggers, umbilical hose, pavement barriers, and refined dual-arm Portland stone
+     restoration robot working calmly on listed heritage masonry.
+  3. QuadrupedPorter — ~0.78 m streamlined composite quadruped with lofted pebble torso, flush
+     optical brow, contoured soft-shell cargo saddle, and sculpted tapered legs.
+  4. DeliveryBot — refined 6-wheel rocker-bogie kerbside courier with lofted composite clamshell
+     hull, recessed optical fascia, perimeter elastomer rub-rail, and rotating hub-motor wheels.
+  5. PassengerPod — ~2.75 m walking-pace London micro-transit capsule on inlaid brass guided
+     lanes: double-curved aerodynamic lower hull, tapered wraparound panoramic glass cabin,
+     sculpted roof dome, and real seated MakeHuman passengers inside.
 
-Local axes for all mobile units: faces -Y forward, +X left, wheels/feet touch Z = 0.0.
+Local axes for all mobile units: faces -Y forward, +X left, wheels/soles touch Z = 0.0.
 """
 
 from __future__ import annotations
@@ -28,22 +30,23 @@ from dataclasses import dataclass, field
 
 import bmesh
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Vector
 
 from . import humans
 from .scene_utils import get_collection, link_obj
 
 
-# ---------- Industrial product shaders with wear, scuffs & lower road-dust grime ----------
+# ---------- Unified 2300 industrial product material palette (worn ceramic, woven fabric, smoked glass) ----------
 
 def _worn_ceramic_mat(
     name: str,
     base_rgb: tuple[float, float, float],
-    rough_lo: float = 0.36,
-    rough_hi: float = 0.58,
-    metallic: float = 0.06,
+    rough_lo: float = 0.34,
+    rough_hi: float = 0.56,
+    metallic: float = 0.05,
+    dust_height: float = 0.45,
 ) -> bpy.types.Material:
-    """Matte industrial ceramic-composite shell with subtle surface wear, micro-scuffs & dust grime."""
+    """Satin-matte architectural ceramic-composite shell with micro-scuffs, AO, and lower street dust."""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -51,35 +54,46 @@ def _worn_ceramic_mat(
 
     tc = nt.nodes.new("ShaderNodeTexCoord")
     n_wear = nt.nodes.new("ShaderNodeTexNoise")
-    n_wear.inputs["Scale"].default_value = 9.0
+    n_wear.inputs["Scale"].default_value = 11.0
     n_wear.inputs["Detail"].default_value = 6.0
     n_wear.inputs["Roughness"].default_value = 0.65
     nt.links.new(tc.outputs["Object"], n_wear.inputs["Vector"])
 
-    # Lower height dust/splash grime band (near Z = 0..0.38 m in object space)
+    # Lower street-dust / splash grime gradient (grounded in world/object Z)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-    nt.links.new(tc.outputs["Object"], sep.inputs["Vector"])
+    nt.links.new(geom.outputs["Position"], sep.inputs["Vector"])
     dust_h = nt.nodes.new("ShaderNodeMapRange")
+    dust_h.interpolation_type = "SMOOTHSTEP"
     dust_h.clamp = True
-    dust_h.inputs["From Min"].default_value = 0.0
-    dust_h.inputs["From Max"].default_value = 0.42
-    dust_h.inputs["To Min"].default_value = 0.28
+    dust_h.inputs["From Min"].default_value = 0.02
+    dust_h.inputs["From Max"].default_value = dust_height
+    dust_h.inputs["To Min"].default_value = 0.30
     dust_h.inputs["To Max"].default_value = 0.0
     nt.links.new(sep.outputs["Z"], dust_h.inputs["Value"])
 
-    # Subtle albedo variation + lower road-dust darkening
     col_var = nt.nodes.new("ShaderNodeMix")
     col_var.data_type = "RGBA"
     col_var.inputs["A"].default_value = (*base_rgb, 1.0)
-    col_var.inputs["B"].default_value = (base_rgb[0] * 0.86, base_rgb[1] * 0.85, base_rgb[2] * 0.82, 1.0)
+    col_var.inputs["B"].default_value = (base_rgb[0] * 0.86, base_rgb[1] * 0.85, base_rgb[2] * 0.83, 1.0)
     nt.links.new(n_wear.outputs["Fac"], col_var.inputs["Factor"])
 
     dust_mix = nt.nodes.new("ShaderNodeMix")
     dust_mix.data_type = "RGBA"
-    dust_mix.inputs["B"].default_value = (0.26, 0.24, 0.21, 1.0)
+    dust_mix.inputs["B"].default_value = (0.24, 0.22, 0.19, 1.0)
     nt.links.new(dust_h.outputs["Result"], dust_mix.inputs["Factor"])
     nt.links.new(col_var.outputs["Result"], dust_mix.inputs["A"])
-    nt.links.new(dust_mix.outputs["Result"], bsdf.inputs["Base Color"])
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 2
+    ao.inputs["Distance"].default_value = 0.25
+    ao_mix = nt.nodes.new("ShaderNodeMix")
+    ao_mix.data_type = "RGBA"
+    ao_mix.blend_type = "MULTIPLY"
+    ao_mix.inputs["Factor"].default_value = 0.38
+    nt.links.new(dust_mix.outputs["Result"], ao_mix.inputs["A"])
+    nt.links.new(ao.outputs["AO"], ao_mix.inputs["B"])
+    nt.links.new(ao_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
     mr_r = nt.nodes.new("ShaderNodeMapRange")
     mr_r.clamp = True
@@ -90,42 +104,67 @@ def _worn_ceramic_mat(
 
     bsdf.inputs["Metallic"].default_value = metallic
     if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.14
-        bsdf.inputs["Coat Roughness"].default_value = 0.35
+        bsdf.inputs["Coat Weight"].default_value = 0.18
+        bsdf.inputs["Coat Roughness"].default_value = 0.32
 
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.05
+    bump.inputs["Strength"].default_value = 0.045
     bump.inputs["Distance"].default_value = 0.002
     nt.links.new(n_wear.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
-def _fabric_mat(name: str, rgb: tuple[float, float, float]) -> bpy.types.Material:
-    """Soft woven-fabric shell / joint bellows covering (warm tactile, zero sci-fi gloss)."""
+def _tailored_fabric_mat(name: str, rgb: tuple[float, float, float], weave_scale: float = 220.0) -> bpy.types.Material:
+    """Tailored matte woven technical textile covering (fine micro-weave, soft grazing Sheen, crease AO,
+    and subtle ankle/hem street dust — reads like real engineered outerwear, zero plastic/tin gloss)."""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    n_macro = nt.nodes.new("ShaderNodeTexNoise")
+    n_macro.inputs["Scale"].default_value = 7.0
+    n_macro.inputs["Detail"].default_value = 4.0
+    nt.links.new(tc.outputs["Object"], n_macro.inputs["Vector"])
+
+    n_weave = nt.nodes.new("ShaderNodeTexNoise")
+    n_weave.inputs["Scale"].default_value = weave_scale
+    n_weave.inputs["Detail"].default_value = 5.0
+    nt.links.new(tc.outputs["Object"], n_weave.inputs["Vector"])
+
+    col_var = nt.nodes.new("ShaderNodeMix")
+    col_var.data_type = "RGBA"
+    col_var.inputs["A"].default_value = (*rgb, 1.0)
+    col_var.inputs["B"].default_value = (rgb[0] * 0.84, rgb[1] * 0.84, rgb[2] * 0.82, 1.0)
+    nt.links.new(n_macro.outputs["Fac"], col_var.inputs["Factor"])
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 2
+    ao.inputs["Distance"].default_value = 0.20
+    ao_mix = nt.nodes.new("ShaderNodeMix")
+    ao_mix.data_type = "RGBA"
+    ao_mix.blend_type = "MULTIPLY"
+    ao_mix.inputs["Factor"].default_value = 0.45
+    nt.links.new(col_var.outputs["Result"], ao_mix.inputs["A"])
+    nt.links.new(ao.outputs["AO"], ao_mix.inputs["B"])
+    nt.links.new(ao_mix.outputs["Result"], bsdf.inputs["Base Color"])
+
     bsdf.inputs["Roughness"].default_value = 0.88
     if "Sheen Weight" in bsdf.inputs:
-        bsdf.inputs["Sheen Weight"].default_value = 0.58
-        bsdf.inputs["Sheen Roughness"].default_value = 0.48
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    n = nt.nodes.new("ShaderNodeTexNoise")
-    n.inputs["Scale"].default_value = 180.0
-    n.inputs["Detail"].default_value = 4.0
-    nt.links.new(tc.outputs["Object"], n.inputs["Vector"])
+        bsdf.inputs["Sheen Weight"].default_value = 0.62
+        bsdf.inputs["Sheen Roughness"].default_value = 0.46
+
     b = nt.nodes.new("ShaderNodeBump")
-    b.inputs["Strength"].default_value = 0.16
-    b.inputs["Distance"].default_value = 0.002
-    nt.links.new(n.outputs["Fac"], b.inputs["Height"])
+    b.inputs["Strength"].default_value = 0.18
+    b.inputs["Distance"].default_value = 0.0025
+    nt.links.new(n_weave.outputs["Fac"], b.inputs["Height"])
     nt.links.new(b.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
-def _metal_mat(name: str, rgb: tuple[float, float, float], rough: float = 0.38, metallic: float = 0.82) -> bpy.types.Material:
+def _metal_mat(name: str, rgb: tuple[float, float, float], rough: float = 0.36, metallic: float = 0.82) -> bpy.types.Material:
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -134,42 +173,57 @@ def _metal_mat(name: str, rgb: tuple[float, float, float], rough: float = 0.38, 
     bsdf.inputs["Metallic"].default_value = metallic
     tc = nt.nodes.new("ShaderNodeTexCoord")
     n = nt.nodes.new("ShaderNodeTexNoise")
-    n.inputs["Scale"].default_value = 24.0
+    n.inputs["Scale"].default_value = 28.0
     n.inputs["Detail"].default_value = 5.0
     nt.links.new(tc.outputs["Object"], n.inputs["Vector"])
     mr = nt.nodes.new("ShaderNodeMapRange")
-    mr.inputs["To Min"].default_value = max(0.15, rough - 0.10)
+    mr.inputs["To Min"].default_value = max(0.14, rough - 0.10)
     mr.inputs["To Max"].default_value = min(0.85, rough + 0.14)
     nt.links.new(n.outputs["Fac"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
     return m
 
 
+def _visor_sapphire_mat(name: str) -> bpy.types.Material:
+    """Deep curved smoked-sapphire optical sensor fascia (crisp sky reflections, zero glowing eyes!)."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.015, 0.018, 0.024, 1.0)
+    bsdf.inputs["Metallic"].default_value = 0.08
+    bsdf.inputs["Roughness"].default_value = 0.05
+    bsdf.inputs["IOR"].default_value = 1.62
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+        bsdf.inputs["Coat Roughness"].default_value = 0.02
+    return m
+
+
 def _pod_glass_mat(name: str) -> bpy.types.Material:
-    """Thin-sheet architectural transit glazing with realistic sky reflection and visible cabin interior."""
+    """Thin-sheet curved architectural transit glazing with crisp Fresnel sky reflection & interior visibility."""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     out = nt.nodes["Material Output"]
     bsdf = nt.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (0.04, 0.06, 0.07, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.04
-    bsdf.inputs["IOR"].default_value = 1.52
+    bsdf.inputs["Base Color"].default_value = (0.03, 0.045, 0.055, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.035
+    bsdf.inputs["IOR"].default_value = 1.54
     if "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = 1.0
         bsdf.inputs["Coat Roughness"].default_value = 0.02
 
     transp = nt.nodes.new("ShaderNodeBsdfTransparent")
-    transp.inputs["Color"].default_value = (0.76, 0.82, 0.80, 1.0)
+    transp.inputs["Color"].default_value = (0.74, 0.80, 0.78, 1.0)
 
     lw = nt.nodes.new("ShaderNodeLayerWeight")
-    lw.inputs["Blend"].default_value = 0.30
+    lw.inputs["Blend"].default_value = 0.32
     mr = nt.nodes.new("ShaderNodeMapRange")
     mr.clamp = True
     mr.inputs["From Min"].default_value = 0.0
     mr.inputs["From Max"].default_value = 1.0
-    mr.inputs["To Min"].default_value = 0.22
-    mr.inputs["To Max"].default_value = 0.92
+    mr.inputs["To Min"].default_value = 0.24
+    mr.inputs["To Max"].default_value = 0.94
     nt.links.new(lw.outputs["Facing"], mr.inputs["Value"])
 
     mix = nt.nodes.new("ShaderNodeMixShader")
@@ -180,7 +234,7 @@ def _pod_glass_mat(name: str) -> bpy.types.Material:
     return m
 
 
-def _emissive_dot_mat(name: str, rgb: tuple[float, float, float], strength: float = 2.2) -> bpy.types.Material:
+def _emissive_dot_mat(name: str, rgb: tuple[float, float, float], strength: float = 2.0) -> bpy.types.Material:
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     bsdf = m.node_tree.nodes["Principled BSDF"]
@@ -202,6 +256,7 @@ class RobotMaterials:
     fabric_charcoal: bpy.types.Material
     fabric_stone: bpy.types.Material
     fabric_olive: bpy.types.Material
+    fabric_slate: bpy.types.Material
     anodized_dark: bpy.types.Material
     alloy_brushed: bpy.types.Material
     rubber_worn: bpy.types.Material
@@ -215,27 +270,134 @@ class RobotMaterials:
 
 def build_robot_materials() -> RobotMaterials:
     return RobotMaterials(
-        ceramic_warm=_worn_ceramic_mat("Rob_CeramicWarm", (0.64, 0.61, 0.56), 0.38, 0.56),
-        ceramic_sage=_worn_ceramic_mat("Rob_CeramicSage", (0.28, 0.37, 0.31), 0.40, 0.60),
-        ceramic_burgundy=_worn_ceramic_mat("Rob_CeramicBurgundy", (0.20, 0.042, 0.052), 0.34, 0.52),
-        ceramic_ochre=_worn_ceramic_mat("Rob_CeramicOchre", (0.56, 0.43, 0.20), 0.42, 0.62),
-        ceramic_slate=_worn_ceramic_mat("Rob_CeramicSlate", (0.24, 0.27, 0.30), 0.38, 0.56),
-        fabric_charcoal=_fabric_mat("Rob_FabricCharcoal", (0.13, 0.14, 0.15)),
-        fabric_stone=_fabric_mat("Rob_FabricStone", (0.44, 0.42, 0.38)),
-        fabric_olive=_fabric_mat("Rob_FabricOlive", (0.22, 0.27, 0.22)),
-        anodized_dark=_metal_mat("Rob_AnodizedDark", (0.11, 0.12, 0.13), rough=0.38, metallic=0.80),
-        alloy_brushed=_metal_mat("Rob_AlloyBrushed", (0.46, 0.47, 0.48), rough=0.36, metallic=0.86),
-        rubber_worn=_worn_ceramic_mat("Rob_RubberWorn", (0.07, 0.072, 0.075), 0.72, 0.90, metallic=0.0),
-        visor_dark=_metal_mat("Rob_VisorDark", (0.02, 0.025, 0.032), rough=0.07, metallic=0.15),
+        ceramic_warm=_worn_ceramic_mat("Rob_CeramicWarm", (0.60, 0.57, 0.52), 0.34, 0.54),
+        ceramic_sage=_worn_ceramic_mat("Rob_CeramicSage", (0.24, 0.33, 0.27), 0.38, 0.58),
+        ceramic_burgundy=_worn_ceramic_mat("Rob_CeramicBurgundy", (0.20, 0.042, 0.052), 0.32, 0.50),
+        ceramic_ochre=_worn_ceramic_mat("Rob_CeramicOchre", (0.50, 0.38, 0.18), 0.40, 0.60),
+        ceramic_slate=_worn_ceramic_mat("Rob_CeramicSlate", (0.21, 0.24, 0.27), 0.36, 0.54),
+        fabric_charcoal=_tailored_fabric_mat("Rob_FabricCharcoal", (0.10, 0.108, 0.118)),
+        fabric_stone=_tailored_fabric_mat("Rob_FabricStone", (0.42, 0.40, 0.36)),
+        fabric_olive=_tailored_fabric_mat("Rob_FabricOlive", (0.19, 0.24, 0.19)),
+        fabric_slate=_tailored_fabric_mat("Rob_FabricSlate", (0.17, 0.20, 0.23)),
+        anodized_dark=_metal_mat("Rob_AnodizedDark", (0.095, 0.102, 0.112), rough=0.34, metallic=0.82),
+        alloy_brushed=_metal_mat("Rob_AlloyBrushed", (0.44, 0.45, 0.46), rough=0.36, metallic=0.86),
+        rubber_worn=_worn_ceramic_mat("Rob_RubberWorn", (0.065, 0.067, 0.070), 0.72, 0.90, metallic=0.0),
+        visor_dark=_visor_sapphire_mat("Rob_VisorDark"),
         pod_glass=_pod_glass_mat("Rob_PodGlass"),
-        status_amber=_emissive_dot_mat("Rob_StatusAmber", (0.95, 0.58, 0.12), strength=2.4),
-        status_teal=_emissive_dot_mat("Rob_StatusTeal", (0.18, 0.72, 0.52), strength=1.8),
-        light_warm=_emissive_dot_mat("Rob_LightWarm", (1.0, 0.92, 0.76), strength=2.8),
-        guide_brass=_metal_mat("Rob_GuideBrass", (0.42, 0.36, 0.24), rough=0.52, metallic=0.72),
+        status_amber=_emissive_dot_mat("Rob_StatusAmber", (0.95, 0.56, 0.12), strength=2.2),
+        status_teal=_emissive_dot_mat("Rob_StatusTeal", (0.16, 0.68, 0.48), strength=1.6),
+        light_warm=_emissive_dot_mat("Rob_LightWarm", (1.0, 0.92, 0.76), strength=2.6),
+        guide_brass=_metal_mat("Rob_GuideBrass", (0.40, 0.34, 0.22), rough=0.52, metallic=0.72),
     )
 
 
-# ---------- Clean bevelled BMesh geometry helpers ----------
+# ---------- Smooth organic lofting & industrial surfacing primitives ----------
+
+def _superellipse_pt(ang: float, rx: float, ry: float, exp: float = 2.0) -> tuple[float, float]:
+    c, s = math.cos(ang), math.sin(ang)
+    p = 2.0 / max(exp, 0.5)
+    x = math.copysign(abs(c) ** p, c) * rx
+    y = math.copysign(abs(s) ** p, s) * ry
+    return x, y
+
+
+def _bm_loft_z(
+    bm: bmesh.types.BMesh,
+    stations: list[tuple[float, float, float, float, float, float, int]],
+    segs: int = 24,
+    cap_bottom: bool = True,
+    cap_top: bool = True,
+    band_mats: dict[tuple[int, int], int] | None = None,
+) -> None:
+    """Sweep a continuous smooth organic loft along Z.
+    Each station is `(z, rx, ry, cx, cy, super_exp, mat_idx)` where `mat_idx` applies to the ring
+    segment above that station. Optional `band_mats` maps `(station_idx, seg_idx)` -> mat override."""
+    rings: list[list[bmesh.types.BMVert]] = []
+    for z, rx, ry, cx, cy, exp, _ in stations:
+        ring = []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            x, y = _superellipse_pt(ang, rx, ry, exp)
+            ring.append(bm.verts.new((cx + x, cy + y, z)))
+        rings.append(ring)
+
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        default_mi = stations[i][6]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+            f.material_index = band_mats.get((i, s), default_mi) if band_mats else default_mi
+            f.smooth = True
+
+    if cap_bottom and len(rings[0]) >= 3:
+        z0, _, _, cx0, cy0, _, mi0 = stations[0]
+        vc = bm.verts.new((cx0, cy0, z0 - 0.004))
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((vc, rings[0][sn], rings[0][s]))
+            f.material_index = mi0
+            f.smooth = True
+    if cap_top and len(rings[-1]) >= 3:
+        zt, _, _, cxt, cyt, _, mit = stations[-1]
+        vc = bm.verts.new((cxt, cyt, zt + 0.004))
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((vc, rings[-1][s], rings[-1][sn]))
+            f.material_index = mit
+            f.smooth = True
+
+
+def _bm_loft_y(
+    bm: bmesh.types.BMesh,
+    stations: list[tuple[float, float, float, float, float, float, int]],
+    segs: int = 28,
+    cap_front: bool = True,
+    cap_back: bool = True,
+    z_split_mat: tuple[float, int, int] | None = None,
+) -> None:
+    """Sweep a continuous smooth organic aerodynamic loft along Y (-Y front to +Y rear).
+    Each station is `(y, rx, rz, cx, cz, super_exp, mat_idx)`."""
+    rings: list[list[bmesh.types.BMVert]] = []
+    for y, rx, rz, cx, cz, exp, _ in stations:
+        ring = []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            x, z = _superellipse_pt(ang, rx, rz, exp)
+            ring.append(bm.verts.new((cx + x, y, cz + z)))
+        rings.append(ring)
+
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        default_mi = stations[i][6]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((r0[s], r1[s], r1[sn], r0[sn]))
+            if z_split_mat is not None:
+                z_mid = 0.25 * (r0[s].co.z + r1[s].co.z + r1[sn].co.z + r0[sn].co.z)
+                z_th, m_lo, m_hi = z_split_mat
+                f.material_index = m_hi if z_mid >= z_th else m_lo
+            else:
+                f.material_index = default_mi
+            f.smooth = True
+
+    if cap_front:
+        y0, _, _, cx0, cz0, _, mi0 = stations[0]
+        vc = bm.verts.new((cx0, y0 - 0.008, cz0))
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((vc, rings[0][s], rings[0][sn]))
+            f.material_index = mi0
+            f.smooth = True
+    if cap_back:
+        yt, _, _, cxt, czt, _, mit = stations[-1]
+        vc = bm.verts.new((cxt, yt + 0.008, czt))
+        for s in range(segs):
+            sn = (s + 1) % segs
+            f = bm.faces.new((vc, rings[-1][sn], rings[-1][s]))
+            f.material_index = mit
+            f.smooth = True
+
 
 def _bm_box(bm, sx, sy, sz, cx, cy, cz, mat_idx=0, bevel=0.0, rot_x=0.0, rot_y=0.0, rot_z=0.0):
     ret = bmesh.ops.create_cube(bm, size=1.0)
@@ -360,7 +522,7 @@ def _sample_polyline(
     return waypoints[0][0], waypoints[0][1], 0.0
 
 
-# ---------- 1. Humanoid Service Robot (~1.64 m tall) ----------
+# ---------- 1. Refined 2300 Humanoid Service Robot (~1.65 m tall, soft continuous surfaces) ----------
 
 @dataclass
 class HumanoidRobot:
@@ -392,61 +554,180 @@ class HumanoidRobot:
 
 
 def _build_humanoid_meshes(rmats: RobotMaterials, accent_mat: bpy.types.Material, vest_mat: bpy.types.Material) -> dict[str, bpy.types.Mesh]:
-    """Build articulated ceramic + soft-fabric humanoid service robot meshes (reused per livery)."""
+    """Build a genuinely refined 2300 civic humanoid service robot using smooth high-res organic lofts:
+    - Graceful, naturalistic human proportions (sloping trapezius shoulders, tailored waist, seamless
+      pelvis-to-thigh trouser drape, sculpted calves & low-profile sneaker boots — ZERO boxy shapes
+      or bolted-on plastic armor plates!)
+    - Tailored matte woven technical textile tunic & trousers over sleek warm-ceramic forearm/ankle cuffs
+      and an ultra-smooth pebble ceramic cranium with a curved flush-inset smoked-sapphire face shield."""
     # Slots: 0=ceramic_warm, 1=accent_mat, 2=vest_mat, 3=fabric_charcoal, 4=anodized_dark, 5=visor_dark, 6=rubber_worn, 7=status_teal
     mlist = [rmats.ceramic_warm, accent_mat, vest_mat, rmats.fabric_charcoal, rmats.anodized_dark, rmats.visor_dark, rmats.rubber_worn, rmats.status_teal]
 
-    # Pelvis + upper torso (origin at hip level z=0.86): soft woven textile body over rounded matte-ceramic plates
+    # 1. Multi-layered anatomical humanoid torso:
+    #    (a) Inner dark ribbed charcoal technical-knit body suit (pelvis -> waist -> turtleneck collar)
+    #    (b) Separate slightly-proud (+10 mm) tailored woven outerwear gilet/tunic casting real hem &
+    #        armhole contact shadows, with subtle quilted waist taper, flush matte-ceramic sternum
+    #        channel, and delicate recessed civic lapel badge (ZERO smooth plastic cylinder look!).
     bm_t = bmesh.new()
-    _bm_box(bm_t, 0.30, 0.19, 0.15, 0.0, 0.0, 0.02, mat_idx=2, bevel=0.055)
-    _bm_cyl(bm_t, 0.115, 0.135, 0.18, 0.0, 0.0, 0.15, segs=18, mat_idx=3)
-    # Tailored soft-fabric torso shell + warm-ceramic sternum/collar plate & dorsal pack
-    _bm_box(bm_t, 0.37, 0.23, 0.36, 0.0, 0.0, 0.38, mat_idx=2, bevel=0.075)
-    _bm_box(bm_t, 0.26, 0.06, 0.22, 0.0, -0.105, 0.40, mat_idx=0, bevel=0.032)
-    _bm_box(bm_t, 0.24, 0.09, 0.25, 0.0, 0.115, 0.38, mat_idx=0, bevel=0.035)
-    # Muted municipal shoulder yoke stripe + tiny teal status dot
-    _bm_box(bm_t, 0.375, 0.235, 0.052, 0.0, 0.0, 0.49, mat_idx=1, bevel=0.018)
-    _bm_box(bm_t, 0.024, 0.008, 0.010, 0.08, -0.136, 0.45, mat_idx=7)
-    for sx in (-0.20, 0.20):
-        _bm_cyl(bm_t, 0.052, 0.052, 0.06, sx, 0.0, 0.48, segs=14, mat_idx=3, rot_y=math.pi * 0.5)
+    inner_stations = [
+        (-0.075, 0.118, 0.088, 0.0, 0.006, 2.0, 3),   # rounded pelvis knit base
+        (-0.025, 0.156, 0.104, 0.0, 0.004, 2.1, 3),   # hip contour blending over thigh tops
+        (0.050,  0.158, 0.105, 0.0, 0.003, 2.1, 3),   # upper hip trouser line
+        (0.140,  0.132, 0.094, 0.0, 0.004, 2.1, 3),   # inner waist
+        (0.320,  0.168, 0.114, 0.0, 0.000, 2.1, 3),   # inner ribcage
+        (0.455,  0.172, 0.108, 0.0, 0.004, 2.05, 3),  # inner shoulder core
+        (0.515,  0.102, 0.078, 0.0, 0.006, 2.0, 0),   # warm-ceramic collarbone trim ring
+        (0.542,  0.068, 0.068, 0.0, 0.007, 2.0, 3),   # ribbed dark knit turtleneck collar
+        (0.578,  0.056, 0.058, 0.0, 0.007, 2.0, 3),   # upper neck base
+    ]
+    _bm_loft_z(bm_t, inner_stations, segs=36, cap_bottom=True, cap_top=True)
+
+    # Separate physically-layered tailored woven outer gilet/jacket (+11 mm proud, crisp hem & stand collar!)
+    gilet_stations = [
+        (0.092,  0.149, 0.106, 0.0, 0.004, 2.1, 4),   # crisp dark bound bottom hem edge
+        (0.112,  0.154, 0.110, 0.0, 0.004, 2.15, 2),  # tailored tunic lower hem
+        (0.180,  0.148, 0.108, 0.0, 0.003, 2.15, 2),  # subtle waist cinch
+        (0.265,  0.169, 0.121, 0.0, 0.001, 2.15, 2),  # tailored ribcage drape
+        (0.350,  0.186, 0.129, 0.0, 0.000, 2.15, 2),  # chest & sculpted dorsal contour
+        (0.420,  0.194, 0.129, 0.0, 0.002, 2.1, 2),   # broad sculpted chest / shoulder base
+        (0.462,  0.184, 0.118, 0.0, 0.004, 2.05, 1),  # civic shoulder yoke panel
+        (0.498,  0.148, 0.098, 0.0, 0.005, 2.0, 1),   # sloping trapezius yoke
+        (0.524,  0.104, 0.082, 0.0, 0.006, 2.0, 4),   # bound stand-collar edge
+    ]
+    _bm_loft_z(bm_t, gilet_stations, segs=36, cap_bottom=True, cap_top=True)
+
+    # Slim flush matte-ceramic vertical sternum placket strip + recessed anodized zip seam & civic micro-badge
+    _bm_box(bm_t, 0.026, 0.012, 0.36, 0.0, -0.126, 0.305, mat_idx=0, bevel=0.004)
+    _bm_box(bm_t, 0.005, 0.014, 0.34, 0.0, -0.128, 0.305, mat_idx=4)
+    # Subtle rear dorsal ceramic spine strip echoing the front placket (unified industrial design language!)
+    _bm_box(bm_t, 0.044, 0.014, 0.30, 0.0, 0.126, 0.335, mat_idx=0, bevel=0.006)
+    _bm_box(bm_t, 0.010, 0.016, 0.22, 0.0, 0.129, 0.335, mat_idx=4)
+    # Delicate civic lapel clip + tiny subdued teal operational micro-bar
+    _bm_box(bm_t, 0.036, 0.008, 0.014, 0.078, -0.124, 0.402, mat_idx=0, bevel=0.002)
+    _bm_box(bm_t, 0.016, 0.005, 0.004, 0.078, -0.129, 0.402, mat_idx=7)
     m_torso = _finish_mesh("Proto_HumRob_Torso", bm_t, mlist)
 
-    # Head (friendly, calm matte-ceramic rounded form + curved dark recessed optical visor, zero creepy face!)
+    # 2. Ultra-smooth 32-seg pebble ceramic cranium + separate flush curved pill smoked-sapphire face shield!
     bm_h = bmesh.new()
-    _bm_cyl(bm_h, 0.048, 0.042, 0.085, 0.0, 0.0, 0.035, segs=14, mat_idx=3)
-    _bm_box(bm_h, 0.158, 0.190, 0.198, 0.0, -0.008, 0.165, mat_idx=0, bevel=0.062)
-    _bm_box(bm_h, 0.134, 0.045, 0.068, 0.0, -0.090, 0.172, mat_idx=5, bevel=0.020)
-    _bm_box(bm_h, 0.016, 0.008, 0.006, 0.0, -0.114, 0.212, mat_idx=7)
+    head_stations = [
+        (-0.015, 0.052, 0.054, 0.0, 0.008, 2.0, 3),   # knit neck base
+        (0.035,  0.048, 0.051, 0.0, 0.006, 2.0, 3),   # upper neck
+        (0.062,  0.056, 0.068, 0.0, -0.002, 2.0, 0),  # refined chin/jaw curve
+        (0.088,  0.068, 0.084, 0.0, -0.006, 2.05, 0), # lower cheek
+        (0.122,  0.076, 0.095, 0.0, -0.007, 2.05, 0), # mid cheek
+        (0.158,  0.079, 0.100, 0.0, -0.005, 2.05, 0), # temple / brow
+        (0.194,  0.076, 0.097, 0.0, -0.001, 2.0, 0),  # forehead curve
+        (0.224,  0.066, 0.084, 0.0, 0.004, 2.0, 0),   # upper cranium
+        (0.246,  0.048, 0.062, 0.0, 0.007, 2.0, 0),   # crown
+        (0.260,  0.024, 0.032, 0.0, 0.008, 2.0, 0),   # apex
+    ]
+    _bm_loft_z(bm_h, head_stations, segs=32, cap_bottom=True, cap_top=True)
+
+    # Separate smooth full-face curved smoked-sapphire visor shield interpolated DIRECTLY from head_stations
+    # so it sits cleanly proud across the entire sleek front face (chin z=0.088 -> brow z=0.206) without clipping!
+    def _interp_head(vz_q: float) -> tuple[float, float, float, float]:
+        for idx in range(len(head_stations) - 1):
+            z0, rx0, ry0, _, cy0, exp0, _ = head_stations[idx]
+            z1, rx1, ry1, _, cy1, exp1, _ = head_stations[idx + 1]
+            if z0 <= vz_q <= z1:
+                f = (vz_q - z0) / max(z1 - z0, 1e-5)
+                return rx0 + (rx1 - rx0) * f, ry0 + (ry1 - ry0) * f, cy0 + (cy1 - cy0) * f, exp0 + (exp1 - exp0) * f
+        _, rx, ry, _, cy, exp, _ = head_stations[-1]
+        return rx, ry, cy, exp
+
+    v_rings = 14
+    v_segs = 28
+    v_verts = []
+    for ri in range(v_rings):
+        u = ri / float(v_rings - 1)  # 0 (chin) -> 1 (high brow)
+        vz = 0.088 + 0.120 * u
+        rx_h, ry_h, cy_h, exp_h = _interp_head(vz)
+        # Smooth organic pill/oval face shield width (widest across temples/eyes, gently tapered at chin & brow)
+        w_env = math.sin(max(0.015, min(0.985, u)) * math.pi) ** 0.42
+        half_ang = 0.94 * w_env
+        ring_v = []
+        for si in range(v_segs):
+            v_frac = (si / float(v_segs - 1)) * 2.0 - 1.0  # -1..+1
+            ang = -math.pi * 0.5 + v_frac * half_ang
+            # Smoothly sit 4.5 mm proud in center, tapering gently into cranium at rim (never clipped!)
+            rim = max(0.0, math.cos(v_frac * math.pi * 0.5) * math.sin(u * math.pi))
+            proud = 0.0012 + 0.0042 * (rim ** 0.55)
+            bx, by = _superellipse_pt(ang, rx_h + proud, ry_h + proud, exp_h)
+            ring_v.append(bm_h.verts.new((bx, cy_h + by, vz)))
+        v_verts.append(ring_v)
+    for ri in range(v_rings - 1):
+        for si in range(v_segs - 1):
+            try:
+                f = bm_h.faces.new((v_verts[ri][si], v_verts[ri][si + 1], v_verts[ri + 1][si + 1], v_verts[ri + 1][si]))
+                f.material_index = 5
+                f.smooth = True
+            except ValueError:
+                pass
+    # Delicate matte anodized temple acoustic dimples
+    for sx in (-0.076, 0.076):
+        _bm_cyl(bm_h, 0.013, 0.013, 0.008, sx, 0.004, 0.145, segs=16, mat_idx=4, rot_y=math.pi * 0.5)
     m_head = _finish_mesh("Proto_HumRob_Head", bm_h, mlist)
 
-    # Upper arm (soft textile sleeve over rounded ceramic shoulder cap)
+    # 3. Sculpted tapered organic upper arm (smooth rounded deltoid tucking seamlessly into shoulder slope!)
     bm_ua = bmesh.new()
-    _bm_cyl(bm_ua, 0.054, 0.045, 0.27, 0.0, 0.0, -0.135, segs=16, mat_idx=2)
-    _bm_cyl(bm_ua, 0.056, 0.050, 0.11, 0.0, 0.0, -0.08, segs=16, mat_idx=0)
-    _bm_cyl(bm_ua, 0.040, 0.040, 0.054, 0.0, 0.0, -0.27, segs=12, mat_idx=3, rot_y=math.pi * 0.5)
+    ua_stations = [
+        (0.042,  0.022, 0.024, 0.0, 0.0, 2.0, 1),     # smooth spherical shoulder cap
+        (0.018,  0.044, 0.046, 0.0, 0.0, 2.0, 1),     # deltoid curve blending into yoke
+        (-0.025, 0.051, 0.053, 0.0, 0.0, 2.0, 2),     # tailored woven upper sleeve
+        (-0.110, 0.047, 0.049, 0.0, 0.0, 2.0, 2),     # bicep sleeve
+        (-0.210, 0.041, 0.043, 0.0, 0.0, 2.0, 2),     # lower sleeve taper
+        (-0.265, 0.037, 0.039, 0.0, 0.0, 2.0, 3),     # soft dark knit elbow gaiter
+        (-0.295, 0.035, 0.037, 0.0, 0.0, 2.0, 3),     # elbow pivot blend
+    ]
+    _bm_loft_z(bm_ua, ua_stations, segs=22)
     m_uarm = _finish_mesh("Proto_HumRob_UpperArm", bm_ua, mlist)
 
-    # Forearm + soft 3-fingered utility gripper
+    # 4. Contoured tapered forearm + ergonomic gloved hand (sleek woven cuff -> warm ceramic wrist -> elastomer glove)
     bm_fa = bmesh.new()
-    _bm_cyl(bm_fa, 0.043, 0.033, 0.25, 0.0, 0.0, -0.125, segs=14, mat_idx=0)
-    _bm_box(bm_fa, 0.052, 0.064, 0.075, 0.0, -0.008, -0.27, mat_idx=4, bevel=0.014)
-    for fx in (-0.018, 0.018):
-        _bm_box(bm_fa, 0.014, 0.018, 0.055, fx, -0.022, -0.325, mat_idx=6, bevel=0.004)
+    fa_stations = [
+        (0.022,  0.037, 0.039, 0.0, 0.0,   2.0, 3),   # elbow flex collar
+        (-0.045, 0.041, 0.043, 0.0, -0.002, 2.05, 0), # sculpted warm-ceramic upper forearm
+        (-0.155, 0.033, 0.035, 0.0, -0.004, 2.05, 0), # slim wrist taper
+        (-0.230, 0.026, 0.029, 0.0, -0.004, 2.0, 3),  # dark knit wrist cuff
+        (-0.280, 0.022, 0.035, 0.0, -0.008, 2.1, 6),  # ergonomic sculpted palm
+        (-0.330, 0.016, 0.027, 0.0, -0.012, 2.1, 6),  # gently curved fingers
+        (-0.352, 0.009, 0.013, 0.0, -0.014, 2.0, 6),  # fingertip curve
+    ]
+    _bm_loft_z(bm_fa, fa_stations, segs=22)
     m_farm = _finish_mesh("Proto_HumRob_Forearm", bm_fa, mlist)
 
-    # Thigh (soft woven fabric leg cover + matte-ceramic knee guard)
+    # 5. Continuous tailored woven-trouser thigh (zero bolted-on plastic armor slabs!)
     bm_th = bmesh.new()
-    _bm_cyl(bm_th, 0.078, 0.062, 0.40, 0.0, 0.0, -0.20, segs=16, mat_idx=3)
-    _bm_box(bm_th, 0.125, 0.135, 0.24, 0.0, -0.01, -0.21, mat_idx=0, bevel=0.045)
-    _bm_cyl(bm_th, 0.050, 0.050, 0.085, 0.0, 0.0, -0.41, segs=14, mat_idx=4, rot_y=math.pi * 0.5)
+    th_stations = [
+        (0.045,  0.072, 0.078, 0.0, 0.002, 2.0, 3),   # rounded hip head tucked seamlessly into pelvis!
+        (-0.030, 0.078, 0.084, 0.0, 0.000, 2.05, 3),  # upper tailored trouser leg
+        (-0.150, 0.071, 0.075, 0.0, -0.003, 2.05, 3), # mid thigh athletic taper
+        (-0.290, 0.059, 0.063, 0.0, -0.005, 2.05, 3), # lower thigh
+        (-0.380, 0.053, 0.057, 0.0, -0.003, 2.0, 3),  # soft pleated knit knee
+        (-0.425, 0.049, 0.052, 0.0, -0.002, 2.0, 3),  # knee joint overlap
+    ]
+    _bm_loft_z(bm_th, th_stations, segs=24)
     m_thigh = _finish_mesh("Proto_HumRob_Thigh", bm_th, mlist)
 
-    # Shin + articulated foot pad (sole at z = -0.45 = Z=0.0!)
+    # 6. Tailored tapered lower trouser leg + sleek ceramic ankle collar + split-sole elastomer sneaker (Z=0.0!)
     bm_sh = bmesh.new()
-    _bm_cyl(bm_sh, 0.058, 0.044, 0.38, 0.0, 0.0, -0.19, segs=14, mat_idx=3)
-    _bm_box(bm_sh, 0.098, 0.105, 0.26, 0.0, -0.012, -0.19, mat_idx=0, bevel=0.032)
-    _bm_box(bm_sh, 0.098, 0.22, 0.055, 0.0, -0.042, -0.415, mat_idx=4, bevel=0.016)
-    _bm_box(bm_sh, 0.104, 0.23, 0.022, 0.0, -0.042, -0.439, mat_idx=6, bevel=0.005)
+    sh_stations = [
+        (0.022,  0.050, 0.054, 0.0, -0.002, 2.0, 3),  # knee gaiter overlap
+        (-0.085, 0.056, 0.064, 0.0, 0.008,  2.05, 3), # natural anatomical calf curve
+        (-0.215, 0.047, 0.053, 0.0, 0.004,  2.05, 3), # tapered lower trouser
+        (-0.310, 0.040, 0.044, 0.0, 0.000,  2.0, 0),  # refined warm-ceramic ankle cuff
+        (-0.365, 0.038, 0.042, 0.0, -0.003, 2.0, 3),  # slim sock-knit ankle collar
+        (-0.402, 0.042, 0.056, 0.0, -0.015, 2.05, 4), # sneaker upper
+    ]
+    _bm_loft_z(bm_sh, sh_stations, segs=24)
+    foot_stations = [
+        (-0.165, 0.024, 0.012, 0.0, -0.436, 2.0, 6),
+        (-0.120, 0.046, 0.022, 0.0, -0.428, 2.1, 4),
+        (-0.045, 0.048, 0.032, 0.0, -0.418, 2.1, 0),
+        (0.035,  0.044, 0.030, 0.0, -0.420, 2.1, 4),
+        (0.075,  0.030, 0.020, 0.0, -0.430, 2.0, 6),
+    ]
+    _bm_loft_y(bm_sh, foot_stations, segs=20, z_split_mat=(-0.436, 6, 4))
     m_shin = _finish_mesh("Proto_HumRob_Shin", bm_sh, mlist)
 
     return {
@@ -469,7 +750,7 @@ def build_humanoid_robot(
 ) -> HumanoidRobot:
     coll = collection or get_collection("Robots")
     accent = rmats.ceramic_sage if livery == "sage" else (rmats.ceramic_ochre if livery == "ochre" else rmats.ceramic_slate)
-    vest = rmats.fabric_olive if livery == "sage" else rmats.fabric_stone
+    vest = rmats.fabric_olive if livery == "sage" else (rmats.fabric_stone if livery == "ochre" else rmats.fabric_slate)
     meshes = _build_humanoid_meshes(rmats, accent, vest)
 
     root = bpy.data.objects.new(name, None)
@@ -479,30 +760,37 @@ def build_humanoid_robot(
 
     torso = _make_part(f"{name}_torso", meshes["torso"], root, (0.0, 0.0, 0.86), coll)
     head = _make_part(f"{name}_head", meshes["head"], torso, (0.0, 0.0, 0.56), coll)
-    arm_l = _make_part(f"{name}_armL", meshes["uarm"], torso, (0.21, 0.0, 0.48), coll)
-    forearm_l = _make_part(f"{name}_farmL", meshes["farm"], arm_l, (0.0, 0.0, -0.27), coll)
-    arm_r = _make_part(f"{name}_armR", meshes["uarm"], torso, (-0.21, 0.0, 0.48), coll)
-    forearm_r = _make_part(f"{name}_farmR", meshes["farm"], arm_r, (0.0, 0.0, -0.27), coll)
-    thigh_l = _make_part(f"{name}_thighL", meshes["thigh"], torso, (0.095, 0.0, 0.0), coll)
+    arm_l = _make_part(f"{name}_armL", meshes["uarm"], torso, (0.174, 0.002, 0.432), coll)
+    forearm_l = _make_part(f"{name}_farmL", meshes["farm"], arm_l, (0.0, 0.0, -0.275), coll)
+    arm_r = _make_part(f"{name}_armR", meshes["uarm"], torso, (-0.174, 0.002, 0.432), coll)
+    forearm_r = _make_part(f"{name}_farmR", meshes["farm"], arm_r, (0.0, 0.0, -0.275), coll)
+    thigh_l = _make_part(f"{name}_thighL", meshes["thigh"], torso, (0.086, 0.0, 0.0), coll)
     shin_l = _make_part(f"{name}_shinL", meshes["shin"], thigh_l, (0.0, 0.0, -0.41), coll)
-    thigh_r = _make_part(f"{name}_thighR", meshes["thigh"], torso, (-0.095, 0.0, 0.0), coll)
+    thigh_r = _make_part(f"{name}_thighR", meshes["thigh"], torso, (-0.086, 0.0, 0.0), coll)
     shin_r = _make_part(f"{name}_shinR", meshes["shin"], thigh_r, (0.0, 0.0, -0.41), coll)
 
-    # Role-specific carried tool / parcel
     if role == "walk_parcel":
+        # Sculpted soft-edge modular courier parcel held cleanly between both hands (no fingertip clipping!)
         bm_p = bmesh.new()
-        _bm_box(bm_p, 0.34, 0.25, 0.22, 0.0, -0.32, 0.22, mat_idx=0, bevel=0.012)
-        _bm_box(bm_p, 0.35, 0.26, 0.03, 0.0, -0.32, 0.32, mat_idx=1, bevel=0.005)
+        _bm_box(bm_p, 0.28, 0.24, 0.20, 0.0, -0.32, 0.22, mat_idx=0, bevel=0.025)
+        _bm_box(bm_p, 0.29, 0.25, 0.026, 0.0, -0.32, 0.312, mat_idx=1, bevel=0.008)
         m_p = _finish_mesh(f"{name}_parcel", bm_p, [rmats.ceramic_ochre, rmats.anodized_dark])
         _make_part(f"{name}_parcel", m_p, torso, (0.0, 0.0, 0.0), coll)
     elif role == "sweep":
-        # Quiet 2300 rotary brush/suction street sweeper wand mounted cleanly to torso in front of the
-        # robot so the brush head rests FLAT on the pavement (Z = 0.025 m) and sweeps smoothly!
+        # Sleek lightweight 2300 electric sweep-vac wand gripped naturally by BOTH hands down to Z=0.02 m!
         bm_s = bmesh.new()
-        _bm_strut(bm_s, (-0.17, -0.34, 0.24), (-0.06, -0.68, -0.81), 0.014, 0.013, segs=10, mat_idx=0)
-        _bm_box(bm_s, 0.38, 0.15, 0.068, -0.06, -0.69, -0.80, mat_idx=1, bevel=0.018)
-        _bm_box(bm_s, 0.36, 0.12, 0.036, -0.06, -0.69, -0.835, mat_idx=2, bevel=0.008)
-        m_s = _finish_mesh(f"{name}_sweeper", bm_s, [rmats.alloy_brushed, accent, rmats.rubber_worn])
+        _bm_strut(bm_s, (-0.11, -0.36, 0.23), (0.34, -0.60, -0.78), 0.012, 0.011, segs=12, mat_idx=0)
+        # Ergonomic soft-grip upper handle collar & mid guide grip
+        _bm_strut(bm_s, (-0.11, -0.36, 0.23), (-0.06, -0.39, 0.11), 0.017, 0.016, segs=12, mat_idx=2)
+        _bm_strut(bm_s, (0.00, -0.42, 0.00), (0.05, -0.45, -0.11), 0.016, 0.015, segs=12, mat_idx=2)
+        # Sculpted aerodynamic sweep nozzle head resting flat on granite setts
+        sw_st = [
+            (-0.74, 0.18, 0.055, 0.34, -0.61, 2.6, 1),
+            (-0.77, 0.20, 0.068, 0.34, -0.61, 2.8, 1),
+            (-0.81, 0.19, 0.062, 0.34, -0.61, 2.8, 2),
+        ]
+        _bm_loft_z(bm_s, sw_st, segs=20)
+        m_s = _finish_mesh(f"{name}_sweeper", bm_s, [rmats.anodized_dark, accent, rmats.rubber_worn])
         _make_part(f"{name}_sweeper", m_s, torso, (0.0, 0.0, 0.0), coll)
 
     return HumanoidRobot(
@@ -536,8 +824,8 @@ def build_heritage_maintenance_rig(
     phase: float = 0.0,
     collection: bpy.types.Collection | None = None,
 ) -> HeritageMaintenanceRig:
-    """Compact wheeled conservation scissor-lift platform + dual-arm Portland stone restoration robot
-    working directly alongside a listed stone facade (faces -Y toward the wall!)."""
+    """Compact wheeled conservation scissor-lift platform + refined dual-arm Portland stone restoration
+    robot sharing the unified 2300 soft-curved ceramic & anodized design language."""
     coll = collection or get_collection("Robots")
     mlist = [rmats.ceramic_ochre, rmats.ceramic_warm, rmats.anodized_dark, rmats.alloy_brushed, rmats.rubber_worn, rmats.visor_dark, rmats.status_amber]
 
@@ -546,24 +834,27 @@ def build_heritage_maintenance_rig(
     root.location = loc
     root.rotation_euler = (0.0, 0.0, heading)
 
-    # 1. Grounded wheeled chassis, 4 deployed outrigger jacks, scissor-lift pantograph, safety-railed work deck & pavement work barrier
     bm_rig = bmesh.new()
-    # Compact electric base chassis (1.45 m x 1.05 m x 0.34 m, bottom clearance 0.14 m)
-    _bm_box(bm_rig, 1.42, 1.02, 0.32, 0.0, 0.0, 0.30, mat_idx=0, bevel=0.025)
-    _bm_box(bm_rig, 1.36, 0.96, 0.06, 0.0, 0.0, 0.48, mat_idx=2, bevel=0.01)
-    # 4 heavy rubber wheels grounded at Z = 0.0 (radius 0.17 m)
+    # Sculpted rounded electric mobile base chassis
+    base_st = [
+        (-0.52, 0.64, 0.14, 0.0, 0.30, 2.8, 0),
+        (-0.42, 0.72, 0.17, 0.0, 0.30, 3.0, 0),
+        (0.42,  0.72, 0.17, 0.0, 0.30, 3.0, 0),
+        (0.52,  0.64, 0.14, 0.0, 0.30, 2.8, 0),
+    ]
+    _bm_loft_y(bm_rig, base_st, segs=24)
+    _bm_box(bm_rig, 1.32, 0.94, 0.055, 0.0, 0.0, 0.48, mat_idx=2, bevel=0.015)
+
     for wx in (-0.54, 0.54):
         for wy in (-0.52, 0.52):
-            _bm_cyl(bm_rig, 0.17, 0.17, 0.11, wx, wy, 0.17, segs=16, mat_idx=4, rot_x=math.pi * 0.5)
-            _bm_cyl(bm_rig, 0.08, 0.08, 0.12, wx, wy, 0.17, segs=12, mat_idx=3, rot_x=math.pi * 0.5)
-    # 4 deployed outrigger levelling pads touching Z = 0.0
+            _bm_cyl(bm_rig, 0.17, 0.17, 0.11, wx, wy, 0.17, segs=18, mat_idx=4, rot_x=math.pi * 0.5)
+            _bm_cyl(bm_rig, 0.085, 0.085, 0.12, wx, wy, 0.17, segs=14, mat_idx=3, rot_x=math.pi * 0.5)
     for ox in (-0.82, 0.82):
         for oy in (-0.62, 0.62):
             _bm_strut(bm_rig, (ox * 0.72, oy * 0.72, 0.26), (ox, oy, 0.14), 0.024, 0.022, segs=8, mat_idx=2)
             _bm_cyl(bm_rig, 0.022, 0.022, 0.14, ox, oy, 0.09, segs=10, mat_idx=3)
             _bm_cyl(bm_rig, 0.095, 0.085, 0.028, ox, oy, 0.014, segs=12, mat_idx=4)
 
-    # 3-stage X-scissor lift linkage rising cleanly from z=0.48 to z=deck_height
     n_stages = 3
     z0 = 0.48
     dz = (deck_height - z0) / n_stages
@@ -573,12 +864,10 @@ def build_heritage_maintenance_rig(
         for sy in (-0.36, 0.36):
             _bm_strut(bm_rig, (-0.56, sy, za), (0.56, sy, zb), 0.022, 0.022, segs=6, mat_idx=2)
             _bm_strut(bm_rig, (0.56, sy, za), (-0.56, sy, zb), 0.022, 0.022, segs=6, mat_idx=2)
-        # Cross tie bars at mid-pin
         _bm_strut(bm_rig, (0.0, -0.38, 0.5 * (za + zb)), (0.0, 0.38, 0.5 * (za + zb)), 0.018, 0.018, segs=6, mat_idx=3)
 
-    # Elevated work deck + brushed-alloy low conservation safety rails + tool/lime-mortar cabinet
-    _bm_box(bm_rig, 1.56, 1.10, 0.09, 0.0, 0.0, deck_height + 0.045, mat_idx=2, bevel=0.012)
-    _bm_box(bm_rig, 1.52, 1.06, 0.04, 0.0, 0.0, deck_height + 0.10, mat_idx=0, bevel=0.008)
+    _bm_box(bm_rig, 1.56, 1.10, 0.09, 0.0, 0.0, deck_height + 0.045, mat_idx=2, bevel=0.02)
+    _bm_box(bm_rig, 1.52, 1.06, 0.04, 0.0, 0.0, deck_height + 0.10, mat_idx=0, bevel=0.01)
     rail_z = deck_height + 0.88
     for rx in (-0.74, 0.74):
         for ry in (-0.50, 0.50):
@@ -587,12 +876,9 @@ def build_heritage_maintenance_rig(
         _bm_strut(bm_rig, (-0.74, 0.50, rz), (0.74, 0.50, rz), 0.014, 0.014, segs=6, mat_idx=3)
         _bm_strut(bm_rig, (-0.74, -0.50, rz), (-0.74, 0.50, rz), 0.014, 0.014, segs=6, mat_idx=3)
         _bm_strut(bm_rig, (0.74, -0.50, rz), (0.74, 0.50, rz), 0.014, 0.014, segs=6, mat_idx=3)
-    # Tool / HEPA dust-extraction box on deck right side
-    _bm_box(bm_rig, 0.36, 0.42, 0.44, 0.46, 0.16, deck_height + 0.32, mat_idx=1, bevel=0.02)
-    # Small muted amber safety beacon on rear corner post
-    _bm_cyl(bm_rig, 0.028, 0.024, 0.055, 0.74, 0.50, rail_z + 0.04, segs=10, mat_idx=6)
+    _bm_box(bm_rig, 0.36, 0.42, 0.44, 0.46, 0.16, deck_height + 0.32, mat_idx=1, bevel=0.035)
+    _bm_cyl(bm_rig, 0.026, 0.022, 0.050, 0.74, 0.50, rail_z + 0.04, segs=10, mat_idx=6)
 
-    # Flexible black power/suction umbilical hose running from base chassis up to the work deck
     umb_pts = [
         (0.55, 0.40, 0.46),
         (0.66, 0.44, 0.46 + 0.32 * (deck_height - 0.46)),
@@ -602,55 +888,60 @@ def build_heritage_maintenance_rig(
     for ui in range(len(umb_pts) - 1):
         _bm_strut(bm_rig, umb_pts[ui], umb_pts[ui + 1], 0.018, 0.018, segs=8, mat_idx=4)
 
-    # Low folding pavement heritage-conservation barriers around base (+Y public side)
     for bx in (-0.95, 0.95):
         _bm_box(bm_rig, 0.04, 0.04, 0.72, bx, 0.95, 0.36, mat_idx=2)
         _bm_box(bm_rig, 0.18, 0.24, 0.03, bx, 0.95, 0.015, mat_idx=4)
-    _bm_box(bm_rig, 1.92, 0.025, 0.12, 0.0, 0.95, 0.62, mat_idx=0, bevel=0.005)
+    _bm_box(bm_rig, 1.92, 0.025, 0.12, 0.0, 0.95, 0.62, mat_idx=0, bevel=0.006)
     _bm_box(bm_rig, 1.92, 0.025, 0.06, 0.0, 0.95, 0.34, mat_idx=1, bevel=0.004)
 
     m_rig = _finish_mesh(f"{name}_rig", bm_rig, mlist)
     _make_part(f"{name}_rig", m_rig, root, (0.0, 0.0, 0.0), coll)
 
-    # 2. Mounted dual-arm heritage stone-conservation robot on deck (-Y faces the Portland stone facade!)
+    # Refined lofted conservation robot turret sharing the 2300 soft pebble aesthetic
     bm_tur = bmesh.new()
-    _bm_cyl(bm_tur, 0.20, 0.16, 0.22, 0.0, 0.0, 0.11, segs=16, mat_idx=2)
-    _bm_box(bm_tur, 0.34, 0.28, 0.44, 0.0, 0.02, 0.42, mat_idx=1, bevel=0.04)
-    _bm_box(bm_tur, 0.35, 0.29, 0.07, 0.0, 0.02, 0.54, mat_idx=0, bevel=0.012)
+    tur_st = [
+        (0.0,  0.19, 0.19, 0.0, 0.0,  2.0, 2),
+        (0.16, 0.15, 0.15, 0.0, 0.0,  2.0, 2),
+        (0.24, 0.18, 0.15, 0.0, 0.02, 2.3, 1),
+        (0.46, 0.19, 0.15, 0.0, 0.02, 2.3, 1),
+        (0.54, 0.18, 0.14, 0.0, 0.02, 2.3, 0),
+        (0.62, 0.12, 0.10, 0.0, 0.02, 2.1, 1),
+    ]
+    _bm_loft_z(bm_tur, tur_st, segs=22)
     m_tur = _finish_mesh(f"{name}_turret", bm_tur, mlist)
     turret = _make_part(f"{name}_turret", m_tur, root, (-0.12, -0.14, deck_height + 0.12), coll)
 
-    # Optical lidar/photogrammetry scanner head
     bm_sc = bmesh.new()
-    _bm_cyl(bm_sc, 0.038, 0.035, 0.12, 0.0, 0.0, 0.06, segs=12, mat_idx=2)
-    _bm_box(bm_sc, 0.18, 0.14, 0.11, 0.0, -0.02, 0.16, mat_idx=1, bevel=0.025)
-    _bm_box(bm_sc, 0.15, 0.04, 0.055, 0.0, -0.085, 0.16, mat_idx=5, bevel=0.01)
+    sc_st = [
+        (0.0,  0.045, 0.045, 0.0, 0.0,   2.0, 2),
+        (0.09, 0.075, 0.070, 0.0, -0.01, 2.2, 1),
+        (0.16, 0.092, 0.085, 0.0, -0.01, 2.2, 1),
+        (0.22, 0.055, 0.055, 0.0, 0.0,   2.0, 1),
+    ]
+    _bm_loft_z(bm_sc, sc_st, segs=20, band_mats={(1, s): 5 for s in range(12, 19)})
     m_sc = _finish_mesh(f"{name}_scanner", bm_sc, mlist)
-    scanner_head = _make_part(f"{name}_scanner", m_sc, turret, (0.0, -0.02, 0.64), coll)
+    scanner_head = _make_part(f"{name}_scanner", m_sc, turret, (0.0, -0.02, 0.62), coll)
 
-    # Articulated conservation arms (reach forward along -Y toward the stone!)
     bm_au = bmesh.new()
-    _bm_cyl(bm_au, 0.045, 0.045, 0.08, 0.0, 0.0, 0.0, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
-    _bm_box(bm_au, 0.072, 0.44, 0.072, 0.0, -0.22, 0.0, mat_idx=1, bevel=0.016)
+    _bm_cyl(bm_au, 0.044, 0.044, 0.08, 0.0, 0.0, 0.0, segs=16, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_loft_y(bm_au, [(-0.43, 0.032, 0.034, 0.0, 0.0, 2.2, 1), (-0.22, 0.038, 0.040, 0.0, 0.0, 2.2, 1), (0.0, 0.036, 0.038, 0.0, 0.0, 2.2, 1)], segs=16)
     m_au = _finish_mesh(f"{name}_armU", bm_au, mlist)
 
-    # Left lower arm: soft micro-vacuum extraction shroud
     bm_al = bmesh.new()
-    _bm_cyl(bm_al, 0.038, 0.038, 0.07, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-    _bm_box(bm_al, 0.058, 0.42, 0.058, 0.0, -0.21, 0.0, mat_idx=0, bevel=0.014)
-    _bm_cyl(bm_al, 0.058, 0.028, 0.12, 0.0, -0.46, 0.0, segs=14, mat_idx=4, rot_x=math.pi * 0.5)
+    _bm_cyl(bm_al, 0.036, 0.036, 0.07, 0.0, 0.0, 0.0, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_loft_y(bm_al, [(-0.42, 0.026, 0.028, 0.0, 0.0, 2.2, 0), (-0.20, 0.032, 0.034, 0.0, 0.0, 2.2, 0), (0.0, 0.030, 0.032, 0.0, 0.0, 2.2, 0)], segs=16)
+    _bm_cyl(bm_al, 0.056, 0.026, 0.12, 0.0, -0.46, 0.0, segs=16, mat_idx=4, rot_x=math.pi * 0.5)
     m_al = _finish_mesh(f"{name}_armL_vac", bm_al, mlist)
 
-    # Right lower arm: precision micro-laser / stone-conservation applicator nozzle
     bm_ar = bmesh.new()
-    _bm_cyl(bm_ar, 0.038, 0.038, 0.07, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-    _bm_box(bm_ar, 0.058, 0.42, 0.058, 0.0, -0.21, 0.0, mat_idx=0, bevel=0.014)
-    _bm_cyl(bm_ar, 0.026, 0.012, 0.14, 0.0, -0.47, 0.0, segs=12, mat_idx=3, rot_x=math.pi * 0.5)
+    _bm_cyl(bm_ar, 0.036, 0.036, 0.07, 0.0, 0.0, 0.0, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_loft_y(bm_ar, [(-0.42, 0.026, 0.028, 0.0, 0.0, 2.2, 0), (-0.20, 0.032, 0.034, 0.0, 0.0, 2.2, 0), (0.0, 0.030, 0.032, 0.0, 0.0, 2.2, 0)], segs=16)
+    _bm_cyl(bm_ar, 0.024, 0.011, 0.14, 0.0, -0.47, 0.0, segs=14, mat_idx=3, rot_x=math.pi * 0.5)
     m_ar = _finish_mesh(f"{name}_armR_noz", bm_ar, mlist)
 
-    arm_l_u = _make_part(f"{name}_armLU", m_au, turret, (0.21, -0.02, 0.50), coll)
+    arm_l_u = _make_part(f"{name}_armLU", m_au, turret, (0.20, -0.02, 0.48), coll)
     arm_l_l = _make_part(f"{name}_armLL", m_al, arm_l_u, (0.0, -0.43, 0.0), coll)
-    arm_r_u = _make_part(f"{name}_armRU", m_au, turret, (-0.21, -0.02, 0.50), coll)
+    arm_r_u = _make_part(f"{name}_armRU", m_au, turret, (-0.20, -0.02, 0.48), coll)
     arm_r_l = _make_part(f"{name}_armRL", m_ar, arm_r_u, (0.0, -0.43, 0.0), coll)
 
     return HeritageMaintenanceRig(
@@ -661,13 +952,13 @@ def build_heritage_maintenance_rig(
     )
 
 
-# ---------- 3. Quadruped Porter (~0.78 m shoulder height, 4 articulated legs + cargo pack) ----------
+# ---------- 3. Refined 2300 Quadruped Porter (streamlined pebble torso + sculpted legs) ----------
 
 @dataclass
 class QuadrupedPorter:
     root: bpy.types.Object
     body: bpy.types.Object
-    legs: dict[str, tuple[bpy.types.Object, bpy.types.Object]]  # "fl", "fr", "rl", "rr" -> (upper, lower)
+    legs: dict[str, tuple[bpy.types.Object, bpy.types.Object]]
     waypoints: list[tuple[float, float]]
     speed: float
     phase: float = 0.0
@@ -691,6 +982,7 @@ def build_quadruped_porter(
     livery: str = "sage",
     collection: bpy.types.Collection | None = None,
 ) -> QuadrupedPorter:
+    """Refined 2300 cargo quadruped sharing the unified lofted ceramic + woven-textile product language."""
     coll = collection or get_collection("Robots")
     shell = rmats.ceramic_sage if livery == "sage" else (rmats.ceramic_ochre if livery == "ochre" else rmats.ceramic_slate)
     mlist = [shell, rmats.ceramic_warm, rmats.anodized_dark, rmats.rubber_worn, rmats.visor_dark, rmats.status_amber, rmats.fabric_charcoal]
@@ -699,40 +991,65 @@ def build_quadruped_porter(
     link_obj(root, coll)
     root.location = (waypoints[0][0], waypoints[0][1], 0.0)
 
-    # Sculpted industrial spine chassis (length 0.92 m, width 0.34 m, hip height z = 0.56 m)
+    # Streamlined pebble-contoured composite torso (length 0.94 m, smooth tapered nose & tail!)
     bm_b = bmesh.new()
-    _bm_box(bm_b, 0.30, 0.86, 0.16, 0.0, 0.0, 0.0, mat_idx=0, bevel=0.042)
-    _bm_box(bm_b, 0.24, 0.82, 0.05, 0.0, 0.0, -0.075, mat_idx=2, bevel=0.015)
-    # Recessed front stereo-camera & LiDAR nose (-Y forward) + tiny amber indicator
-    _bm_box(bm_b, 0.20, 0.08, 0.10, 0.0, -0.43, 0.01, mat_idx=4, bevel=0.022)
-    _bm_box(bm_b, 0.032, 0.01, 0.012, 0.0, -0.472, 0.055, mat_idx=5)
-    # Top modular cargo rack + 2 strapped weatherproof porter cases
-    _bm_box(bm_b, 0.34, 0.64, 0.028, 0.0, 0.04, 0.098, mat_idx=2, bevel=0.008)
-    _bm_box(bm_b, 0.34, 0.32, 0.20, 0.0, -0.10, 0.21, mat_idx=1, bevel=0.02)
-    _bm_box(bm_b, 0.32, 0.24, 0.16, 0.0, 0.20, 0.19, mat_idx=6, bevel=0.02)
-    # Cargo straps
-    for sy in (-0.16, -0.04, 0.20):
-        _bm_box(bm_b, 0.355, 0.028, 0.21, 0.0, sy, 0.20, mat_idx=2)
-    # 4 shoulder actuator housings
-    for sx in (-0.175, 0.175):
-        for sy in (-0.31, 0.31):
-            _bm_cyl(bm_b, 0.058, 0.058, 0.065, sx, sy, -0.01, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
+    body_st = [
+        (-0.47, 0.088, 0.048, 0.0, 0.008, 2.2, 4),   # flush curved smoked-sapphire optical brow!
+        (-0.40, 0.135, 0.072, 0.0, 0.004, 2.4, 0),   # nose fairing
+        (-0.24, 0.156, 0.084, 0.0, 0.0,   2.5, 1),   # warm-ceramic shoulder fairing
+        (0.0,   0.148, 0.080, 0.0, 0.0,   2.4, 0),   # sleek central waist
+        (0.24,  0.154, 0.082, 0.0, 0.0,   2.5, 1),   # rear hip fairing
+        (0.41,  0.125, 0.066, 0.0, 0.006, 2.4, 0),   # tail taper
+        (0.47,  0.072, 0.040, 0.0, 0.012, 2.1, 2),   # rear battery cap
+    ]
+    _bm_loft_y(bm_b, body_st, segs=24)
+    _bm_box(bm_b, 0.030, 0.008, 0.008, 0.0, -0.476, 0.038, mat_idx=5)
+
+    # Integrated form-fitting soft-shell weatherproof cargo pack hugging the curved dorsal spine
+    pack_st = [
+        (-0.27, 0.115, 0.062, 0.0, 0.145, 2.3, 6),
+        (-0.18, 0.146, 0.082, 0.0, 0.155, 2.5, 6),
+        (0.18,  0.146, 0.082, 0.0, 0.155, 2.5, 6),
+        (0.27,  0.115, 0.062, 0.0, 0.145, 2.3, 6),
+    ]
+    _bm_loft_y(bm_b, pack_st, segs=24)
+    # Contoured flush retention straps wrapping smoothly around the soft-shell pack (no boxy walls!)
+    for sy in (-0.11, 0.11):
+        strap_st = [
+            (sy - 0.015, 0.151, 0.086, 0.0, 0.155, 2.5, 2),
+            (sy + 0.015, 0.151, 0.086, 0.0, 0.155, 2.5, 2),
+        ]
+        _bm_loft_y(bm_b, strap_st, segs=24, cap_front=False, cap_back=False)
+    for sx in (-0.165, 0.165):
+        for sy in (-0.28, 0.28):
+            _bm_cyl(bm_b, 0.054, 0.054, 0.054, sx, sy, -0.01, segs=18, mat_idx=2, rot_y=math.pi * 0.5)
     m_body = _finish_mesh(f"{name}_body", bm_b, mlist)
     body = _make_part(f"{name}_body", m_body, root, (0.0, 0.0, 0.56), coll)
 
-    # Upper leg (length 0.28 m) & lower leg + rubber hoof (length 0.31 m -> standing height ~0.56 m!)
+    # Athletic digitigrade-angled tapered legs with molded ceramic upper fairing & woven knee gaiters
     bm_ul = bmesh.new()
-    _bm_box(bm_ul, 0.048, 0.072, 0.28, 0.0, 0.0, -0.14, mat_idx=0, bevel=0.014)
-    _bm_cyl(bm_ul, 0.036, 0.036, 0.062, 0.0, 0.0, -0.28, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+    ul_st = [
+        (0.02,  0.032, 0.044, 0.0, 0.000, 2.1, 1),
+        (-0.08, 0.030, 0.042, 0.0, 0.018, 2.1, 0),
+        (-0.20, 0.024, 0.034, 0.0, 0.040, 2.0, 0),
+        (-0.28, 0.025, 0.031, 0.0, 0.054, 2.0, 6),  # woven fabric knee gaiter swept slightly aft!
+    ]
+    _bm_loft_z(bm_ul, ul_st, segs=18)
     m_ul = _finish_mesh(f"{name}_legU", bm_ul, mlist)
 
     bm_ll = bmesh.new()
-    _bm_cyl(bm_ll, 0.026, 0.018, 0.28, 0.0, 0.0, -0.14, segs=10, mat_idx=2)
-    _bm_cyl(bm_ll, 0.032, 0.032, 0.045, 0.0, 0.0, -0.295, segs=12, mat_idx=3)  # worn rubber hoof
+    ll_st = [
+        (0.015, 0.024, 0.029, 0.0, 0.052, 2.0, 6),
+        (-0.10, 0.021, 0.025, 0.0, 0.030, 2.0, 2),
+        (-0.24, 0.016, 0.019, 0.0, 0.004, 2.0, 2),
+        (-0.285, 0.024, 0.028, 0.0, -0.004, 2.0, 3), # rounded rubber paw touching Z=0!
+        (-0.305, 0.020, 0.024, 0.0, -0.004, 2.0, 3),
+    ]
+    _bm_loft_z(bm_ll, ll_st, segs=16)
     m_ll = _finish_mesh(f"{name}_legL", bm_ll, mlist)
 
     legs: dict[str, tuple[bpy.types.Object, bpy.types.Object]] = {}
-    for key, sx, sy in (("fl", 0.205, -0.31), ("fr", -0.205, -0.31), ("rl", 0.205, 0.31), ("rr", -0.205, 0.31)):
+    for key, sx, sy in (("fl", 0.195, -0.28), ("fr", -0.195, -0.28), ("rl", 0.195, 0.28), ("rr", -0.195, 0.28)):
         up = _make_part(f"{name}_{key}_u", m_ul, body, (sx, sy, -0.01), coll)
         lo = _make_part(f"{name}_{key}_l", m_ll, up, (0.0, 0.0, -0.28), coll)
         legs[key] = (up, lo)
@@ -740,7 +1057,7 @@ def build_quadruped_porter(
     return QuadrupedPorter(root=root, body=body, legs=legs, waypoints=waypoints, speed=speed, phase=phase)
 
 
-# ---------- 4. Upgraded 6-Wheel Rocker-Bogie Delivery Bot ----------
+# ---------- 4. Refined 6-Wheel Rocker-Bogie Delivery Bot ----------
 
 @dataclass
 class DeliveryBot:
@@ -767,8 +1084,8 @@ def build_delivery_bot(
     livery: str = "warm",
     collection: bpy.types.Collection | None = None,
 ) -> DeliveryBot:
-    """Detailed 2300 kerb-crawling 6-wheel rocker-bogie courier with rotating wheels, sculpted lid,
-    perimeter rubber bumper, recessed optical sensor bar, and subtle operator livery stripe."""
+    """Refined 2300 kerb-crawling 6-wheel courier with lofted aerodynamic composite clamshell hull,
+    flush curved optical fascia, elastomer rub-rail, and rotating hub-motor wheels."""
     coll = collection or get_collection("Robots")
     stripe = rmats.ceramic_sage if livery == "sage" else (rmats.ceramic_ochre if livery == "ochre" else rmats.ceramic_slate)
     mlist = [rmats.ceramic_warm, stripe, rmats.anodized_dark, rmats.rubber_worn, rmats.visor_dark, rmats.status_amber, rmats.alloy_brushed]
@@ -778,18 +1095,21 @@ def build_delivery_bot(
     root.location = (waypoints[0][0], waypoints[0][1], 0.0)
 
     bm = bmesh.new()
-    # Lower articulated chassis & perimeter rubber rub-rail bumper
-    _bm_box(bm, 0.44, 0.74, 0.11, 0.0, 0.0, 0.18, mat_idx=2, bevel=0.022)
-    _bm_box(bm, 0.48, 0.78, 0.052, 0.0, 0.0, 0.20, mat_idx=3, bevel=0.018)
-    # Sculpted bevelled upper composite cargo shell + recessed split hatch seam + muted livery band
-    _bm_box(bm, 0.46, 0.72, 0.29, 0.0, 0.01, 0.37, mat_idx=0, bevel=0.055)
-    _bm_box(bm, 0.47, 0.66, 0.045, 0.0, 0.01, 0.34, mat_idx=1, bevel=0.010)
-    _bm_box(bm, 0.41, 0.62, 0.018, 0.0, 0.01, 0.51, mat_idx=2, bevel=0.005)
-    # Recessed front optical visor bar (-Y) + low-profile roof LiDAR puck + tiny amber yield light
-    _bm_box(bm, 0.36, 0.06, 0.075, 0.0, -0.345, 0.34, mat_idx=4, bevel=0.018)
-    _bm_cyl(bm, 0.042, 0.036, 0.042, 0.0, -0.22, 0.535, segs=14, mat_idx=2)
-    _bm_box(bm, 0.036, 0.01, 0.010, 0.0, -0.376, 0.41, mat_idx=5)
-    # Rocker-bogie suspension struts on both sides
+    # Continuous lofted clamshell hull (smooth pebble taper front & back!)
+    hull_st = [
+        (-0.40, 0.165, 0.095, 0.0, 0.34, 2.4, 4),   # flush curved optical brow nose
+        (-0.32, 0.228, 0.145, 0.0, 0.36, 2.7, 0),   # front shoulder
+        (0.0,   0.238, 0.158, 0.0, 0.37, 2.8, 0),   # main cargo clamshell
+        (0.32,  0.228, 0.148, 0.0, 0.36, 2.7, 0),   # rear shoulder
+        (0.40,  0.160, 0.100, 0.0, 0.34, 2.4, 2),   # tapered tail
+    ]
+    _bm_loft_y(bm, hull_st, segs=24, z_split_mat=(0.28, 1, 0))
+    # Perimeter dark rubber rub-rail bumper & lower chassis
+    _bm_box(bm, 0.44, 0.72, 0.09, 0.0, 0.0, 0.18, mat_idx=2, bevel=0.025)
+    _bm_box(bm, 0.48, 0.77, 0.044, 0.0, 0.0, 0.21, mat_idx=3, bevel=0.018)
+    _bm_cyl(bm, 0.038, 0.034, 0.032, 0.0, -0.20, 0.535, segs=16, mat_idx=2)
+    _bm_box(bm, 0.032, 0.008, 0.008, 0.0, -0.405, 0.39, mat_idx=5)
+
     for sx in (-0.23, 0.23):
         _bm_strut(bm, (sx, -0.24, 0.10), (sx, 0.0, 0.19), 0.014, 0.014, segs=8, mat_idx=6)
         _bm_strut(bm, (sx, 0.24, 0.10), (sx, 0.0, 0.19), 0.014, 0.014, segs=8, mat_idx=6)
@@ -798,10 +1118,9 @@ def build_delivery_bot(
     m_body = _finish_mesh(f"{name}_body", bm, mlist)
     _make_part(f"{name}_body", m_body, root, (0.0, 0.0, 0.0), coll)
 
-    # Shared wheel mesh (radius 0.10 m, width 0.058 m -> bottom sits at Z=0.0 when placed at z=0.10!)
     bm_w = bmesh.new()
-    _bm_cyl(bm_w, 0.10, 0.10, 0.056, 0.0, 0.0, 0.0, segs=18, mat_idx=3, rot_y=math.pi * 0.5)
-    _bm_cyl(bm_w, 0.052, 0.052, 0.062, 0.0, 0.0, 0.0, segs=12, mat_idx=6, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.10, 0.10, 0.056, 0.0, 0.0, 0.0, segs=20, mat_idx=3, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.054, 0.054, 0.062, 0.0, 0.0, 0.0, segs=14, mat_idx=6, rot_y=math.pi * 0.5)
     _bm_box(bm_w, 0.066, 0.075, 0.016, 0.0, 0.0, 0.0, mat_idx=2)
     m_wheel = _finish_mesh(f"{name}_wheel", bm_w, mlist)
 
@@ -813,7 +1132,7 @@ def build_delivery_bot(
     return DeliveryBot(root=root, wheels=wheels, waypoints=waypoints, speed=speed)
 
 
-# ---------- 5. Small Autonomous Passenger Pod on Guided Lanes ----------
+# ---------- 5. Refined 2300 London Autonomous Passenger Pod (aerodynamic lofted capsule) ----------
 
 @dataclass
 class PassengerPod:
@@ -839,11 +1158,11 @@ def build_guided_lane_strip(
     rmats: RobotMaterials,
     collection: bpy.types.Collection | None = None,
 ) -> None:
-    """Lay subtle flush inlaid bronze/stone magnetic guide rails along a passenger-pod lane (z=0.005 m)."""
+    """Lay subtle flush inlaid bronze/stone magnetic guide rails along a passenger-pod lane (z=0.004 m)."""
     coll = collection or get_collection("Robots")
     bm = bmesh.new()
     half_gauge = 0.54
-    strip_w = 0.042
+    strip_w = 0.040
     for i in range(len(waypoints) - 1):
         p0 = Vector((waypoints[i][0], waypoints[i][1], 0.0))
         p1 = Vector((waypoints[i + 1][0], waypoints[i + 1][1], 0.0))
@@ -872,10 +1191,11 @@ def build_passenger_pod(
     with_passengers: bool = True,
     collection: bpy.types.Collection | None = None,
 ) -> PassengerPod:
-    """Walking-pace 2300 London autonomous passenger pod (~2.72 m x 1.38 m x 1.66 m):
-    sculpted stone-grey & heritage-burgundy/sage lower hull, curved dark-mullioned panoramic glass
-    cabin, roof LiDAR fairing, interior benches with real seated MakeHuman passengers, and 4
-    rotating wheels sitting cleanly on the granite setts."""
+    """Refined 2300 London micro-transit autonomous passenger pod (~2.80 m x 1.40 m x 1.66 m):
+    smoothly lofted double-curved aerodynamic lower hull in warm limestone-ceramic & heritage
+    burgundy/sage skirt, tapered curved wraparound panoramic glass greenhouse, sleek pebble roof
+    canopy with flush sensor dome, interior upholstered lounge benches, seated MakeHuman passengers,
+    and 4 spinning transit wheels grounded at Z = 0.0."""
     coll = collection or get_collection("Robots")
     band = rmats.ceramic_burgundy if livery == "burgundy" else rmats.ceramic_sage
     mlist = [
@@ -888,62 +1208,84 @@ def build_passenger_pod(
     root.location = (waypoints[0][0], waypoints[0][1], 0.0)
 
     bm = bmesh.new()
-    # Lower structural sill & dark underbody chassis (ground clearance 0.18 m, interior floor z=0.28 m)
-    _bm_box(bm, 1.34, 2.58, 0.14, 0.0, 0.0, 0.23, mat_idx=2, bevel=0.03)
-    # Sculpted rounded lower composite bodywork (warm stone-grey + richer heritage London transit band)
-    _bm_box(bm, 1.38, 2.70, 0.44, 0.0, 0.0, 0.48, mat_idx=0, bevel=0.11)
-    _bm_box(bm, 1.40, 2.64, 0.19, 0.0, 0.0, 0.54, mat_idx=1, bevel=0.04)
-    # Front & rear subtle bumper rails + flush warm-white running lights & amber corner markers
-    for sy in (-1.34, 1.34):
-        _bm_box(bm, 1.12, 0.06, 0.09, 0.0, sy, 0.28, mat_idx=3, bevel=0.02)
-        _bm_box(bm, 0.72, 0.025, 0.026, 0.0, sy * 1.015, 0.56, mat_idx=6 if sy < 0 else 7, bevel=0.006)
-    # Corner panoramic window mullions (4 slim tapered dark-anodized A/B pillars)
-    for sx in (-0.60, 0.60):
-        for sy in (-1.10, 1.10):
-            _bm_strut(bm, (sx, sy, 0.68), (sx * 0.92, sy * 0.92, 1.54), 0.036, 0.030, segs=8, mat_idx=2)
-    # Side sliding-door frame mullions
-    for sx in (-0.61, 0.61):
-        for sy in (-0.42, 0.42):
-            _bm_strut(bm, (sx, sy, 0.68), (sx * 0.93, sy, 1.54), 0.018, 0.016, segs=6, mat_idx=2)
-    # Sculpted roof canopy + dark perimeter roof rail + low-profile sensor/solar fairing
-    _bm_box(bm, 1.24, 2.28, 0.12, 0.0, 0.0, 1.56, mat_idx=0, bevel=0.05)
-    _bm_box(bm, 1.18, 2.16, 0.04, 0.0, 0.0, 1.51, mat_idx=2, bevel=0.015)
-    _bm_box(bm, 0.96, 1.65, 0.055, 0.0, 0.0, 1.63, mat_idx=2, bevel=0.022)
-    _bm_cyl(bm, 0.055, 0.048, 0.055, 0.0, -0.78, 1.66, segs=14, mat_idx=2)
-    # Seamless tucked architectural glazing panels sitting cleanly inside the mullions & roof rail
-    _bm_box(bm, 1.06, 0.018, 0.82, 0.0, -1.04, 1.10, mat_idx=4, rot_x=math.radians(-6.0))
-    _bm_box(bm, 1.06, 0.018, 0.82, 0.0, 1.04, 1.10, mat_idx=4, rot_x=math.radians(6.0))
-    _bm_box(bm, 0.018, 2.02, 0.81, -0.57, 0.0, 1.10, mat_idx=4, rot_y=math.radians(-3.5))
-    _bm_box(bm, 0.018, 2.02, 0.81, 0.57, 0.0, 1.10, mat_idx=4, rot_y=math.radians(3.5))
-    # Interior warm upholstered facing bench seats (rear seat facing -Y forward at y=+0.66, front seat at y=-0.66)
-    _bm_box(bm, 1.06, 0.46, 0.09, 0.0, 0.66, 0.64, mat_idx=5, bevel=0.025)
-    _bm_box(bm, 1.06, 0.11, 0.46, 0.0, 0.88, 0.90, mat_idx=5, bevel=0.025)
-    _bm_box(bm, 1.06, 0.46, 0.09, 0.0, -0.66, 0.64, mat_idx=5, bevel=0.025)
-    _bm_box(bm, 1.06, 0.11, 0.46, 0.0, -0.88, 0.90, mat_idx=5, bevel=0.025)
+    # 1. Double-curved smoothly lofted lower transit hull (z = 0.22..0.72, softly tapered nose & tail!)
+    hull_st = [
+        (-1.40, 0.44, 0.16, 0.0, 0.44, 2.4, 1),   # sleek rounded nose
+        (-1.26, 0.64, 0.23, 0.0, 0.46, 2.8, 1),   # front corner curve
+        (-0.95, 0.69, 0.25, 0.0, 0.47, 3.0, 0),   # front wheel arch zone
+        (0.0,   0.70, 0.26, 0.0, 0.48, 3.0, 0),   # mid cabin hull
+        (0.95,  0.69, 0.25, 0.0, 0.47, 3.0, 0),   # rear wheel arch zone
+        (1.26,  0.64, 0.23, 0.0, 0.46, 2.8, 1),   # rear corner curve
+        (1.40,  0.44, 0.16, 0.0, 0.44, 2.4, 1),   # sleek rounded tail
+    ]
+    # Split lower skirt into rich heritage burgundy/sage below z = 0.48 and warm limestone ceramic above!
+    _bm_loft_y(bm, hull_st, segs=32, z_split_mat=(0.50, 1, 0))
+
+    # Subtle dark lower rocker sill + flush slim front warm-white / rear amber light signatures
+    _bm_box(bm, 1.24, 2.42, 0.09, 0.0, 0.0, 0.22, mat_idx=2, bevel=0.025)
+    for sy, lmi in ((-1.38, 6), (1.38, 7)):
+        _bm_box(bm, 0.56, 0.04, 0.022, 0.0, sy, 0.52, mat_idx=lmi, bevel=0.008)
+
+    # 2. Continuous curved wraparound panoramic glass greenhouse + flush beltline rim!
+    glass_st = [
+        (0.68, 0.635, 1.18, 0.0, 0.0, 2.8, 2),   # dark anodized window sill gasket
+        (0.72, 0.630, 1.17, 0.0, 0.0, 2.8, 4),   # beltline glass base
+        (0.96, 0.605, 1.12, 0.0, 0.0, 2.7, 4),   # gentle outward tumblehome bow
+        (1.24, 0.568, 1.05, 0.0, 0.0, 2.6, 4),   # upper glass taper
+        (1.46, 0.525, 0.96, 0.0, 0.0, 2.5, 4),   # meets roof rail seamlessly!
+    ]
+    _bm_loft_z(bm, glass_st, segs=36, cap_bottom=False, cap_top=False)
+
+    # Curved flush interior mullions computed directly on the exact glass super-ellipse surface (zero floating pillars!)
+    mullion_angles = (
+        math.radians(40.0), math.radians(140.0), math.radians(220.0), math.radians(320.0),
+        math.radians(18.0), math.radians(162.0), math.radians(198.0), math.radians(342.0),
+    )
+    for mi_idx, ang in enumerate(mullion_angles):
+        rad_m = 0.022 if mi_idx < 4 else 0.013
+        pts_m = []
+        for (gz, grx, gry, _, _, gexp, _) in glass_st[1:]:
+            mx, my = _superellipse_pt(ang, grx * 0.965, gry * 0.965, gexp)
+            pts_m.append((mx, my, gz))
+        for k in range(len(pts_m) - 1):
+            _bm_strut(bm, pts_m[k], pts_m[k + 1], rad_m, rad_m * 0.94, segs=8, mat_idx=2)
+
+    # 3. Sleek low-slung pebble-contoured warm-ceramic roof canopy + flush dark sensor spine
+    roof_st = [
+        (1.44, 0.530, 0.97, 0.0, 0.0, 2.5, 2),   # dark flush roof window seal
+        (1.49, 0.542, 1.00, 0.0, 0.0, 2.5, 0),   # sculpted ceramic roof shoulder
+        (1.55, 0.470, 0.88, 0.0, 0.0, 2.3, 0),   # crown dome
+        (1.59, 0.330, 0.66, 0.0, 0.0, 2.1, 2),   # flush dark solar/sensor spine
+    ]
+    _bm_loft_z(bm, roof_st, segs=32, cap_bottom=True, cap_top=True)
+
+    # 4. Warm interior lounge bench seats (facing across cabin, real seated passengers visible through glass!)
+    for sy, back_y in ((0.66, 0.86), (-0.66, -0.86)):
+        _bm_box(bm, 0.98, 0.42, 0.09, 0.0, sy, 0.64, mat_idx=5, bevel=0.032)
+        _bm_box(bm, 0.98, 0.11, 0.40, 0.0, back_y, 0.88, mat_idx=5, bevel=0.032)
 
     m_pod = _finish_mesh(f"{name}_hull", bm, mlist)
     _make_part(f"{name}_hull", m_pod, root, (0.0, 0.0, 0.0), coll)
 
-    # 4 recessed rubber transit wheels (radius 0.24 m -> centre z=0.24 touches Z=0.0!)
+    # 4 recessed sculpted transit wheels (tucked cleanly into lower hull silhouette, touching Z=0.0!)
     bm_w = bmesh.new()
-    _bm_cyl(bm_w, 0.24, 0.24, 0.13, 0.0, 0.0, 0.0, segs=22, mat_idx=3, rot_y=math.pi * 0.5)
-    _bm_cyl(bm_w, 0.145, 0.145, 0.14, 0.0, 0.0, 0.0, segs=16, mat_idx=8, rot_y=math.pi * 0.5)
-    _bm_box(bm_w, 0.146, 0.20, 0.032, 0.0, 0.0, 0.0, mat_idx=2)
+    _bm_cyl(bm_w, 0.24, 0.24, 0.125, 0.0, 0.0, 0.0, segs=24, mat_idx=3, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.155, 0.155, 0.132, 0.0, 0.0, 0.0, segs=18, mat_idx=8, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.075, 0.075, 0.138, 0.0, 0.0, 0.0, segs=14, mat_idx=2, rot_y=math.pi * 0.5)
     m_w = _finish_mesh(f"{name}_wheel", bm_w, mlist)
 
     wheels: list[bpy.types.Object] = []
-    for sx in (-0.64, 0.64):
+    for sx in (-0.60, 0.60):
         for sy in (-0.90, 0.90):
             wheels.append(_make_part(f"{name}_w_{sx:+.0f}_{sy:+.0f}", m_w, root, (sx, sy, 0.24), coll))
 
-    # Seat 1-2 real MakeHuman passengers inside the glass cabin!
     passengers: list[dict] = []
     if with_passengers:
         p1 = humans.build_human(
             f"{name}_Pass1",
             seed=seed,
-            loc=(-0.22, 0.62, 0.26),
-            heading=0.0,  # facing -Y forward inside pod
+            loc=(-0.20, 0.62, 0.26),
+            heading=0.0,
             allow_hat=False,
             with_parasol=False,
             carry="phone_r",
@@ -957,8 +1299,8 @@ def build_passenger_pod(
             p2 = humans.build_human(
                 f"{name}_Pass2",
                 seed=seed + 17,
-                loc=(0.24, -0.62, 0.26),
-                heading=math.pi,  # facing +Y across cabin
+                loc=(0.22, -0.62, 0.26),
+                heading=math.pi,
                 allow_hat=False,
                 with_parasol=False,
                 carry="coffee_r",
@@ -996,7 +1338,6 @@ def animate_robotics(
     t_now = frame / float(fps)
     df_list = (-1, 0, 1) if (motion_blur and scene.render.use_motion_blur) else (0,)
 
-    # 1. Humanoid service robots (calm smooth walking gait, street sweeping, or planter tending)
     for hr in state.humanoids:
         if hr.role == "walk_parcel" and len(hr.waypoints) >= 2:
             if motion_blur and hr.root.animation_data:
@@ -1012,49 +1353,48 @@ def animate_robotics(
                     hr.root.keyframe_insert(data_path="location", frame=f)
                     hr.root.keyframe_insert(data_path="rotation_euler", frame=f)
             dist_now = hr.speed * t_now
-            ph = hr.phase + (dist_now / 0.64) * math.pi
+            ph = hr.phase + (dist_now / 0.66) * math.pi
             s, c = math.sin(ph), math.cos(ph)
             hr.torso.location.z = 0.855 + 0.014 * abs(c)
-            hr.torso.rotation_euler = (0.04, 0.02 * s, -0.05 * s)
-            hr.head.rotation_euler = (-0.03, 0.0, 0.06 * math.sin(0.5 * t_now + hr.phase))
-            # Smooth bipedal knee-flex walking stride
-            hr.thigh_l.rotation_euler = (-0.36 * s, 0.0, 0.0)
-            hr.shin_l.rotation_euler = (max(0.04, 0.42 * max(0.0, c) + 0.08), 0.0, 0.0)
-            hr.thigh_r.rotation_euler = (0.36 * s, 0.0, 0.0)
-            hr.shin_r.rotation_euler = (max(0.04, 0.42 * max(0.0, -c) + 0.08), 0.0, 0.0)
-            # Holding courier parcel steadily in front of torso
+            hr.torso.rotation_euler = (0.035, 0.018 * s, -0.045 * s)
+            hr.head.rotation_euler = (-0.02, 0.0, 0.06 * math.sin(0.5 * t_now + hr.phase))
+            hr.thigh_l.rotation_euler = (-0.34 * s, 0.0, 0.0)
+            hr.shin_l.rotation_euler = (max(0.03, 0.38 * max(0.0, c) + 0.06), 0.0, 0.0)
+            hr.thigh_r.rotation_euler = (0.34 * s, 0.0, 0.0)
+            hr.shin_r.rotation_euler = (max(0.03, 0.38 * max(0.0, -c) + 0.06), 0.0, 0.0)
             hr.arm_l.rotation_euler = (-0.42, 0.0, -0.14)
-            hr.forearm_l.rotation_euler = (-1.15, 0.0, 0.0)
+            hr.forearm_l.rotation_euler = (-1.12, 0.0, 0.0)
             hr.arm_r.rotation_euler = (-0.42, 0.0, 0.14)
-            hr.forearm_r.rotation_euler = (-1.15, 0.0, 0.0)
+            hr.forearm_r.rotation_euler = (-1.12, 0.0, 0.0)
         elif hr.role == "sweep":
-            sw = math.sin(1.45 * t_now + hr.phase)
-            hr.torso.location.z = 0.855
-            hr.torso.rotation_euler = (0.06, 0.02 * sw, 0.16 * sw)
-            hr.head.rotation_euler = (0.28, 0.0, 0.10 * sw)
-            hr.arm_r.rotation_euler = (-0.52, 0.0, 0.12)
-            hr.forearm_r.rotation_euler = (-0.58, 0.0, 0.0)
-            hr.arm_l.rotation_euler = (-0.36, 0.0, -0.18)
-            hr.forearm_l.rotation_euler = (-0.64, 0.0, 0.0)
-            hr.thigh_l.rotation_euler = (-0.10, 0.0, 0.0)
-            hr.shin_l.rotation_euler = (0.10, 0.0, 0.0)
-            hr.thigh_r.rotation_euler = (0.08, 0.0, 0.0)
-            hr.shin_r.rotation_euler = (0.04, 0.0, 0.0)
+            sw = math.sin(1.40 * t_now + hr.phase)
+            # Natural relaxed athletic sweeping stance: slight forward lean, knees softly bent, left foot
+            # stepped forward, both gloved hands actively guiding the diagonal sweep-vac wand!
+            hr.torso.location.z = 0.835
+            hr.torso.rotation_euler = (0.11, 0.025 * sw, 0.12 + 0.14 * sw)
+            hr.head.rotation_euler = (0.26, 0.0, 0.08 * sw)
+            hr.arm_r.rotation_euler = (-0.42, -0.22, 0.06)
+            hr.forearm_r.rotation_euler = (-0.95, 0.0, 0.0)
+            hr.arm_l.rotation_euler = (-0.52, 0.34, -0.06)
+            hr.forearm_l.rotation_euler = (-0.34, 0.0, 0.0)
+            hr.thigh_l.rotation_euler = (-0.22, 0.0, 0.0)
+            hr.shin_l.rotation_euler = (0.24, 0.0, 0.0)
+            hr.thigh_r.rotation_euler = (0.14, 0.0, 0.0)
+            hr.shin_r.rotation_euler = (0.12, 0.0, 0.0)
         else:  # "tend_planter"
             sw = math.sin(0.85 * t_now + hr.phase)
-            hr.torso.location.z = 0.78
-            hr.torso.rotation_euler = (0.30, 0.03 * sw, 0.08 * sw)
-            hr.head.rotation_euler = (0.22, 0.0, -0.06 * sw)
-            hr.arm_l.rotation_euler = (-0.82 + 0.08 * sw, 0.0, -0.12)
-            hr.forearm_l.rotation_euler = (-0.55, 0.0, 0.0)
-            hr.arm_r.rotation_euler = (-0.75 - 0.10 * sw, 0.0, 0.12)
-            hr.forearm_r.rotation_euler = (-0.62 + 0.12 * sw, 0.0, 0.0)
-            hr.thigh_l.rotation_euler = (-0.34, 0.0, 0.0)
-            hr.shin_l.rotation_euler = (0.34, 0.0, 0.0)
-            hr.thigh_r.rotation_euler = (-0.24, 0.0, 0.0)
-            hr.shin_r.rotation_euler = (0.24, 0.0, 0.0)
+            hr.torso.location.z = 0.785
+            hr.torso.rotation_euler = (0.28, 0.025 * sw, 0.08 * sw)
+            hr.head.rotation_euler = (0.20, 0.0, -0.06 * sw)
+            hr.arm_l.rotation_euler = (-0.78 + 0.08 * sw, 0.0, -0.10)
+            hr.forearm_l.rotation_euler = (-0.54, 0.0, 0.0)
+            hr.arm_r.rotation_euler = (-0.72 - 0.10 * sw, 0.0, 0.10)
+            hr.forearm_r.rotation_euler = (-0.60 + 0.12 * sw, 0.0, 0.0)
+            hr.thigh_l.rotation_euler = (-0.32, 0.0, 0.0)
+            hr.shin_l.rotation_euler = (0.32, 0.0, 0.0)
+            hr.thigh_r.rotation_euler = (-0.22, 0.0, 0.0)
+            hr.shin_r.rotation_euler = (0.22, 0.0, 0.0)
 
-    # 2. Heritage maintenance rigs (calm, deliberate stone-cleaning sweep along Portland stone facade)
     for rig in state.heritage_rigs:
         scan = math.sin(0.55 * t_now + rig.phase)
         fine = math.sin(1.70 * t_now + rig.phase * 1.4)
@@ -1065,7 +1405,6 @@ def animate_robotics(
         rig.arm_l_upper.rotation_euler = (0.16 + 0.10 * scan, 0.0, -0.12 - 0.06 * fine)
         rig.arm_l_lower.rotation_euler = (-0.22 - 0.08 * scan, 0.0, 0.08 * fine)
 
-    # 3. Quadruped porters (authentic diagonal-trot gait: FL+RR in phase, FR+RL anti-phase)
     for qp in state.quadrupeds:
         if motion_blur and qp.root.animation_data:
             qp.root.animation_data_clear()
@@ -1082,16 +1421,14 @@ def animate_robotics(
         dist_now = qp.speed * t_now
         ph = qp.phase + (dist_now / 0.56) * math.pi
         qp.body.location.z = 0.555 + 0.012 * abs(math.cos(ph))
-        qp.body.rotation_euler = (0.025 * math.sin(ph), 0.025 * math.cos(ph), 0.0)
+        qp.body.rotation_euler = (0.022 * math.sin(ph), 0.022 * math.cos(ph), 0.0)
         for key, p_off in (("fl", 0.0), ("rr", 0.0), ("fr", math.pi), ("rl", math.pi)):
             s = math.sin(ph + p_off)
             c = math.cos(ph + p_off)
             up, lo = qp.legs[key]
-            # Natural reverse-knee stride (knee flexes back on lift, plants clean on stance)
-            up.rotation_euler = (-0.28 * s - 0.18, 0.0, 0.0)
-            lo.rotation_euler = (0.36 + 0.34 * max(0.0, c), 0.0, 0.0)
+            up.rotation_euler = (-0.26 * s - 0.16, 0.0, 0.0)
+            lo.rotation_euler = (0.34 + 0.32 * max(0.0, c), 0.0, 0.0)
 
-    # 4. 6-wheel delivery bots (smooth travel + rotating wheels)
     for db in state.delivery_bots:
         if motion_blur and db.root.animation_data:
             db.root.animation_data_clear()
@@ -1109,7 +1446,6 @@ def animate_robotics(
         for w in db.wheels:
             w.rotation_euler = (-ang, 0.0, 0.0)
 
-    # 5. Guided autonomous passenger pods (smooth walking-pace motion + spinning wheels + subtle seated passengers)
     for pod in state.pods:
         if motion_blur and pod.root.animation_data:
             pod.root.animation_data_clear()

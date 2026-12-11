@@ -1,10 +1,18 @@
-"""Urban forest & 2300 climate-adapted planting: big, mature centuries-old London planes
-(Platanus x acerifolia), Mediterranean species (holm oak, Italian stone pine, olive),
-rain gardens, ornamental grasses, and fallen leaf scatter.
+"""Photorealistic 2300 London urban forest, rain gardens, planting beds, and churchyard turf.
 
-Uses 5 rich instanced botanical mesh prototypes (tens of thousands of realistically sized
-opaque 3D leaves grouped into layered foliage pads with natural wind-gaps) so Cycles GPU
-renders dense mature silhouettes and crisp dappled morning shade at low VRAM and frame cost.
+Built for close-up photographic scrutiny against bright June sky while keeping Cycles BVH and
+VRAM lean via instanced Hero/Mid LOD botanical prototypes (zero alpha-transparency leaf stacks):
+  - Mature centuries-old London planes (Platanus x acerifolia): organic root-flared buttressed
+    trunks, 5-level tapering bough/limb/branch/twig skeletons with visible dark inner branching
+    and sky gaps, and true 3D 5-lobed palmate cupped leaves arranged in natural twig-tip sprays.
+  - Mediterranean climate-adapted trees (Italian stone pine, holm oak, gnarled olive): species-
+    accurate root-flared trunks, open crooked branch structures, needle-rosette / leathery-ovate /
+    silvery-lanceolate foliage with backlit translucency and realistic undersides.
+  - Rain gardens & planting beds: undulating dark soil/mulch beds with 3D bark woodchips, drifted
+    curled dry fallen plane leaves, and 4 layered perennial species (feathery sedge, flowering
+    lavender, broad-leaved shade acanthus, rosemary/thyme mounds).
+  - St Paul's Churchyard lawns (Clip C): instanced 3D multi-blade turf & clover patches softening
+    kerb edges, tree bases, and sunlit lawns alongside worn dry-earth patches.
 """
 
 from __future__ import annotations
@@ -14,11 +22,106 @@ import random
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 from shapely.geometry import LineString
 
 from .materials import MaterialPalette
 from .scene_utils import add_box, get_collection, link_obj
+
+
+# ---------- Organic root-flared trunk & tapering botanical branch builders ----------
+
+def _bm_add_organic_trunk(
+    bm: bmesh.types.BMesh,
+    pts: list[tuple[Vector, float]],
+    segs: int,
+    mat_idx: int,
+    rng: random.Random,
+    n_roots: int = 6,
+    root_flare: float = 0.55,
+    gnarl: float = 0.08,
+) -> None:
+    """Sweep an organic root-flared tree bole with asymmetric buttress roots and subtle knots/burls."""
+    if len(pts) < 2:
+        return
+    # Randomize angular phase & strength of each root buttress so no two trunks look symmetric
+    root_phases = [i * (2.0 * math.pi / n_roots) + rng.uniform(-0.32, 0.32) for i in range(n_roots)]
+    root_amps = [rng.uniform(0.70, 1.30) for _ in range(n_roots)]
+    twist_rate = rng.uniform(-0.18, 0.18)
+    burl_ph = rng.uniform(0.0, 2.0 * math.pi)
+
+    rings = []
+    prev_x = Vector((1.0, 0.0, 0.0))
+    z_base = pts[0][0].z
+    z_top = pts[-1][0].z
+    h_span = max(z_top - z_base, 0.5)
+
+    for i, (pos, rad) in enumerate(pts):
+        if i == 0:
+            tangent = (pts[1][0] - pts[0][0]).normalized()
+        elif i == len(pts) - 1:
+            tangent = (pts[-1][0] - pts[-2][0]).normalized()
+        else:
+            tangent = (pts[i + 1][0] - pts[i - 1][0]).normalized()
+        if tangent.length < 1e-5:
+            tangent = Vector((0.0, 0.0, 1.0))
+        x_ax = prev_x - tangent * prev_x.dot(tangent)
+        if x_ax.length < 1e-4:
+            ref = Vector((1.0, 0.0, 0.0)) if abs(tangent.x) < 0.85 else Vector((0.0, 1.0, 0.0))
+            x_ax = ref.cross(tangent)
+        x_ax.normalize()
+        y_ax = tangent.cross(x_ax).normalized()
+        prev_x = x_ax
+
+        h_above = max(0.0, pos.z - (z_base + 0.15))
+        u_h = (pos.z - z_base) / h_span
+        # Exponential root-buttress flare strongest near z = 0..1.1 m
+        flare_env = math.exp(-h_above / 0.55)
+
+        ring = []
+        for s in range(segs):
+            ang = 2.0 * math.pi * s / segs
+            # Sum rounded root buttress lobes
+            buttress = 0.0
+            for rp, ra in zip(root_phases, root_amps):
+                da = math.atan2(math.sin(ang - rp - twist_rate * h_above), math.cos(ang - rp - twist_rate * h_above))
+                buttress += ra * math.exp(-(da / 0.42) ** 2)
+            # Subtle upper-bole fluting & organic bark knots
+            kink = gnarl * (math.sin(ang * 3.0 + u_h * 5.2 + burl_ph) * 0.6 + math.cos(ang * 2.0 - u_h * 3.5) * 0.4)
+            r_eff = rad * (1.0 + root_flare * flare_env * buttress + kink)
+            v = bm.verts.new(pos + (x_ax * math.cos(ang) + y_ax * math.sin(ang)) * r_eff)
+            ring.append(v)
+        rings.append(ring)
+
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            try:
+                f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+                f.material_index = mat_idx
+                f.smooth = True
+            except ValueError:
+                pass
+    try:
+        f = bm.faces.new(rings[-1])
+        f.material_index = mat_idx
+    except ValueError:
+        pass
+
+    # Add 4-5 compact exposed surface root knees arching naturally from the flare down into the soil
+    # (kept compact <= 1.35 * base_r so roots stay comfortably inside urban rain-garden kerbs!)
+    base_r = pts[0][1]
+    for ri in range(min(n_roots, 5)):
+        rp = root_phases[ri]
+        ca, sa = math.cos(rp), math.sin(rp)
+        r_len = base_r * rng.uniform(1.10, 1.36)
+        r_pts = [
+            (Vector((ca * base_r * 0.52, sa * base_r * 0.52, 0.24)), base_r * 0.26),
+            (Vector((ca * r_len * 0.68, sa * r_len * 0.68, 0.06)), base_r * 0.17),
+            (Vector((ca * r_len, sa * r_len, -0.14)), base_r * 0.08),
+        ]
+        _bm_add_branch_tube(bm, r_pts, segs=max(5, segs // 3), mat_idx=mat_idx)
 
 
 def _bm_add_branch_tube(
@@ -27,7 +130,7 @@ def _bm_add_branch_tube(
     segs: int,
     mat_idx: int,
 ) -> None:
-    """Sweep a tapered multi-segment botanical branch tube along `pts = [(pos, radius), ...]`."""
+    """Sweep a smooth tapered botanical branch or twig tube along `pts = [(pos, radius), ...]`."""
     if len(pts) < 2:
         return
     rings = []
@@ -52,8 +155,7 @@ def _bm_add_branch_tube(
         ring = []
         for s in range(segs):
             ang = 2.0 * math.pi * s / segs
-            flute = 1.0 + (0.10 * math.sin(ang * 5.0) if i == 0 and rad > 0.25 else 0.0)
-            v = bm.verts.new(pos + (x_ax * math.cos(ang) + y_ax * math.sin(ang)) * (rad * flute))
+            v = bm.verts.new(pos + (x_ax * math.cos(ang) + y_ax * math.sin(ang)) * rad)
             ring.append(v)
         rings.append(ring)
 
@@ -67,71 +169,129 @@ def _bm_add_branch_tube(
                 f.smooth = True
             except ValueError:
                 pass
-    try:
-        f = bm.faces.new(rings[-1])
-        f.material_index = mat_idx
-    except ValueError:
-        pass
+    if len(rings[-1]) >= 3:
+        try:
+            f = bm.faces.new(rings[-1])
+            f.material_index = mat_idx
+        except ValueError:
+            pass
 
 
-def _bm_add_leaf_pad(
+# ---------- Species-authentic 3D leaf geometry (zero alpha stack!) ----------
+
+def _leaf_basis(yaw: float, pitch: float, roll: float):
+    cyw, syw = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cr, sr = math.cos(roll), math.sin(roll)
+    xx, xy, xz = cyw * cp, syw * cp, -sp
+    yx = cyw * sp * sr - syw * cr
+    yy = syw * sp * sr + cyw * cr
+    yz = cp * sr
+    zx = cyw * sp * cr + syw * sr
+    zy = syw * sp * cr - cyw * sr
+    zz = cp * cr
+    return (xx, xy, xz), (yx, yy, yz), (zx, zy, zz)
+
+
+def _bm_add_palmate_plane_leaf(
+    bm: bmesh.types.BMesh,
+    px: float, py: float, pz: float,
+    size: float,
+    yaw: float, pitch: float, roll: float,
+    mat_idx: int,
+    cup_scale: float = 1.0,
+) -> None:
+    """Create a true notched 5-lobed cupped 3D London plane leaf (11 verts, 9 tris -> unmistakable
+    jagged maple-like Platanus silhouette against bright sky with ZERO alpha ray-stack overhead!)."""
+    (xx, xy, xz), (yx, yy, yz), (zx, zy, zz) = _leaf_basis(yaw, pitch, roll)
+
+    def _pt(u: float, v: float, w: float):
+        s = size
+        return bm.verts.new((
+            px + s * (xx * u + yx * v + zx * w * cup_scale),
+            py + s * (xy * u + yy * v + zy * w * cup_scale),
+            pz + s * (xz * u + yz * v + zz * w * cup_scale),
+        ))
+
+    # Central palm hub + 10 perimeter verts alternating 5 pointed lobes and 4 indented sinuses!
+    vc = _pt(0.42, 0.00, 0.06)     # central cupped palm
+    v0 = _pt(0.00, 0.00, -0.02)    # petiole base
+    vl1 = _pt(0.24, -0.54, 0.08)   # lower-left basal lobe tip
+    sl1 = _pt(0.42, -0.30, 0.04)   # lower-left sinus notch
+    vl2 = _pt(0.70, -0.50, -0.02)  # upper-left main lobe tip
+    sl2 = _pt(0.68, -0.20, 0.01)   # upper-left sinus notch
+    vt = _pt(1.06, 0.00, -0.11)    # central apex lobe tip drooping slightly
+    sr2 = _pt(0.68, 0.20, 0.01)    # upper-right sinus notch
+    vr2 = _pt(0.70, 0.50, -0.02)   # upper-right main lobe tip
+    sr1 = _pt(0.42, 0.30, 0.04)    # lower-right sinus notch
+    vr1 = _pt(0.24, 0.54, 0.08)    # lower-right basal lobe tip
+
+    ring = (v0, vl1, sl1, vl2, sl2, vt, sr2, vr2, sr1, vr1)
+    for k in range(len(ring)):
+        try:
+            f = bm.faces.new((vc, ring[k], ring[(k + 1) % len(ring)]))
+            f.material_index = mat_idx
+            f.smooth = True
+        except ValueError:
+            pass
+
+
+def _bm_add_ovate_leaf(
+    bm: bmesh.types.BMesh,
+    px: float, py: float, pz: float,
+    lw: float, ll: float,
+    yaw: float, pitch: float, roll: float,
+    mat_idx: int,
+) -> None:
+    """Sculpted cupped ovate/lanceolate 3D leaf (5 verts, 2 faces -> realistic holm oak / olive leaf!)."""
+    (xx, xy, xz), (yx, yy, yz), (zx, zy, zz) = _leaf_basis(yaw, pitch, roll)
+    hlw = lw * 0.5
+    m1 = ll * 0.38
+    m2 = ll * 0.72
+    cup = ll * 0.11
+    droop = ll * 0.09
+
+    v0 = bm.verts.new((px, py, pz))
+    v1 = bm.verts.new((px + xx * m1 - yx * hlw + zx * cup, py + xy * m1 - yy * hlw + zy * cup, pz + xz * m1 - yz * hlw + zz * cup))
+    v2 = bm.verts.new((px + xx * m2 - yx * (hlw * 0.62) + zx * (cup * 0.3), py + xy * m2 - yy * (hlw * 0.62) + zy * (cup * 0.3), pz + xz * m2 - yz * (hlw * 0.62) + zz * (cup * 0.3)))
+    vt = bm.verts.new((px + xx * ll - zx * droop, py + xy * ll - zy * droop, pz + xz * ll - zz * droop))
+    v3 = bm.verts.new((px + xx * m2 + yx * (hlw * 0.62) + zx * (cup * 0.3), py + xy * m2 + yy * (hlw * 0.62) + zy * (cup * 0.3), pz + xz * m2 + yz * (hlw * 0.62) + zz * (cup * 0.3)))
+    v4 = bm.verts.new((px + xx * m1 + yx * hlw + zx * cup, py + xy * m1 + yy * hlw + zy * cup, pz + xz * m1 + yz * hlw + zz * cup))
+    for poly in ((v0, v1, v2, v3, v4), (v2, vt, v3)):
+        try:
+            f = bm.faces.new(poly)
+            f.material_index = mat_idx
+            f.smooth = True
+        except ValueError:
+            pass
+
+
+def _bm_add_pine_needle_rosette(
     bm: bmesh.types.BMesh,
     center: Vector,
     radius: float,
-    n_leaves: int,
-    leaf_w: float,
-    leaf_l: float,
     rng: random.Random,
     mat_idx: int,
-    flatness: float = 0.65,
-    shell_bias: float = 0.50,
+    n_blades: int = 5,
 ) -> None:
-    """Populate a dense, natural botanical foliage pad of `n_leaves` realistically sized 3D leaves.
-    Leaves are 4-vertex cupped quads (1 face each -> tiny memory) distributed with slight outer-shell
-    clustering so dense crowns stay crisp while sunlight dapples cleanly through inter-bough gaps."""
+    """Build a 3D radiating Italian stone pine needle-fascicle rosette (airy Mediterranean tuft!)."""
     cx, cy, cz = center.x, center.y, center.z
-    two_pi = 2.0 * math.pi
-    for _ in range(n_leaves):
-        theta = rng.random() * two_pi
-        u = rng.uniform(-1.0, 1.0)
-        # Cluster slightly toward outer twig surface for natural leafy pad density
-        r_shell = radius * (shell_bias + (1.0 - shell_bias) * (rng.random() ** 0.48))
-        s = math.sqrt(max(0.0, 1.0 - u * u))
-        ct, st = math.cos(theta), math.sin(theta)
-        px = cx + r_shell * s * ct
-        py = cy + r_shell * s * st
-        pz = cz + r_shell * u * flatness
-
-        # Fast inline Euler orientation (outward + slightly drooping sun-catching leaf attitude)
-        yaw = theta + rng.uniform(-1.15, 1.15)
-        pitch = rng.uniform(-0.62, 0.52)
-        roll = rng.uniform(-0.75, 0.75)
-        cyw, syw = math.cos(yaw), math.sin(yaw)
-        cp, sp = math.cos(pitch), math.sin(pitch)
-        cr, sr = math.cos(roll), math.sin(roll)
-
-        # Basis vectors of Rz(yaw) @ Ry(pitch) @ Rx(roll)
-        # X_axis (along leaf length): (cyw*cp, syw*cp, -sp)
-        xx, xy, xz = cyw * cp, syw * cp, -sp
-        # Y_axis (across leaf width): (cyw*sp*sr - syw*cr, syw*sp*sr + cyw*cr, cp*sr)
-        yx = cyw * sp * sr - syw * cr
-        yy = syw * sp * sr + cyw * cr
-        yz = cp * sr
-        # Z_axis (cup normal): (cyw*sp*cr + syw*sr, syw*sp*cr - cyw*sr, cp*cr)
-        zx = cyw * sp * cr + syw * sr
-        zy = syw * sp * cr - cyw * sr
-        zz = cp * cr
-
-        lw = leaf_w * rng.uniform(0.75, 1.25)
-        ll = leaf_l * rng.uniform(0.75, 1.25)
-        hlw = lw * 0.5
-        mid_l = ll * 0.44
-        cup = ll * 0.11
-
-        v0 = bm.verts.new((px, py, pz))
-        v1 = bm.verts.new((px + xx * mid_l - yx * hlw + zx * cup, py + xy * mid_l - yy * hlw + zy * cup, pz + xz * mid_l - yz * hlw + zz * cup))
-        v2 = bm.verts.new((px + xx * ll - zx * cup * 0.5, py + xy * ll - zy * cup * 0.5, pz + xz * ll - zz * cup * 0.5))
-        v3 = bm.verts.new((px + xx * mid_l + yx * hlw + zx * cup, py + xy * mid_l + yy * hlw + zy * cup, pz + xz * mid_l + yz * hlw + zz * cup))
+    base_az = rng.random() * 2.0 * math.pi
+    for k in range(n_blades):
+        az = base_az + k * (2.0 * math.pi / n_blades) + rng.uniform(-0.28, 0.28)
+        el = rng.uniform(0.05, 0.72)
+        blen = radius * rng.uniform(0.75, 1.25)
+        bw = blen * 0.16
+        ca, sa = math.cos(az), math.sin(az)
+        ce, se = math.cos(el), math.sin(el)
+        dx, dy, dz = ca * ce, sa * ce, se
+        # Transverse width vector
+        tx, ty = -sa * bw, ca * bw
+        mx, my, mz = cx + dx * blen * 0.55, cy + dy * blen * 0.55, cz + dz * blen * 0.55 + blen * 0.06
+        v0 = bm.verts.new((cx, cy, cz))
+        v1 = bm.verts.new((mx - tx, my - ty, mz))
+        v2 = bm.verts.new((cx + dx * blen, cy + dy * blen, cz + dz * blen - blen * 0.05))
+        v3 = bm.verts.new((mx + tx, my + ty, mz))
         try:
             f = bm.faces.new((v0, v1, v2, v3))
             f.material_index = mat_idx
@@ -140,6 +300,36 @@ def _bm_add_leaf_pad(
             pass
 
 
+def _populate_twig_plane_spray(
+    bm: bmesh.types.BMesh,
+    p_start: Vector,
+    p_end: Vector,
+    n_leaves: int,
+    rng: random.Random,
+    mat_idx: int,
+    leaf_scale: float = 0.22,
+    spread: float = 0.58,
+) -> None:
+    """Attach varied 5-lobed palmate London plane leaves naturally along a branch/twig in layered
+    sun-seeking phyllotaxis clusters, building deep inner shade and crisp serrated sky gaps."""
+    twig_vec = p_end - p_start
+    twig_az = math.atan2(twig_vec.y, twig_vec.x)
+    for k in range(n_leaves):
+        u = rng.uniform(0.08, 1.08)
+        base = p_start.lerp(p_end, min(u, 1.0))
+        side_ang = twig_az + (1.10 if k % 2 == 0 else -1.10) + rng.uniform(-1.05, 1.05)
+        rad_off = rng.uniform(0.06, spread) * (0.45 + 0.65 * u)
+        px = base.x + math.cos(side_ang) * rad_off
+        py = base.y + math.sin(side_ang) * rad_off
+        pz = base.z + rng.uniform(-spread * 0.45, spread * 0.55)
+        size = leaf_scale * rng.uniform(0.68, 1.38)
+        pitch = rng.uniform(-0.55, 0.45)
+        roll = rng.uniform(-0.68, 0.68)
+        _bm_add_palmate_plane_leaf(bm, px, py, pz, size, side_ang, pitch, roll, mat_idx, cup_scale=rng.uniform(0.75, 1.35))
+
+
+# ---------- 1. Mature London Plane Tree (Hero & Mid LOD prototypes) ----------
+
 def _build_london_plane_mesh(
     name: str,
     seed: int,
@@ -147,88 +337,143 @@ def _build_london_plane_mesh(
     crown_r: float,
     bark_mat: bpy.types.Material,
     leaf_mat: bpy.types.Material,
+    hero: bool = True,
 ) -> bpy.types.Mesh:
-    """Build a grand, mature, centuries-old London plane tree (17.5-19 m tall, 14 m wide canopy,
-    massive buttressed mottled trunk, 3-level bough/limb/twig skeleton, ~25,000 realistic 12 cm leaves
-    clustered in layered pads that cast authentic dappled summer shade)."""
+    """Build a grand centuries-old London plane (Platanus x acerifolia):
+    - Realistic compact root-flared gnarled trunk fitting cleanly inside urban planting beds
+    - Staggered-height sinuous primary boughs rising from a meandering central trunk (zero spoke-burst!)
+    - 5-level tapering skeleton (trunk -> boughs -> secondary limbs -> tertiary branches -> dark twigs)
+    - Lush layered June canopy of realistic 18-28 cm 5-lobed palmate leaves with deep inner-crown
+      shade, warm backlit translucency, visible gnarled inner limbs, and natural sky gaps."""
     rng = random.Random(seed)
     bm = bmesh.new()
 
-    trunk_r = height * 0.036   # ~0.64-0.70 m radius -> true centuries-old London plane bole!
-    fork_z = height * 0.28     # ~4.9-5.3 m high clear pedestrian headroom under spreading limbs
+    trunk_r = height * 0.025  # ~0.44-0.48 m breast-height radius (flares to ~0.65 m at soil, fits 2 m kerb!)
+    crown_base_z = height * 0.24
+    trunk_top_z = height * 0.66
 
-    lean_x = rng.uniform(-0.28, 0.28)
-    lean_y = rng.uniform(-0.28, 0.28)
-    trunk_pts = [
-        (Vector((0.0, 0.0, -0.20)), trunk_r * 1.32),
-        (Vector((lean_x * 0.25, lean_y * 0.25, fork_z * 0.36)), trunk_r * 0.96),
-        (Vector((lean_x * 0.65, lean_y * 0.65, fork_z * 0.74)), trunk_r * 0.85),
-        (Vector((lean_x, lean_y, fork_z)), trunk_r * 0.74),
-        (Vector((lean_x * 1.05, lean_y * 1.05, fork_z + 0.85)), trunk_r * 0.52),
-    ]
-    _bm_add_branch_tube(bm, trunk_pts, segs=12, mat_idx=0)
-    fork_top = trunk_pts[-2][0]
+    lean_x = rng.uniform(-0.35, 0.35)
+    lean_y = rng.uniform(-0.35, 0.35)
+    # Continuous meandering central trunk rising up into the mid-crown so boughs fork at staggered heights
+    trunk_pts: list[tuple[Vector, float]] = []
+    n_tr = 12 if hero else 8
+    for k in range(n_tr):
+        u = k / float(n_tr - 1)
+        z = -0.22 + (trunk_top_z + 0.22) * u
+        sway_x = lean_x * (u ** 1.1) + 0.22 * math.sin(u * math.pi * 1.8)
+        sway_y = lean_y * (u ** 1.1) + 0.18 * math.cos(u * math.pi * 1.5)
+        # Smooth realistic taper with mild basal swell (root_flare adds buttresses on top)
+        rad = trunk_r * (0.22 * math.exp(-u * 8.0) + (1.0 - 0.70 * (u ** 1.15)))
+        trunk_pts.append((Vector((sway_x, sway_y, z)), max(0.11, rad)))
 
-    # 9 primary boughs (2 ascending central crown leaders + 7 wide spreading lateral boughs)
-    # Build tight, overlapping leafy sub-clouds along outer & mid-crown twigs so the canopy reads
-    # as dense, lush billowing foliage pads with crisp dappled light gaps between boughs (never sparse stipple!).
-    n_boughs = 9
-    pads: list[tuple[Vector, float, int]] = []
+    _bm_add_organic_trunk(bm, trunk_pts, segs=20 if hero else 12, mat_idx=0, rng=rng, n_roots=6, root_flare=0.30, gnarl=0.05)
+
+    def _trunk_at(z_target: float) -> tuple[Vector, float]:
+        for idx in range(len(trunk_pts) - 1):
+            p0, r0 = trunk_pts[idx]
+            p1, r1 = trunk_pts[idx + 1]
+            if p0.z <= z_target <= p1.z:
+                f = (z_target - p0.z) / max(p1.z - p0.z, 1e-4)
+                return p0.lerp(p1, f), r0 * (1.0 - f) + r1 * f
+        return trunk_pts[-1]
+
+    # 11 staggered primary boughs (lower spreading shade boughs -> mid billowing limbs -> upper crown leaders)
+    n_boughs = 11 if hero else 9
+    n_sec = 5 if hero else 4
+    n_tert = 3 if hero else 2
+    n_twigs = 3
+    leaves_per_twig = 32 if hero else 28
+    leaf_sz = 0.195 if hero else 0.255
+
+    golden_ang = 2.39996323  # golden-angle phyllotaxis around the trunk for natural asymmetric distribution
+    base_az = rng.uniform(0.0, 2.0 * math.pi)
+
     for bi in range(n_boughs):
-        if bi < 2:
-            az = bi * math.pi + rng.uniform(-0.6, 0.6)
-            elev = rng.uniform(1.10, 1.32)
-            blen = height * (0.58 if bi == 0 else 0.52)
-            brad = trunk_r * (0.46 if bi == 0 else 0.40)
+        frac_h = bi / float(max(n_boughs - 1, 1))
+        z_emerge = crown_base_z + (trunk_top_z - crown_base_z) * frac_h
+        p0, r_tr = _trunk_at(z_emerge)
+        az = base_az + bi * golden_ang + rng.uniform(-0.24, 0.24)
+
+        if frac_h > 0.78:
+            # Upper ascending crown dome leaders
+            elev = rng.uniform(0.78, 1.18)
+            blen = height * rng.uniform(0.32, 0.42)
+            brad = max(0.10, r_tr * rng.uniform(0.60, 0.78))
+        elif frac_h > 0.38:
+            # Mid billowing spreading boughs
+            elev = rng.uniform(0.38, 0.75)
+            blen = crown_r * rng.uniform(0.86, 1.12)
+            brad = r_tr * rng.uniform(0.52, 0.68)
         else:
-            az = (bi - 2) * (2.0 * math.pi / (n_boughs - 2)) + rng.uniform(-0.22, 0.22)
-            elev = rng.uniform(0.36, 0.94)
-            blen = crown_r * rng.uniform(0.84, 1.14)
-            brad = trunk_r * rng.uniform(0.34, 0.46)
+            # Lower wide-arching street-shading boughs
+            elev = rng.uniform(0.24, 0.56)
+            blen = crown_r * rng.uniform(0.88, 1.16)
+            brad = r_tr * rng.uniform(0.50, 0.64)
 
         dir_v = Vector((math.cos(az) * math.cos(elev), math.sin(az) * math.cos(elev), math.sin(elev)))
-        p0 = fork_top + Vector((0.0, 0.0, rng.uniform(-0.15, 0.55)))
-        p1 = p0 + dir_v * (blen * 0.40) + Vector((rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35), 0.35))
-        p2 = p0 + dir_v * (blen * 0.75) + Vector((rng.uniform(-0.45, 0.45), rng.uniform(-0.45, 0.45), 0.25))
-        p3 = p0 + dir_v * blen + Vector((rng.uniform(-0.45, 0.45), rng.uniform(-0.45, 0.45), -0.05))
-        _bm_add_branch_tube(bm, [(p0, brad), (p1, brad * 0.72), (p2, brad * 0.46), (p3, brad * 0.18)], segs=7, mat_idx=0)
+        # 5-station gnarled arching limb curve (natural London plane elbow sweep!)
+        b_pts = [(p0, brad)]
+        for st in range(1, 5):
+            su = st / 4.0
+            # Arch upward early, droop slightly toward tips on lower boughs
+            arch_z = 0.55 * math.sin(su * math.pi) - (0.35 if frac_h < 0.45 else -0.15) * (su * su)
+            kink = Vector((rng.uniform(-0.34, 0.34) * su, rng.uniform(-0.34, 0.34) * su, arch_z))
+            cur = p0 + dir_v * (blen * su) + kink
+            b_pts.append((cur, max(0.025, brad * (1.0 - 0.78 * su))))
+        _bm_add_branch_tube(bm, b_pts, segs=10 if hero else 6, mat_idx=0)
 
-        # Dense layered foliage pads crowning the main bough (multiple tight overlapping sub-clouds)
-        for sub_off, sub_r, sub_cnt in (
-            (Vector((0.0, 0.0, 0.35)), 1.45, 920),
-            (Vector((0.85, 0.45, 0.10)), 1.15, 620),
-            (Vector((-0.75, -0.50, 0.15)), 1.15, 620),
-        ):
-            pads.append((p3 + sub_off, sub_r, sub_cnt))
-        pads.append((p2.lerp(p3, 0.45) + Vector((0.0, 0.0, 0.30)), 1.35, 720))
+        # Mid-bough shaded inner-canopy foliage sprays (full mid-June crown body while keeping lower trunk open!)
+        _populate_twig_plane_spray(bm, b_pts[2][0], b_pts[4][0], int(leaves_per_twig * 1.1), rng, mat_idx=1, leaf_scale=leaf_sz * 1.08, spread=0.72)
 
-        # 4 secondary limbs per bough -> dense billowing leafy pads
-        for si in range(4):
-            anchor = p1.lerp(p3, (si + 0.30) / 4.0)
-            s_az = az + rng.uniform(-1.15, 1.15)
-            s_el = rng.uniform(0.10, 0.85)
-            s_len = blen * rng.uniform(0.32, 0.52)
+        # Secondary limbs branching along the bough (staggered so inner crown is shaded & layered!)
+        for si in range(n_sec):
+            t_b = 0.24 + 0.72 * (si / max(n_sec - 1, 1))
+            seg_f = t_b * 4.0
+            i0 = min(3, int(seg_f))
+            anchor = b_pts[i0][0].lerp(b_pts[i0 + 1][0], seg_f - i0)
+            r_anchor = b_pts[i0][1] * 0.60
+
+            s_az = az + (0.68 if si % 2 == 0 else -0.68) + rng.uniform(-0.42, 0.42)
+            s_el = rng.uniform(0.05, 0.72)
+            s_len = blen * rng.uniform(0.36, 0.58)
             s_dir = Vector((math.cos(s_az) * math.cos(s_el), math.sin(s_az) * math.cos(s_el), math.sin(s_el)))
-            sp1 = anchor + s_dir * (s_len * 0.55) + Vector((0.0, 0.0, 0.20))
-            sp2 = anchor + s_dir * s_len
-            _bm_add_branch_tube(bm, [(anchor, brad * 0.30), (sp1, brad * 0.17), (sp2, brad * 0.07)], segs=5, mat_idx=0)
-            pads.append((sp2 + Vector((0.0, 0.0, 0.20)), rng.uniform(1.15, 1.45), 760))
-            pads.append((sp1.lerp(sp2, 0.45) + Vector((0.0, 0.0, 0.25)), rng.uniform(1.05, 1.30), 540))
+            sp1 = anchor + s_dir * (s_len * 0.48) + Vector((rng.uniform(-0.22, 0.22), rng.uniform(-0.22, 0.22), 0.24))
+            sp2 = anchor + s_dir * (s_len * 0.82) + Vector((rng.uniform(-0.20, 0.20), rng.uniform(-0.20, 0.20), 0.14))
+            sp3 = anchor + s_dir * s_len + Vector((0.0, 0.0, rng.uniform(-0.18, 0.20)))
+            _bm_add_branch_tube(bm, [(anchor, r_anchor), (sp1, r_anchor * 0.62), (sp2, r_anchor * 0.35), (sp3, max(0.018, r_anchor * 0.16))], segs=6 if hero else 4, mat_idx=0)
 
-    # Populate ~68,000 realistically sized (15x16 cm) mature London plane leaves in tight overlapping pads!
-    for center, rad, count in pads:
-        _bm_add_leaf_pad(
-            bm,
-            center=center,
-            radius=rad,
-            n_leaves=count,
-            leaf_w=0.145,
-            leaf_l=0.160,
-            rng=rng,
-            mat_idx=1,
-            flatness=0.62,
-            shell_bias=0.32,
-        )
+            # Inner-crown shade foliage cluster along the mid-secondary limb (fills out deep shaded canopy core!)
+            _populate_twig_plane_spray(bm, sp1, sp2, int(leaves_per_twig * 0.65), rng, mat_idx=1, leaf_scale=leaf_sz * 1.05, spread=0.52)
+
+            # Tertiary branches & fine dark outer twigs holding sunlit palmate sprays
+            for ti in range(n_tert):
+                tu = 0.28 + 0.72 * (ti / max(n_tert - 1, 1))
+                t_base = sp1.lerp(sp3, tu)
+                t_az = s_az + rng.uniform(-1.10, 1.10)
+                t_el = rng.uniform(-0.18, 0.68)
+                t_len = s_len * rng.uniform(0.38, 0.65)
+                t_dir = Vector((math.cos(t_az) * math.cos(t_el), math.sin(t_az) * math.cos(t_el), math.sin(t_el)))
+                tp1 = t_base + t_dir * (t_len * 0.55) + Vector((0.0, 0.0, 0.12))
+                tp2 = t_base + t_dir * t_len
+                _bm_add_branch_tube(bm, [(t_base, 0.026), (tp1, 0.015), (tp2, 0.007)], segs=4, mat_idx=0)
+
+                for twi in range(n_twigs):
+                    tw_base = tp1.lerp(tp2, 0.20 + 0.80 * (twi / max(n_twigs - 1, 1)))
+                    tw_az = t_az + rng.uniform(-1.15, 1.15)
+                    tw_el = rng.uniform(-0.28, 0.58)
+                    tw_len = rng.uniform(0.65, 1.25)
+                    tw_end = tw_base + Vector((math.cos(tw_az) * math.cos(tw_el), math.sin(tw_az) * math.cos(tw_el), math.sin(tw_el))) * tw_len
+                    _bm_add_branch_tube(bm, [(tw_base, 0.009), (tw_end, 0.004)], segs=4, mat_idx=0)
+                    _populate_twig_plane_spray(bm, tw_base, tw_end, leaves_per_twig, rng, mat_idx=1, leaf_scale=leaf_sz, spread=0.44)
+
+        # Crown tip spray at end of primary bough
+        b_tip = b_pts[-1][0]
+        for twi in range(4 if hero else 3):
+            tw_az = az + rng.uniform(-1.05, 1.05)
+            tw_el = rng.uniform(-0.12, 0.68)
+            tw_end = b_tip + Vector((math.cos(tw_az) * math.cos(tw_el), math.sin(tw_az) * math.cos(tw_el), math.sin(tw_el))) * rng.uniform(0.85, 1.55)
+            _bm_add_branch_tube(bm, [(b_tip, 0.018), (tw_end, 0.005)], segs=4, mat_idx=0)
+            _populate_twig_plane_spray(bm, b_tip, tw_end, leaves_per_twig + 6, rng, mat_idx=1, leaf_scale=leaf_sz * 1.04, spread=0.48)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -238,6 +483,8 @@ def _build_london_plane_mesh(
     mesh.materials.append(leaf_mat)
     return mesh
 
+
+# ---------- 2. Mature Italian Stone Pine (Pinus pinea) ----------
 
 def _build_stone_pine_mesh(
     name: str,
@@ -247,61 +494,53 @@ def _build_stone_pine_mesh(
     bark_mat: bpy.types.Material,
     leaf_mat: bpy.types.Material,
 ) -> bpy.types.Mesh:
-    """Build a mature Italian stone pine (Pinus pinea): tall curved fissured trunk supporting a dense,
-    layered Mediterranean umbrella crown of ~15,000 fine needle-tuft clusters."""
+    """Mature Italian stone pine: curved terracotta-fissured root-flared trunk, visible crooked upper
+    umbrella ribs, and a rich domed parasol canopy of radiating 3D pine-needle fascicle rosettes."""
     rng = random.Random(seed)
     bm = bmesh.new()
 
-    trunk_r = height * 0.030
-    fork_z = height * 0.55
-    curve_x = rng.uniform(-0.42, 0.42)
-    curve_y = rng.uniform(-0.42, 0.42)
+    trunk_r = height * 0.029
+    fork_z = height * 0.56
+    curve_x = rng.uniform(-0.45, 0.45)
+    curve_y = rng.uniform(-0.45, 0.45)
     trunk_pts = [
-        (Vector((0.0, 0.0, -0.15)), trunk_r * 1.25),
-        (Vector((curve_x * 0.35, curve_y * 0.35, fork_z * 0.40)), trunk_r * 0.92),
-        (Vector((curve_x * 0.80, curve_y * 0.80, fork_z * 0.78)), trunk_r * 0.78),
-        (Vector((curve_x, curve_y, fork_z)), trunk_r * 0.66),
-        (Vector((curve_x * 1.04, curve_y * 1.04, fork_z + 0.55)), trunk_r * 0.46),
+        (Vector((0.0, 0.0, -0.18)), trunk_r * 1.12),
+        (Vector((curve_x * 0.16, curve_y * 0.16, fork_z * 0.22)), trunk_r * 0.96),
+        (Vector((curve_x * 0.42, curve_y * 0.42, fork_z * 0.48)), trunk_r * 0.86),
+        (Vector((curve_x * 0.78, curve_y * 0.78, fork_z * 0.76)), trunk_r * 0.76),
+        (Vector((curve_x, curve_y, fork_z)), trunk_r * 0.65),
+        (Vector((curve_x * 1.04, curve_y * 1.04, fork_z + 0.85)), trunk_r * 0.44),
     ]
-    _bm_add_branch_tube(bm, trunk_pts, segs=10, mat_idx=0)
+    _bm_add_organic_trunk(bm, trunk_pts, segs=16, mat_idx=0, rng=rng, n_roots=5, root_flare=0.26, gnarl=0.05)
     top = trunk_pts[-2][0]
 
+    # 10 crooked spreading umbrella limbs with staggered fork heights
     n_limbs = 10
     for i in range(n_limbs):
-        az = i * (2.0 * math.pi / n_limbs) + rng.uniform(-0.20, 0.20)
-        reach = crown_r * (0.50 if i % 3 == 0 else rng.uniform(0.80, 1.08))
-        dz_top = height - fork_z + rng.uniform(-0.45, 0.45)
-        p1 = top + Vector((math.cos(az) * reach * 0.48, math.sin(az) * reach * 0.48, dz_top * 0.62))
-        p2 = top + Vector((math.cos(az) * reach, math.sin(az) * reach, dz_top * 0.88))
-        _bm_add_branch_tube(bm, [(top, trunk_r * 0.34), (p1, trunk_r * 0.20), (p2, trunk_r * 0.09)], segs=6, mat_idx=0)
+        az = i * (2.0 * math.pi / n_limbs) + rng.uniform(-0.22, 0.22)
+        reach = crown_r * (0.52 if i % 3 == 0 else rng.uniform(0.84, 1.12))
+        dz_top = height - fork_z + rng.uniform(-0.35, 0.45)
+        p0 = top + Vector((0.0, 0.0, rng.uniform(-0.30, 0.55)))
+        p1 = p0 + Vector((math.cos(az) * reach * 0.42 + rng.uniform(-0.25, 0.25), math.sin(az) * reach * 0.42 + rng.uniform(-0.25, 0.25), dz_top * 0.50))
+        p2 = p0 + Vector((math.cos(az) * reach * 0.80, math.sin(az) * reach * 0.80, dz_top * 0.82))
+        p3 = p0 + Vector((math.cos(az) * reach, math.sin(az) * reach, dz_top * 0.90))
+        _bm_add_branch_tube(bm, [(p0, trunk_r * 0.34), (p1, trunk_r * 0.21), (p2, trunk_r * 0.11), (p3, 0.030)], segs=8, mat_idx=0)
 
-        for t_sub, cnt in ((0.55, 820), (0.85, 1050), (1.0, 1150)):
-            cp = p1.lerp(p2, t_sub) + Vector((0.0, 0.0, 0.35))
-            _bm_add_leaf_pad(
-                bm,
-                center=cp,
-                radius=crown_r * 0.32,
-                n_leaves=cnt,
-                leaf_w=0.095,
-                leaf_l=0.175,
-                rng=rng,
-                mat_idx=1,
-                flatness=0.38,
-                shell_bias=0.35,
-            )
+        for fi in range(3):
+            fa = az + (fi - 1) * 0.58 + rng.uniform(-0.20, 0.20)
+            f_base = p1.lerp(p3, 0.38 + 0.30 * fi)
+            f_len = crown_r * rng.uniform(0.28, 0.44)
+            f_end = f_base + Vector((math.cos(fa) * f_len, math.sin(fa) * f_len, rng.uniform(0.32, 0.82)))
+            _bm_add_branch_tube(bm, [(f_base, 0.042), (f_end, 0.012)], segs=5, mat_idx=0)
+            for _ in range(180):
+                off = Vector((rng.gauss(0.0, 0.64), rng.gauss(0.0, 0.64), rng.gauss(0.18, 0.26)))
+                _bm_add_pine_needle_rosette(bm, f_end + off, radius=rng.uniform(0.20, 0.32), rng=rng, mat_idx=1, n_blades=5)
 
-    _bm_add_leaf_pad(
-        bm,
-        center=top + Vector((0.0, 0.0, height - fork_z + 0.15)),
-        radius=crown_r * 0.48,
-        n_leaves=2200,
-        leaf_w=0.10,
-        leaf_l=0.18,
-        rng=rng,
-        mat_idx=1,
-        flatness=0.36,
-        shell_bias=0.32,
-    )
+    # Full thick domed parasol crown top
+    dome_c = top + Vector((0.0, 0.0, height - fork_z + 0.18))
+    for _ in range(620):
+        off = Vector((rng.gauss(0.0, crown_r * 0.40), rng.gauss(0.0, crown_r * 0.40), rng.gauss(0.10, 0.34)))
+        _bm_add_pine_needle_rosette(bm, dome_c + off, radius=rng.uniform(0.21, 0.33), rng=rng, mat_idx=1, n_blades=5)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -311,6 +550,8 @@ def _build_stone_pine_mesh(
     mesh.materials.append(leaf_mat)
     return mesh
 
+
+# ---------- 3. Mature Mediterranean Holm Oak (Quercus ilex) ----------
 
 def _build_holm_oak_mesh(
     name: str,
@@ -320,55 +561,52 @@ def _build_holm_oak_mesh(
     bark_mat: bpy.types.Material,
     leaf_mat: bpy.types.Material,
 ) -> bpy.types.Mesh:
-    """Build a mature Mediterranean holm oak (Quercus ilex): sturdy dark-barked trunk and dense,
-    billowing evergreen crown of ~16,000 realistic 7-10 cm leaves."""
+    """Mature holm oak: dark cracked root-flared trunk, gnarled multi-tier limbs & dark twigs,
+    and a dense billowing evergreen dome of cupped leathery dark-olive leaves with silvery undersides."""
     rng = random.Random(seed)
     bm = bmesh.new()
-    trunk_r = height * 0.038
-    fork_z = height * 0.30
+    trunk_r = height * 0.036
+    fork_z = height * 0.27
     trunk_pts = [
-        (Vector((0.0, 0.0, -0.15)), trunk_r * 1.25),
-        (Vector((0.06, -0.05, fork_z * 0.55)), trunk_r * 0.90),
-        (Vector((0.10, -0.06, fork_z)), trunk_r * 0.76),
-        (Vector((0.12, -0.06, fork_z + 0.50)), trunk_r * 0.52),
+        (Vector((0.0, 0.0, -0.18)), trunk_r * 1.14),
+        (Vector((0.04, -0.03, fork_z * 0.38)), trunk_r * 0.94),
+        (Vector((0.08, -0.05, fork_z * 0.78)), trunk_r * 0.82),
+        (Vector((0.10, -0.06, fork_z + 0.65)), trunk_r * 0.64),
+        (Vector((0.12, -0.05, fork_z + 1.55)), trunk_r * 0.42),
     ]
-    _bm_add_branch_tube(bm, trunk_pts, segs=10, mat_idx=0)
-    top = trunk_pts[-2][0]
+    _bm_add_organic_trunk(bm, trunk_pts, segs=16, mat_idx=0, rng=rng, n_roots=5, root_flare=0.28, gnarl=0.06)
+    base_top = trunk_pts[2][0]
 
-    for i in range(10):
-        az = i * (2.0 * math.pi / 10.0) + rng.uniform(-0.22, 0.22)
-        el = rng.uniform(0.36, 1.18)
-        blen = crown_r * rng.uniform(0.72, 1.04)
+    # 12 multi-tier gnarled limbs forming a full, billowing dark evergreen Mediterranean dome
+    for i in range(12):
+        tier = i / 11.0
+        az = i * 2.39996 + rng.uniform(-0.22, 0.22)
+        el = 0.22 + 0.95 * tier + rng.uniform(-0.14, 0.14)
+        blen = crown_r * rng.uniform(0.76, 1.06)
+        p0 = base_top + Vector((0.0, 0.0, tier * 1.65))
         d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
-        p1 = top + d * (blen * 0.52)
-        p2 = top + d * blen
-        _bm_add_branch_tube(bm, [(top, trunk_r * 0.38), (p1, trunk_r * 0.22), (p2, trunk_r * 0.10)], segs=6, mat_idx=0)
-        for cp, rad, cnt in ((p2, 1.25, 1650), (p1.lerp(p2, 0.45), 1.15, 1150)):
-            _bm_add_leaf_pad(
-                bm,
-                center=cp,
-                radius=rad,
-                n_leaves=cnt,
-                leaf_w=0.095,
-                leaf_l=0.130,
-                rng=rng,
-                mat_idx=1,
-                flatness=0.72,
-                shell_bias=0.32,
-            )
+        p1 = p0 + d * (blen * 0.48) + Vector((rng.uniform(-0.20, 0.20), rng.uniform(-0.20, 0.20), 0.18))
+        p2 = p0 + d * blen
+        _bm_add_branch_tube(bm, [(p0, trunk_r * 0.34), (p1, trunk_r * 0.20), (p2, 0.028)], segs=7, mat_idx=0)
 
-    _bm_add_leaf_pad(
-        bm,
-        center=top + Vector((0.0, 0.0, crown_r * 0.72)),
-        radius=crown_r * 0.54,
-        n_leaves=2800,
-        leaf_w=0.095,
-        leaf_l=0.130,
-        rng=rng,
-        mat_idx=1,
-        flatness=0.72,
-        shell_bias=0.30,
-    )
+        for si in range(4):
+            s_base = p1.lerp(p2, 0.18 + 0.27 * si)
+            s_az = az + rng.uniform(-1.15, 1.15)
+            s_el = rng.uniform(-0.15, 0.75)
+            s_len = rng.uniform(0.95, 1.65)
+            s_end = s_base + Vector((math.cos(s_az) * math.cos(s_el), math.sin(s_az) * math.cos(s_el), math.sin(s_el))) * s_len
+            _bm_add_branch_tube(bm, [(s_base, 0.028), (s_end, 0.008)], segs=4, mat_idx=0)
+
+            for _ in range(245):
+                u = rng.uniform(0.15, 1.08)
+                bp = s_base.lerp(s_end, min(u, 1.0))
+                off = Vector((rng.gauss(0.0, 0.48), rng.gauss(0.0, 0.48), rng.gauss(0.08, 0.36)))
+                _bm_add_ovate_leaf(
+                    bm, bp.x + off.x, bp.y + off.y, bp.z + off.z,
+                    lw=rng.uniform(0.085, 0.135), ll=rng.uniform(0.130, 0.195),
+                    yaw=rng.uniform(0.0, 2.0 * math.pi), pitch=rng.uniform(-0.65, 0.55), roll=rng.uniform(-0.8, 0.8),
+                    mat_idx=1,
+                )
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -378,6 +616,8 @@ def _build_holm_oak_mesh(
     mesh.materials.append(leaf_mat)
     return mesh
 
+
+# ---------- 4. Gnarled Mediterranean Olive (Olea europaea) ----------
 
 def _build_olive_mesh(
     name: str,
@@ -387,35 +627,50 @@ def _build_olive_mesh(
     bark_mat: bpy.types.Material,
     leaf_mat: bpy.types.Material,
 ) -> bpy.types.Mesh:
-    """Build a gnarled multi-stem Mediterranean olive tree (Olea europaea) with a full, fine-textured
-    silvery-sage crown of ~10,500 narrow 4x10 cm olive leaves."""
+    """Ancient gnarled Mediterranean olive: deeply fluted silvery-ash twisted trunk with compact roots,
+    arching irregular branches, and a rich airy rounded silvery-sage evergreen crown."""
     rng = random.Random(seed)
     bm = bmesh.new()
     base_r = 0.24
-    bole_top = Vector((0.0, 0.0, height * 0.26))
-    _bm_add_branch_tube(
-        bm,
-        [
-            (Vector((0.0, 0.0, -0.10)), base_r * 1.38),
-            (Vector((0.06, 0.04, height * 0.13)), base_r),
-            (bole_top, base_r * 0.82),
-            (bole_top + Vector((0.0, 0.0, 0.25)), base_r * 0.56),
-        ],
-        segs=9,
-        mat_idx=0,
-    )
-    for si in range(6):
-        az = si * (2.0 * math.pi / 6.0) + rng.uniform(-0.28, 0.28)
-        el = rng.uniform(0.52, 1.12)
-        slen = crown_r * rng.uniform(0.80, 1.12)
-        d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
-        p1 = bole_top + d * (slen * 0.52) + Vector((rng.uniform(-0.14, 0.14), rng.uniform(-0.14, 0.14), 0.15))
-        p2 = bole_top + d * slen
-        _bm_add_branch_tube(bm, [(bole_top, base_r * 0.44), (p1, base_r * 0.26), (p2, base_r * 0.11)], segs=6, mat_idx=0)
-        _bm_add_leaf_pad(bm, center=p2, radius=1.02, n_leaves=1750, leaf_w=0.060, leaf_l=0.130, rng=rng, mat_idx=1, flatness=0.66, shell_bias=0.34)
-        _bm_add_leaf_pad(bm, center=p1.lerp(p2, 0.48) + Vector((0.0, 0.0, 0.22)), radius=0.88, n_leaves=1150, leaf_w=0.058, leaf_l=0.125, rng=rng, mat_idx=1, flatness=0.66, shell_bias=0.32)
+    bole_top = Vector((0.08, -0.05, height * 0.27))
+    trunk_pts = [
+        (Vector((0.0, 0.0, -0.14)), base_r * 1.15),
+        (Vector((0.05, 0.03, height * 0.10)), base_r * 0.96),
+        (Vector((-0.03, -0.04, height * 0.19)), base_r * 0.86),
+        (bole_top, base_r * 0.76),
+        (bole_top + Vector((0.0, 0.0, 0.45)), base_r * 0.48),
+    ]
+    _bm_add_organic_trunk(bm, trunk_pts, segs=16, mat_idx=0, rng=rng, n_roots=6, root_flare=0.32, gnarl=0.12)
 
-    _bm_add_leaf_pad(bm, center=bole_top + Vector((0.0, 0.0, crown_r * 0.78)), radius=1.02, n_leaves=1650, leaf_w=0.060, leaf_l=0.130, rng=rng, mat_idx=1, flatness=0.64, shell_bias=0.30)
+    for si in range(9):
+        tier = si / 8.0
+        az = si * 2.39996 + rng.uniform(-0.24, 0.24)
+        el = 0.25 + 0.85 * tier + rng.uniform(-0.15, 0.15)
+        slen = crown_r * rng.uniform(0.78, 1.08)
+        p0 = bole_top + Vector((0.0, 0.0, tier * 0.45))
+        d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
+        p1 = p0 + d * (slen * 0.50) + Vector((rng.uniform(-0.18, 0.18), rng.uniform(-0.18, 0.18), 0.16))
+        p2 = p0 + d * slen
+        _bm_add_branch_tube(bm, [(p0, base_r * 0.36), (p1, base_r * 0.20), (p2, 0.022)], segs=7, mat_idx=0)
+
+        for ti in range(4):
+            tb = p1.lerp(p2, 0.18 + 0.27 * ti)
+            taz = az + rng.uniform(-1.25, 1.25)
+            tel = rng.uniform(-0.22, 0.72)
+            tlen = rng.uniform(0.62, 1.10)
+            te = tb + Vector((math.cos(taz) * math.cos(tel), math.sin(taz) * math.cos(tel), math.sin(tel))) * tlen
+            _bm_add_branch_tube(bm, [(tb, 0.020), (te, 0.006)], segs=4, mat_idx=0)
+
+            for _ in range(230):
+                u = rng.uniform(0.15, 1.06)
+                bp = tb.lerp(te, min(u, 1.0))
+                off = Vector((rng.gauss(0.0, 0.34), rng.gauss(0.0, 0.34), rng.gauss(0.05, 0.26)))
+                _bm_add_ovate_leaf(
+                    bm, bp.x + off.x, bp.y + off.y, bp.z + off.z,
+                    lw=rng.uniform(0.044, 0.068), ll=rng.uniform(0.125, 0.185),
+                    yaw=rng.uniform(0.0, 2.0 * math.pi), pitch=rng.uniform(-0.75, 0.65), roll=rng.uniform(-0.85, 0.85),
+                    mat_idx=1,
+                )
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -426,37 +681,31 @@ def _build_olive_mesh(
     return mesh
 
 
-def _build_grass_tuft_mesh(
-    name: str,
-    seed: int,
-    radius: float,
-    height: float,
-    leaf_mat: bpy.types.Material,
-    accent_mat: bpy.types.Material | None = None,
-) -> bpy.types.Mesh:
-    """Build an instanced ornamental rain-garden grass / sedge / rosemary clump with arching 3D blades."""
+# ---------- 5. Multi-Species Planting Bed Perennials, 3D Lawn Turf & Fallen Leaves ----------
+
+def _build_feathery_grass_mesh(name: str, seed: int, radius: float, height: float, leaf_mat: bpy.types.Material, straw_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Fine arching ornamental sedge/fescue clump (56 slender curved 3D blades + occasional dry straw tips)."""
     rng = random.Random(seed)
     bm = bmesh.new()
-    n_blades = 32
-    for i in range(n_blades):
+    for i in range(56):
         az = rng.uniform(0.0, 2.0 * math.pi)
-        r0 = rng.uniform(0.0, radius * 0.35)
-        bh = height * rng.uniform(0.60, 1.15)
-        arch = radius * rng.uniform(0.55, 1.10)
-        bw = 0.025 * rng.uniform(0.8, 1.3)
+        r0 = rng.uniform(0.0, radius * 0.28)
+        bh = height * rng.uniform(0.52, 1.18)
+        arch = radius * rng.uniform(0.45, 1.15)
+        bw = rng.uniform(0.008, 0.015)
         ca, sa = math.cos(az), math.sin(az)
         rx, ry = -sa * bw, ca * bw
 
         base = Vector((ca * r0, sa * r0, 0.0))
-        mid = Vector((ca * (r0 + arch * 0.45), sa * (r0 + arch * 0.45), bh * 0.62))
-        tip = Vector((ca * (r0 + arch), sa * (r0 + arch), bh * 0.82))
+        mid = Vector((ca * (r0 + arch * 0.45), sa * (r0 + arch * 0.45), bh * 0.68))
+        tip = Vector((ca * (r0 + arch), sa * (r0 + arch), bh * 0.58))
 
         v0 = bm.verts.new(base - Vector((rx, ry, 0.0)))
         v1 = bm.verts.new(base + Vector((rx, ry, 0.0)))
-        v2 = bm.verts.new(mid + Vector((rx * 0.7, ry * 0.7, 0.0)))
-        v3 = bm.verts.new(mid - Vector((rx * 0.7, ry * 0.7, 0.0)))
+        v2 = bm.verts.new(mid + Vector((rx * 0.55, ry * 0.55, 0.0)))
+        v3 = bm.verts.new(mid - Vector((rx * 0.55, ry * 0.55, 0.0)))
         vt = bm.verts.new(tip)
-        mi = 1 if (accent_mat is not None and i % 4 == 0) else 0
+        mi = 1 if i % 7 == 0 else 0
         try:
             f1 = bm.faces.new((v0, v1, v2, v3))
             f2 = bm.faces.new((v3, v2, vt))
@@ -466,15 +715,101 @@ def _build_grass_tuft_mesh(
             f2.smooth = True
         except ValueError:
             pass
-
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
     bm.free()
-    mesh.materials.append(leaf_mat)
-    if accent_mat is not None:
-        mesh.materials.append(accent_mat)
-    return mesh
+    me.materials.append(leaf_mat)
+    me.materials.append(straw_mat)
+    return me
+
+
+def _build_lavender_bush_mesh(name: str, seed: int, leaf_mat: bpy.types.Material, flower_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Woody Mediterranean lavender mound: dense fine silvery-green foliage + broken violet floret spikes."""
+    rng = random.Random(seed)
+    bm = bmesh.new()
+    for _ in range(110):
+        az = rng.uniform(0.0, 2.0 * math.pi)
+        r = rng.uniform(0.02, 0.30)
+        z = rng.uniform(0.03, 0.22)
+        _bm_add_ovate_leaf(bm, math.cos(az) * r, math.sin(az) * r, z, lw=0.016, ll=0.072, yaw=az + rng.uniform(-0.6, 0.6), pitch=rng.uniform(-0.9, -0.2), roll=rng.uniform(-0.5, 0.5), mat_idx=0)
+    # 22 slender arching flower stems tipped with clustered individual tiny violet florets (no solid crayon cones!)
+    for _ in range(22):
+        az = rng.uniform(0.0, 2.0 * math.pi)
+        r = rng.uniform(0.03, 0.26)
+        h = rng.uniform(0.28, 0.44)
+        ca, sa = math.cos(az), math.sin(az)
+        bx, by = ca * r, sa * r
+        tx, ty = ca * (r + 0.10), sa * (r + 0.10)
+        _bm_add_branch_tube(bm, [(Vector((bx, by, 0.08)), 0.0035), (Vector((tx, ty, h)), 0.0022)], segs=4, mat_idx=0)
+        for fk in range(7):
+            fz = h - 0.09 + fk * 0.014
+            fa = fk * 2.1 + rng.uniform(-0.3, 0.3)
+            _bm_add_ovate_leaf(bm, tx + math.cos(fa) * 0.007, ty + math.sin(fa) * 0.007, fz, lw=0.012, ll=0.020, yaw=fa, pitch=-0.65, roll=0.2, mat_idx=1)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(leaf_mat)
+    me.materials.append(flower_mat)
+    return me
+
+
+def _build_broadleaf_perennial_mesh(name: str, seed: int, leaf_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Urban shade perennial (Acanthus/Heuchera rosette of layered notched cupped leaves for under-tree beds)."""
+    rng = random.Random(seed)
+    bm = bmesh.new()
+    for i in range(22):
+        az = i * (2.0 * math.pi / 22.0) + rng.uniform(-0.25, 0.25)
+        pitch = rng.uniform(-0.72, -0.18)
+        _bm_add_palmate_plane_leaf(
+            bm,
+            math.cos(az) * rng.uniform(0.02, 0.14),
+            math.sin(az) * rng.uniform(0.02, 0.14),
+            rng.uniform(0.03, 0.15),
+            size=rng.uniform(0.13, 0.22),
+            yaw=az, pitch=pitch, roll=rng.uniform(-0.3, 0.3),
+            mat_idx=0, cup_scale=1.25,
+        )
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(leaf_mat)
+    return me
+
+
+def _build_lawn_turf_patch_mesh(name: str, seed: int, grass_mat: bpy.types.Material, straw_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Instanced 3D summer lawn turf sward mat (95 fine curved short grass blades across a ~0.92 m
+    overlapping disc) so St Paul's Churchyard lawns read with continuous blade-level relief and soft edges."""
+    rng = random.Random(seed)
+    bm = bmesh.new()
+    for i in range(95):
+        r = math.sqrt(rng.random()) * 0.46
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        px, py = math.cos(ang) * r, math.sin(ang) * r
+        az = rng.uniform(0.0, 2.0 * math.pi)
+        bh = rng.uniform(0.042, 0.095)
+        lean = rng.uniform(0.025, 0.068)
+        bw = rng.uniform(0.005, 0.010)
+        ca, sa = math.cos(az), math.sin(az)
+        rx, ry = -sa * bw, ca * bw
+        v0 = bm.verts.new((px - rx, py - ry, -0.005))
+        v1 = bm.verts.new((px + rx, py + ry, -0.005))
+        v2 = bm.verts.new((px + ca * lean, py + sa * lean, bh))
+        try:
+            f = bm.faces.new((v0, v1, v2))
+            f.material_index = 1 if i % 7 == 0 else 0
+            f.smooth = True
+        except ValueError:
+            pass
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(grass_mat)
+    me.materials.append(straw_mat)
+    return me
 
 
 def _add_planting_bed(
@@ -485,13 +820,15 @@ def _add_planting_bed(
     width: float,
     rot_z: float,
     mats: MaterialPalette,
-    grass_meshes: list[bpy.types.Mesh],
+    perennial_meshes: list[bpy.types.Mesh],
+    mulch_chip_mat: bpy.types.Material,
+    dry_leaf_mat: bpy.types.Material,
     coll: bpy.types.Collection,
     rng: random.Random,
     curb_h: float = 0.24,
 ) -> None:
-    """Build a dressed Portland/granite planting bed or rain garden with recessed soil mulch,
-    stormwater kerb notches, and dense instanced perennial grass/herb tufts."""
+    """Dressed Portland/granite rain garden with undulating mounded soil/mulch, scattered 3D bark
+    woodchips & curled fallen plane leaves, and layered multi-species perennials."""
     cr, sr = math.cos(rot_z), math.sin(rot_z)
     wall_t = 0.22
     add_box(f"{name}_KerbN", (length, wall_t, curb_h), (cx - sr * (width * 0.5 - wall_t * 0.5), cy + cr * (width * 0.5 - wall_t * 0.5), curb_h * 0.5), mats.portland_clean, rot_z=rot_z, bevel=0.015, collection=coll)
@@ -499,97 +836,194 @@ def _add_planting_bed(
     add_box(f"{name}_KerbW", (wall_t, width - wall_t * 1.8, curb_h), (cx - cr * (length * 0.5 - wall_t * 0.5), cy - sr * (length * 0.5 - wall_t * 0.5), curb_h * 0.5), mats.portland_clean, rot_z=rot_z, bevel=0.015, collection=coll)
     add_box(f"{name}_KerbE", (wall_t, width - wall_t * 1.8, curb_h), (cx + cr * (length * 0.5 - wall_t * 0.5), cy + sr * (length * 0.5 - wall_t * 0.5), curb_h * 0.5), mats.portland_clean, rot_z=rot_z, bevel=0.015, collection=coll)
 
-    soil_z = curb_h - 0.06
-    add_box(f"{name}_Soil", (length - wall_t * 1.9, width - wall_t * 1.9, soil_z), (cx, cy, soil_z * 0.5), mats.soil_mulch, rot_z=rot_z, collection=coll)
+    # Undulating mounded soil/mulch surface + 3D woodchips + fallen dry leaves inside the bed!
+    soil_z = curb_h - 0.05
+    in_l = length - wall_t * 1.85
+    in_w = width - wall_t * 1.85
+    bm_soil = bmesh.new()
+    gx, gy = 10, 5
+    grid = []
+    for ix in range(gx + 1):
+        row = []
+        u = ix / float(gx) - 0.5
+        for iy in range(gy + 1):
+            v = iy / float(gy) - 0.5
+            lx, ly = u * in_l, v * in_w
+            # Gentle mound toward center + organic soil lumpiness
+            mound = 0.045 * max(0.0, 1.0 - (2.0 * u) ** 2 - (2.0 * v) ** 2)
+            lump = rng.uniform(-0.016, 0.018)
+            wx = cx + lx * cr - ly * sr
+            wy = cy + lx * sr + ly * cr
+            row.append(bm_soil.verts.new((wx, wy, soil_z + mound + lump)))
+        grid.append(row)
+    for ix in range(gx):
+        for iy in range(gy):
+            f = bm_soil.faces.new((grid[ix][iy], grid[ix + 1][iy], grid[ix + 1][iy + 1], grid[ix][iy + 1]))
+            f.material_index = 0
+            f.smooth = True
 
-    nx = max(2, int(round((length - 0.6) / 0.72)))
-    ny = max(1, int(round((width - 0.5) / 0.68)))
+    # Scatter 3D bark woodchips & curled dry fallen plane leaves right across the mulch!
+    for _ in range(42):
+        lx = rng.uniform(-0.46 * in_l, 0.46 * in_l)
+        ly = rng.uniform(-0.46 * in_w, 0.46 * in_w)
+        wx = cx + lx * cr - ly * sr
+        wy = cy + lx * sr + ly * cr
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        ret = bmesh.ops.create_cube(bm_soil, size=1.0)
+        sx, sy, sz = rng.uniform(0.03, 0.075), rng.uniform(0.015, 0.035), rng.uniform(0.008, 0.018)
+        ca, sa = math.cos(ang), math.sin(ang)
+        for v in ret["verts"]:
+            x0, y0, z0 = v.co.x * sx, v.co.y * sy, v.co.z * sz
+            v.co = Vector((wx + x0 * ca - y0 * sa, wy + x0 * sa + y0 * ca, soil_z + 0.015 + z0))
+            for f in v.link_faces:
+                f.material_index = 1
+
+    for _ in range(28):
+        lx = rng.uniform(-0.46 * in_l, 0.46 * in_l)
+        ly = rng.uniform(-0.46 * in_w, 0.46 * in_w)
+        wx = cx + lx * cr - ly * sr
+        wy = cy + lx * sr + ly * cr
+        _bm_add_palmate_plane_leaf(
+            bm_soil, wx, wy, soil_z + 0.022,
+            size=rng.uniform(0.08, 0.14),
+            yaw=rng.uniform(0.0, 2.0 * math.pi),
+            pitch=rng.uniform(-0.18, 0.18),
+            roll=rng.uniform(-0.22, 0.22),
+            mat_idx=2, cup_scale=1.6,
+        )
+
+    bmesh.ops.recalc_face_normals(bm_soil, faces=bm_soil.faces)
+    me_soil = bpy.data.meshes.new(f"{name}_Soil")
+    bm_soil.to_mesh(me_soil)
+    bm_soil.free()
+    me_soil.materials.append(mats.soil_mulch)
+    me_soil.materials.append(mulch_chip_mat)
+    me_soil.materials.append(dry_leaf_mat)
+    o_soil = bpy.data.objects.new(f"{name}_Soil", me_soil)
+    link_obj(o_soil, coll)
+
+    # Dense layered perennial clusters around tree pit (keeping central trunk root flare visible!)
+    nx = max(3, int(round((length - 0.5) / 0.65)))
+    ny = max(2, int(round((width - 0.4) / 0.62)))
     for ix in range(nx):
         for iy in range(ny):
-            lx = -0.5 * (length - 0.75) + (length - 0.75) * (ix + 0.5) / nx + rng.uniform(-0.18, 0.18)
-            ly = -0.5 * (width - 0.65) + (width - 0.65) * (iy + 0.5) / ny + rng.uniform(-0.15, 0.15)
-            if math.hypot(lx, ly) < 0.52:
+            lx = -0.5 * (length - 0.70) + (length - 0.70) * (ix + 0.5) / nx + rng.uniform(-0.16, 0.16)
+            ly = -0.5 * (width - 0.58) + (width - 0.58) * (iy + 0.5) / ny + rng.uniform(-0.14, 0.14)
+            if math.hypot(lx, ly) < 0.78:
                 continue
             wx = cx + lx * cr - ly * sr
             wy = cy + lx * sr + ly * cr
-            gmesh = rng.choice(grass_meshes)
-            gobj = bpy.data.objects.new(f"{name}_Tuft_{ix}_{iy}", gmesh)
-            gobj.location = (wx, wy, soil_z - 0.02)
+            gmesh = rng.choice(perennial_meshes)
+            gobj = bpy.data.objects.new(f"{name}_Plant_{ix}_{iy}", gmesh)
+            gobj.location = (wx, wy, soil_z - 0.01)
             gobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
-            sc = rng.uniform(0.75, 1.28)
-            gobj.scale = (sc, sc, rng.uniform(0.75, 1.25))
+            sc = rng.uniform(0.78, 1.24)
+            gobj.scale = (sc, sc, rng.uniform(0.76, 1.22))
             link_obj(gobj, coll)
 
 
 def _add_fallen_leaves(
     spots: list[tuple[float, float]],
-    mats: MaterialPalette,
+    dry_leaf_mat: bpy.types.Material,
     coll: bpy.types.Collection,
     rng: random.Random,
 ) -> None:
-    """Scatter tiny clusters of dry fallen plane leaves in kerb corners and around tree pits."""
+    """Scatter drifted clusters of curled 3D palmate fallen dry plane leaves around kerbs and tree pits."""
     bm = bmesh.new()
     for sx, sy in spots:
-        for _ in range(16):
-            lx = sx + rng.uniform(-1.8, 1.8)
-            ly = sy + rng.uniform(-1.8, 1.8)
-            ang = rng.uniform(0.0, 2.0 * math.pi)
-            sz = rng.uniform(0.055, 0.095)
-            ca, sa = math.cos(ang), math.sin(ang)
-            pts = [
-                (lx, ly, 0.013),
-                (lx + ca * sz - sa * sz * 0.5, ly + sa * sz + ca * sz * 0.5, 0.017),
-                (lx + ca * sz * 1.4, ly + sa * sz * 1.4, 0.014),
-                (lx + ca * sz + sa * sz * 0.5, ly + sa * sz - ca * sz * 0.5, 0.017),
-            ]
-            verts = [bm.verts.new(p) for p in pts]
-            try:
-                bm.faces.new(verts)
-            except ValueError:
-                pass
+        for _ in range(24):
+            r = rng.uniform(1.1, 3.2)
+            a = rng.uniform(0.0, 2.0 * math.pi)
+            lx = sx + math.cos(a) * r
+            ly = sy + math.sin(a) * r
+            _bm_add_palmate_plane_leaf(
+                bm, lx, ly, 0.010,
+                size=rng.uniform(0.075, 0.135),
+                yaw=rng.uniform(0.0, 2.0 * math.pi),
+                pitch=rng.uniform(-0.12, 0.14),
+                roll=rng.uniform(-0.16, 0.16),
+                mat_idx=0, cup_scale=1.5,
+            )
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new("FallenPlaneLeaves")
     bm.to_mesh(mesh)
     bm.free()
-    m = bpy.data.materials.new("dry_fallen_leaves")
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (0.26, 0.19, 0.09, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.78
-    mesh.materials.append(m)
+    mesh.materials.append(dry_leaf_mat)
     obj = bpy.data.objects.new("FallenPlaneLeaves", mesh)
     link_obj(obj, coll)
 
+
+def _make_dry_leaf_mat(name: str = "dry_fallen_leaves") -> bpy.types.Material:
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    n = nt.nodes.new("ShaderNodeTexNoise")
+    n.inputs["Scale"].default_value = 6.5
+    nt.links.new(geom.outputs["Position"], n.inputs["Vector"])
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (0.14, 0.095, 0.042, 1.0)  # weathered dark brown fallen leaf
+    mix.inputs["B"].default_value = (0.32, 0.215, 0.085, 1.0)  # sun-bleached golden-tan plane leaf
+    nt.links.new(n.outputs["Fac"], mix.inputs["Factor"])
+    nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.80
+    return m
+
+
+def _make_simple_mat(name: str, rgb: tuple[float, float, float], rough: float = 0.82) -> bpy.types.Material:
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+    bsdf.inputs["Roughness"].default_value = rough
+    return m
+
+
+# ---------- Main Urban Forest Builder ----------
 
 def build_foliage(
     mats: MaterialPalette,
     walbrook_line: LineString | None = None,
     clip: str = "A",
 ) -> tuple[bpy.types.Collection, list[tuple[float, float, float]]]:
-    """Build mature centuries-old London planes & Mediterranean trees in rain gardens and planting beds.
-    Scoped to `clip` ('A', 'B', or 'C') using the same 5 rich instanced prototypes."""
+    """Build photorealistic instanced London planes & Mediterranean trees (with Hero/Mid LOD),
+    mounded mulched planting beds with 4 perennial species, fallen leaf drift, and Clip C 3D turf."""
     coll = get_collection("UrbanForest")
     clip_u = clip.upper()
     rng = random.Random(23003 if clip_u == "A" else (23011 if clip_u == "B" else 23017))
     obstacles: list[tuple[float, float, float]] = []
 
-    # 1. Rich instanced botanical prototypes (realistic leaf scale & dense mature crowns)
-    proto_plane_a = _build_london_plane_mesh("Proto_LondonPlane_A", 101, height=17.5, crown_r=6.8, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane)
-    proto_plane_b = _build_london_plane_mesh("Proto_LondonPlane_B", 202, height=19.0, crown_r=7.4, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane)
-    proto_pine = _build_stone_pine_mesh("Proto_StonePine", 303, height=10.8, crown_r=4.8, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_stone_pine)
-    proto_holm = _build_holm_oak_mesh("Proto_HolmOak", 404, height=9.0, crown_r=4.0, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_holm_oak)
-    proto_olive = _build_olive_mesh("Proto_Olive", 505, height=5.2, crown_r=2.7, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_olive)
+    # 1. Hero & Mid LOD instanced botanical tree prototypes
+    proto_plane_hero_a = _build_london_plane_mesh("Proto_LondonPlane_HeroA", 101, height=17.8, crown_r=6.9, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=True)
+    proto_plane_hero_b = _build_london_plane_mesh("Proto_LondonPlane_HeroB", 202, height=19.2, crown_r=7.5, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=True)
+    proto_plane_mid = _build_london_plane_mesh("Proto_LondonPlane_Mid", 255, height=18.2, crown_r=7.0, bark_mat=mats.bark_london_plane, leaf_mat=mats.leaf_london_plane, hero=False)
 
-    lav_mat = bpy.data.materials.new("lavender_accent")
-    lav_mat.use_nodes = True
-    lav_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.24, 0.20, 0.36, 1.0)
-    lav_mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.72
+    proto_pine = _build_stone_pine_mesh("Proto_StonePine", 303, height=10.8, crown_r=4.8, bark_mat=mats.bark_stone_pine, leaf_mat=mats.leaf_stone_pine)
+    proto_holm = _build_holm_oak_mesh("Proto_HolmOak", 404, height=9.0, crown_r=4.1, bark_mat=mats.bark_mediterranean, leaf_mat=mats.leaf_holm_oak)
+    proto_olive = _build_olive_mesh("Proto_Olive", 505, height=5.2, crown_r=2.8, bark_mat=mats.bark_olive, leaf_mat=mats.leaf_olive)
 
-    grass_meshes = [
-        _build_grass_tuft_mesh("Proto_Sedge_A", 601, radius=0.52, height=0.58, leaf_mat=mats.leaf_rain_garden),
-        _build_grass_tuft_mesh("Proto_Sedge_B", 602, radius=0.45, height=0.46, leaf_mat=mats.leaf_olive, accent_mat=lav_mat),
-        _build_grass_tuft_mesh("Proto_Sedge_C", 603, radius=0.58, height=0.68, leaf_mat=mats.leaf_rain_garden),
+    # Perennial & mulch materials
+    dry_leaf_mat = _make_dry_leaf_mat("dry_fallen_leaves")
+    mulch_chip_mat = _make_simple_mat("bark_woodchips", (0.095, 0.068, 0.044), rough=0.90)
+    straw_mat = _make_simple_mat("dry_grass_straw", (0.24, 0.21, 0.095), rough=0.84)
+    lav_mat = _make_simple_mat("lavender_bloom", (0.20, 0.16, 0.34), rough=0.76)
+
+    perennial_meshes = [
+        _build_feathery_grass_mesh("Proto_Sedge_A", 601, radius=0.50, height=0.52, leaf_mat=mats.leaf_rain_garden, straw_mat=straw_mat),
+        _build_lavender_bush_mesh("Proto_Lavender", 602, leaf_mat=mats.leaf_olive, flower_mat=lav_mat),
+        _build_broadleaf_perennial_mesh("Proto_Acanthus", 603, leaf_mat=mats.leaf_london_plane),
+        _build_feathery_grass_mesh("Proto_Sedge_B", 604, radius=0.44, height=0.42, leaf_mat=mats.leaf_olive, straw_mat=straw_mat),
     ]
+
+    # Reference clip camera anchor for Hero vs Mid LOD selection on London planes
+    focus_xy = (0.0, 10.0) if clip_u == "A" else ((-310.0, 76.0) if clip_u == "B" else (-580.0, 106.0))
+
+    def _plane_lod(tx: float, ty: float, variant: int) -> bpy.types.Mesh:
+        if math.hypot(tx - focus_xy[0], ty - focus_xy[1]) < 68.0:
+            return proto_plane_hero_a if variant == 0 else proto_plane_hero_b
+        return proto_plane_mid
 
     if clip_u == "A":
         beds = [
@@ -607,12 +1041,12 @@ def build_foliage(
             ("RainGarden_Poultry_FarN", -104.5, 24.6, 4.4, 1.7, -15.0, 0.22),
         ]
         trees = [
-            ("Tree_LondonPlane_Threadneedle_W", proto_plane_a, 24.2, 25.2, 0.96, 15.0),
-            ("Tree_LondonPlane_Threadneedle_E", proto_plane_b, 48.4, 36.0, 1.02, 112.0),
-            ("Tree_LondonPlane_PrincesNorth", proto_plane_a, -10.5, 28.5, 1.00, 210.0),
-            ("Tree_LondonPlane_QueenVic", proto_plane_b, -66.8, -0.4, 0.95, 48.0),
-            ("Tree_LondonPlane_LombardS", proto_plane_a, 14.5, -24.5, 0.98, 165.0),
-            ("Tree_LondonPlane_CornhillFar", proto_plane_b, 69.5, -4.2, 0.94, 290.0),
+            ("Tree_LondonPlane_Threadneedle_W", _plane_lod(24.2, 25.2, 0), 24.2, 25.2, 0.96, 15.0),
+            ("Tree_LondonPlane_Threadneedle_E", _plane_lod(48.4, 36.0, 1), 48.4, 36.0, 1.02, 112.0),
+            ("Tree_LondonPlane_PrincesNorth", _plane_lod(-10.5, 28.5, 0), -10.5, 28.5, 1.00, 210.0),
+            ("Tree_LondonPlane_QueenVic", _plane_lod(-66.8, -0.4, 1), -66.8, -0.4, 0.95, 48.0),
+            ("Tree_LondonPlane_LombardS", _plane_lod(14.5, -24.5, 0), 14.5, -24.5, 0.98, 165.0),
+            ("Tree_LondonPlane_CornhillFar", _plane_lod(69.5, -4.2, 1), 69.5, -4.2, 0.94, 290.0),
             ("Tree_StonePine_CornhillCorner", proto_pine, 23.2, -2.5, 1.00, 25.0),
             ("Tree_StonePine_WalbrookSE", proto_pine, 4.5, -14.8, 0.94, 140.0),
             ("Tree_StonePine_PoultryMouth", proto_pine, -54.2, 12.7, 0.90, 68.0),
@@ -626,7 +1060,6 @@ def build_foliage(
             ("Tree_Olive_No1PoultryCorner", proto_olive, -72.0, 1.8, 0.94, 240.0),
         ]
     elif clip_u == "B":
-        # Cheapside & Bow Churchyard urban forest (leaves clear sky window in front of St Mary-le-Bow tower!)
         beds = [
             ("RainGarden_Cheap_E_N", -268.0, 68.0, 4.8, 1.9, -15.0, 0.22),
             ("RainGarden_Cheap_E_S", -268.0, 56.8, 4.8, 1.9, -15.0, 0.22),
@@ -642,20 +1075,16 @@ def build_foliage(
             ("RainGarden_Cheap_FarS", -436.0, 102.2, 4.8, 1.9, -15.0, 0.22),
         ]
         trees = [
-            # Grand centuries-old London planes (placed cleanly outside shade-sail spans so canopies never pierce sails!)
-            ("Tree_LondonPlane_BowChyd", proto_plane_a, -335.0, 67.2, 0.96, 35.0),
-            ("Tree_LondonPlane_CheapW_S2", proto_plane_b, -409.5, 93.8, 0.95, 145.0),
-            ("Tree_LondonPlane_CheapW_N2", proto_plane_a, -405.0, 106.0, 0.95, 220.0),
-            ("Tree_LondonPlane_CheapFar_S", proto_plane_b, -436.0, 102.2, 0.96, 80.0),
-            ("Tree_LondonPlane_CheapE_S", proto_plane_a, -268.0, 56.8, 0.92, 18.0),
-            # Mediterranean Stone Pines (cleanly east/west of shade sails)
+            ("Tree_LondonPlane_BowChyd", _plane_lod(-335.0, 67.2, 0), -335.0, 67.2, 0.96, 35.0),
+            ("Tree_LondonPlane_CheapW_S2", _plane_lod(-409.5, 93.8, 1), -409.5, 93.8, 0.95, 145.0),
+            ("Tree_LondonPlane_CheapW_N2", _plane_lod(-405.0, 106.0, 0), -405.0, 106.0, 0.95, 220.0),
+            ("Tree_LondonPlane_CheapFar_S", _plane_lod(-436.0, 102.2, 1), -436.0, 102.2, 0.96, 80.0),
+            ("Tree_LondonPlane_CheapE_S", _plane_lod(-268.0, 56.8, 0), -268.0, 56.8, 0.92, 18.0),
             ("Tree_StonePine_BowChydS", proto_pine, -338.5, 55.0, 0.95, 110.0),
             ("Tree_StonePine_CheapW_N1", proto_pine, -340.5, 89.2, 0.88, 260.0),
             ("Tree_StonePine_CheapFar_N", proto_pine, -428.0, 112.0, 0.94, 42.0),
-            # Mature Holm Oaks
             ("Tree_HolmOak_CheapE_N", proto_holm, -268.0, 68.0, 0.88, 70.0),
             ("Tree_HolmOak_CheapMidN2", proto_holm, -324.0, 86.2, 0.82, 305.0),
-            # Gnarled Mediterranean Olives (low ~5m stature fits cleanly UNDER the 8m shade sails & keeps steeple clear!)
             ("Tree_Olive_CheapMidN1", proto_olive, -294.0, 77.2, 0.92, 24.0),
             ("Tree_Olive_BowDoorE", proto_olive, -306.5, 65.5, 0.88, 138.0),
             ("Tree_Olive_BowDoorW", proto_olive, -327.0, 70.8, 0.90, 245.0),
@@ -663,9 +1092,6 @@ def build_foliage(
             ("Tree_Olive_CheapUnderSailN", proto_olive, -378.0, 98.2, 0.92, 195.0),
         ]
     elif clip_u == "C":
-        # West Cheapside, New Change & real OSM St Paul's Churchyard urban forest!
-        # Grounded on real OSM churchyard tree coordinates so mature London planes arch over the
-        # NE gate and north/east lawns, framing the cathedral approach while keeping the Dome & Drum clear.
         beds = [
             ("RainGarden_WCheap_N2", -504.0, 136.0, 4.8, 1.9, -15.0, 0.22),
             ("RainGarden_ONC_GardenW", -526.0, 114.5, 5.0, 2.2, -38.0, 0.22),
@@ -681,25 +1107,21 @@ def build_foliage(
             ("RainGarden_Chyd_MidLawn", -586.5, 92.0, 4.4, 1.9, -12.0, 0.18),
         ]
         trees = [
-            # Grand centuries-old London planes framing the NE Churchyard Gate & both flanks of the garden walk!
-            ("Tree_LondonPlane_GateLeft", proto_plane_a, -561.2, 107.0, 0.94, 28.0),
-            ("Tree_LondonPlane_EastLawn", proto_plane_b, -555.8, 96.5, 0.96, 145.0),
-            ("Tree_LondonPlane_GateRight", proto_plane_a, -568.8, 121.8, 0.96, 210.0),
-            ("Tree_LondonPlane_NorthLawn1", proto_plane_b, -576.2, 113.6, 0.92, 65.0),
-            ("Tree_LondonPlane_NorthLawn2", proto_plane_a, -592.8, 112.6, 0.94, 185.0),
-            ("Tree_LondonPlane_NorthLawn3", proto_plane_b, -617.5, 109.8, 0.96, 305.0),
-            ("Tree_LondonPlane_NorthFar", proto_plane_a, -632.0, 107.5, 0.96, 40.0),
-            ("Tree_LondonPlane_ApseEast", proto_plane_b, -571.5, 76.8, 0.92, 260.0),
-            ("Tree_LondonPlane_StPaulsStn", proto_plane_a, -534.0, 143.5, 0.96, 12.0),
-            # Mediterranean Stone Pines (framing New Change & outer churchyard corners)
+            ("Tree_LondonPlane_GateLeft", _plane_lod(-561.2, 107.0, 0), -561.2, 107.0, 0.94, 28.0),
+            ("Tree_LondonPlane_EastLawn", _plane_lod(-555.8, 96.5, 1), -555.8, 96.5, 0.96, 145.0),
+            ("Tree_LondonPlane_GateRight", _plane_lod(-568.8, 121.8, 0), -568.8, 121.8, 0.96, 210.0),
+            ("Tree_LondonPlane_NorthLawn1", _plane_lod(-576.2, 113.6, 1), -576.2, 113.6, 0.92, 65.0),
+            ("Tree_LondonPlane_NorthLawn2", _plane_lod(-592.8, 112.6, 0), -592.8, 112.6, 0.94, 185.0),
+            ("Tree_LondonPlane_NorthLawn3", _plane_lod(-617.5, 109.8, 1), -617.5, 109.8, 0.96, 305.0),
+            ("Tree_LondonPlane_NorthFar", _plane_lod(-632.0, 107.5, 0), -632.0, 107.5, 0.96, 40.0),
+            ("Tree_LondonPlane_ApseEast", _plane_lod(-571.5, 76.8, 1), -571.5, 76.8, 0.92, 260.0),
+            ("Tree_LondonPlane_StPaulsStn", _plane_lod(-534.0, 143.5, 0), -534.0, 143.5, 0.96, 12.0),
             ("Tree_StonePine_NewChgE", proto_pine, -538.4, 101.4, 0.92, 165.0),
             ("Tree_StonePine_ChydWest", proto_pine, -644.0, 105.5, 0.95, 88.0),
             ("Tree_StonePine_PaterN", proto_pine, -584.0, 125.0, 0.90, 215.0),
-            # Mature Holm Oaks (mid-height canopy framing lawn edges without hiding St Paul's Drum!)
             ("Tree_HolmOak_ChydLawnW", proto_holm, -634.0, 94.0, 0.88, 240.0),
             ("Tree_HolmOak_ChydApseS", proto_holm, -570.5, 60.5, 0.92, 310.0),
             ("Tree_HolmOak_WCheapN", proto_holm, -524.0, 140.5, 0.88, 115.0),
-            # Gnarled Mediterranean Olives (low ~5m sculptural trees right inside the churchyard lawns — zero Dome occlusion!)
             ("Tree_Olive_ONCGarden", proto_olive, -526.0, 114.5, 0.96, 35.0),
             ("Tree_Olive_MidLawn", proto_olive, -586.5, 92.2, 0.94, 150.0),
             ("Tree_Olive_CrossLawn", proto_olive, -614.5, 86.5, 0.92, 260.0),
@@ -708,7 +1130,10 @@ def build_foliage(
         raise ValueError(f"Unknown clip '{clip}'")
 
     for bname, cx, cy, length, width, rot_deg, curb_h in beds:
-        _add_planting_bed(bname, cx, cy, length, width, math.radians(rot_deg), mats, grass_meshes, coll, rng, curb_h=curb_h)
+        _add_planting_bed(
+            bname, cx, cy, length, width, math.radians(rot_deg), mats,
+            perennial_meshes, mulch_chip_mat, dry_leaf_mat, coll, rng, curb_h=curb_h,
+        )
         obstacles.append((cx, cy, max(length, width) * 0.55 + 0.4))
 
     fallen_spots: list[tuple[float, float]] = []
@@ -721,35 +1146,64 @@ def build_foliage(
         obstacles.append((tx, ty, 1.45))
         fallen_spots.append((tx, ty))
 
-    _add_fallen_leaves(fallen_spots[:8], mats, coll, rng)
+    _add_fallen_leaves(fallen_spots[:10], dry_leaf_mat, coll, rng)
 
-    # Clip C: scatter instanced perennial lavender & ornamental grass tufts along the real St Paul's Churchyard flower borders!
+    # Clip C: lush layered perennial flower borders + instanced 3D summer turf patches across churchyard lawns!
     if clip_u == "C":
         border_runs = (
-            # North border of middle lawn (1216264603) directly bordering our Clip C garden walk
-            ((-575.5, 102.6), (-599.5, 100.8), 26),
-            # East/north border of east lawn (1216264602) right inside the NE Gate
-            ((-563.8, 108.5), (-571.8, 101.2), 14),
-            ((-568.5, 98.5), (-576.0, 86.5), 14),
-            # South border of north lawn (1216264605) along north edge of our walk
-            ((-571.8, 109.2), (-604.0, 108.2), 28),
-            # West edge of middle lawn facing St Paul's Cross
-            ((-600.2, 100.0), (-595.0, 88.0), 12),
+            ((-575.5, 102.4), (-599.5, 100.6), 34),
+            ((-563.8, 108.5), (-571.8, 101.2), 18),
+            ((-568.5, 98.5), (-576.0, 86.5), 18),
+            ((-571.8, 109.2), (-604.0, 108.2), 34),
+            ((-600.2, 100.0), (-595.0, 88.0), 16),
         )
         t_idx = 0
         for (x0, y0), (x1, y1), count in border_runs:
             for k in range(count):
                 u = (k + 0.5) / count
-                wx = x0 + (x1 - x0) * u + rng.uniform(-0.32, 0.32)
-                wy = y0 + (y1 - y0) * u + rng.uniform(-0.32, 0.32)
-                gmesh = grass_meshes[1] if (k % 2 == 0) else rng.choice(grass_meshes)
-                gobj = bpy.data.objects.new(f"ChurchyardBorderTuft_{t_idx}", gmesh)
-                gobj.location = (wx, wy, 0.14)
+                wx = x0 + (x1 - x0) * u + rng.uniform(-0.34, 0.34)
+                wy = y0 + (y1 - y0) * u + rng.uniform(-0.34, 0.34)
+                gmesh = perennial_meshes[1] if (k % 3 == 0) else rng.choice(perennial_meshes)
+                gobj = bpy.data.objects.new(f"ChurchyardBorderPlant_{t_idx}", gmesh)
+                gobj.location = (wx, wy, 0.13)
                 gobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
-                sc = rng.uniform(0.85, 1.32)
+                sc = rng.uniform(0.75, 1.25)
                 gobj.scale = (sc, sc, rng.uniform(0.75, 1.18))
                 link_obj(gobj, coll)
                 t_idx += 1
 
-    print(f"Built {len(trees)} mature instanced 2300 trees and {len(beds)} rain gardens / planting beds (clip {clip_u})", flush=True)
+        # Instanced 3D grass-blade turf patches across the visible St Paul's Churchyard lawns & kerb rims!
+        turf_a = _build_lawn_turf_patch_mesh("Proto_TurfPatch_A", 701, mats.leaf_rain_garden, straw_mat)
+        turf_b = _build_lawn_turf_patch_mesh("Proto_TurfPatch_B", 702, mats.leaf_london_plane, straw_mat)
+        lawn_zones = (
+            # Middle NE lawn directly visible in churchyard_gardens & st_pauls_close_approach
+            (-599.0, -576.0, 88.5, 101.8, 520),
+            # East lawn right inside the NE Gate
+            (-572.0, -560.5, 90.0, 103.0, 220),
+            # Lawn around St Paul's Cross
+            (-614.0, -601.5, 85.0, 96.0, 180),
+            # North lawn border under London planes
+            (-605.0, -572.0, 108.5, 114.5, 240),
+        )
+        # Keep picnic blanket footprints clear of tall grass blades
+        blankets = ((-589.5, 95.8), (-566.5, 95.0), (-608.5, 89.5), (-583.5, 112.2))
+        ti = 0
+        for x0, x1, y0, y1, count in lawn_zones:
+            for _ in range(count):
+                gx = rng.uniform(x0, x1)
+                gy = rng.uniform(y0, y1)
+                if any(math.hypot(gx - bx, gy - by) < 1.15 for bx, by in blankets):
+                    continue
+                # Create natural worn bare patches by skipping small organic pockets
+                if math.sin(gx * 0.45) * math.cos(gy * 0.45) > 0.72:
+                    continue
+                tobj = bpy.data.objects.new(f"LawnTurf_{ti}", turf_a if ti % 2 == 0 else turf_b)
+                tobj.location = (gx, gy, 0.115)
+                tobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
+                sc = rng.uniform(0.85, 1.45)
+                tobj.scale = (sc, sc, rng.uniform(0.75, 1.35))
+                link_obj(tobj, coll)
+                ti += 1
+
+    print(f"Built {len(trees)} mature instanced 2300 trees (Hero/Mid LOD) and {len(beds)} mulched planting beds (clip {clip_u})", flush=True)
     return coll, obstacles
