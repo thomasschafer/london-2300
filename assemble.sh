@@ -1,26 +1,32 @@
 #!/bin/zsh
 # Join the rendered clips into the final video: hard jump cuts between clips, as when the wearer stops and restarts
-# recording. Runs the whole-sequence head-cam finishing pass (motion-aware temporal NR, rare capture glitches,
-# and a 12 Mbps GOP-30 device codec pass), then writes a 720p copy for phones.
+# recording. One whole-sequence pass (london2300/video_post.py) runs the temporal NR and encodes once, as the
+# device's hardware encoder would: H.264 CBR 16 Mbps, GOP 30, no B-frames, BT.709. The 720p phone copy is encoded
+# from the same frames in the same pass.
 #   ./assemble.sh [out-name]          (default: london-2300)
 # Expects full frame sequences in frames/clipA, frames/clipB and frames/clipC (from runpod_render.py).
+#
+# Soundtrack: if audio/<out-name>.wav exists (footsteps, the city, the air traffic; a later round), it is muxed into
+# both files as AAC 48 kHz stereo in the same pass. Without it the files have no audio track.
 set -euo pipefail
 cd "${0:A:h}"
 name=${1:-london-2300}
 mkdir -p renders/final
 
-# Whole-sequence temporal NR + rare capture glitches + device codec pass (12 Mbps, GOP 30)
+audio_args=()
+if [[ -f audio/$name.wav ]]; then
+  audio_args=(--audio "audio/$name.wav")
+else
+  echo "No soundtrack at audio/$name.wav: writing video without audio" >&2
+fi
+
 .venv/bin/python -m london2300.video_post \
   --clips A:frames/clipA B:frames/clipB C:frames/clipC \
   --out "renders/final/$name.mp4" \
-  --bitrate 12.0 \
+  --phone-out "renders/final/$name-720p.mp4" \
+  --bitrate 16.0 \
   --gop 30 \
-  --codec h264 \
-  --temporal-nr 0.28
-
-# Phone-friendly 720p copy derived from the finished master
-ffmpeg -v error -y -i "renders/final/$name.mp4" -vf scale=-2:720 \
-  -c:v libx264 -preset medium -b:v 6.0M -maxrate 7.8M -bufsize 9.0M -g 30 -keyint_min 30 \
-  -pix_fmt yuv420p -movflags +faststart "renders/final/$name-720p.mp4"
+  --temporal-nr 0.28 \
+  "${audio_args[@]}"
 
 ls -la renders/final/$name*.mp4

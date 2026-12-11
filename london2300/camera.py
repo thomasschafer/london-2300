@@ -1,25 +1,34 @@
-"""First-person head-mounted camera (smart glasses / head-cam) with saccadic turns, crisp fixations,
-irregular broadband gait with 10-15 Hz heel-strike ringing, low-frequency-only EIS, and 15 mm equivalent lens.
+"""First-person head-mounted camera: a walking head, measured against human data, seen through gyro EIS.
 
-Design notes:
-- Renders at 13.2 mm (36 mm full-frame sensor -> 107.5 deg raw horizontal FOV) so after the ~10% EIS crop
-  margin and wide-angle barrel/rectilinear lens warp in postprocess.py, the final image has ~99 deg
-  horizontal FOV (~15.3 mm full-frame equivalent) with ample headroom for 17 ms rolling-shutter readout.
-- Trajectory is synthesized at 240 Hz (4.17 ms step) so fast saccadic turns (150-300 deg/s), damped
-  10-15 Hz heel-strike ringing, and per-row rolling-shutter angular deltas are resolved accurately and
-  deterministically for distributed GPU rendering.
+The trajectory is built in two layers, as a real device produces it:
+
+1. The head. Gaze shifts follow the head's main sequence (duration ~0.30 + 0.005 * amplitude s, bell-shaped
+   velocity peaking at 60-175 deg/s, a slow tail and occasional small corrective follow-ups), spaced seconds
+   apart. Between them the head is never still: 1/f wander (0.05-0.6 Hz), yaw and roll at stride frequency,
+   a pitch counter-rotation at step frequency, and only small high-frequency rotation. The gait is regular
+   (2-3% step-time variability) with irregularity coming from explicit events (sidesteps, step-downs, slowing).
+   Heel strikes jolt mostly in translation (a ~7 mm thump), barely in rotation.
+2. Gyro EIS. The delivered rotation is the head rotation through a near-critically-damped ~1 Hz low-pass with
+   5 frames of look-ahead, the correction clamped to the crop margin and dragged along when it runs out. It
+   applies to all rotational frequencies and never to translation. Motion blur within an exposure and the
+   residual ~15% rolling shutter come from the raw head motion, which EIS can't undo.
+
+The lens renders at 13.2 mm (107.5 deg raw horizontal FOV); postprocess.py crops the EIS margin and adds barrel
+distortion for a ~99 deg delivered FOV (~15.3 mm full-frame equivalent). Everything is synthesised at 240 Hz from
+fixed seeds, so every render worker rebuilds the identical trajectory.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
 
 import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Vector
+from mathutils import Matrix, Vector
 from scipy.interpolate import CubicSpline
-from scipy.ndimage import gaussian_filter1d
+from scipy.special import betainc
 
 from .config import CLIP_DURATION, CLIP_DURATIONS, FPS
 
@@ -34,27 +43,47 @@ TEMPLE_RIGHT_M = 0.075
 TEMPLE_FWD_M = 0.055
 NECK_PIVOT_DROP_M = 0.085
 
-# Key timestamps per clip (aligned to crisp fixation holds after saccades)
+TRAJECTORY_HZ = 240.0
+
+# Gyro EIS: near-critically-damped 2nd-order low-pass on head rotation, with look-ahead (frames of latency the
+# device buffers before output), and a correction limit set by the crop margin (yaw, pitch, roll in degrees).
+EIS_CUTOFF_HZ = 1.0
+EIS_ZETA = 0.95
+EIS_LOOKAHEAD_FRAMES = 5
+EIS_MARGIN_DEG = (5.0, 4.0, 3.5)
+# Fraction of the rolling-shutter skew left after EIS's per-row correction (~2.6 ms equivalent of 17.5 ms readout)
+EIS_RS_RESIDUAL = 0.15
+
+# Head main sequence: bell-shaped velocity (Beta(2, 3) profile, peak at a third of the movement), a slow tail
+# carrying TAIL_FRAC of the amplitude, and a peak-velocity cap that lengthens big head-and-body turns.
+_PROFILE_A, _PROFILE_B = 2.0, 3.0
+_PROFILE_PEAK = 1.7778  # max of the Beta(2, 3) density: peak velocity = _PROFILE_PEAK * amplitude / duration
+TAIL_FRAC = 0.07
+TAIL_EXTRA_SEC = 0.55
+PEAK_SPEED_CAP_DEG_S = 160.0
+CORRECTIVE_PROB = 0.30
+
+# Key timestamps per clip (inside the holds of the key looks)
 KEY_MOMENTS_BY_CLIP: dict[str, dict[str, float]] = {
     "A": {
         "bank_of_england": 1.2,
-        "royal_exchange": 5.5,
-        "eastern_skyline_lookup": 7.9,
-        "mansion_house": 12.8,
+        "royal_exchange": 4.0,
+        "eastern_skyline_lookup": 6.2,
+        "mansion_house": 13.0,
         "poultry": 27.0,
     },
     "B": {
-        "cheapside_approach": 1.2,
-        "st_mary_le_bow_steeple": 8.4,
-        "st_mary_le_bow_pass": 13.8,
-        "cheapside_skyline_lookup": 19.3,
+        "cheapside_approach": 0.6,
+        "st_mary_le_bow_steeple": 6.8,
+        "st_mary_le_bow_pass": 12.0,
+        "cheapside_mid": 17.5,
         "cheapside_west": 24.0,
     },
     "C": {
         "churchyard_gate": 1.0,
-        "vertical_city_lookup": 7.8,
-        "churchyard_gardens": 15.6,
-        "st_pauls_close_approach": 21.2,
+        "vertical_city_lookup": 8.2,
+        "churchyard_gardens": 14.5,
+        "st_pauls_close_approach": 22.4,
         "st_pauls_climax": 27.2,
     },
 }
@@ -85,20 +114,32 @@ EXTRA_VIEWS_BY_CLIP: dict[str, dict[str, tuple[float, float, float, float, float
 EXTRA_VIEWS = EXTRA_VIEWS_BY_CLIP["A"]
 
 
+@dataclass(frozen=True)
+class Gaze:
+    """A gaze target: the head starts moving towards (yaw, pitch, roll) at time t (seconds).
+    Yaw is a compass heading in degrees (0 = north, clockwise), pitch is + up, roll is + tilt right."""
+    t: float
+    yaw: float
+    pitch: float
+    roll: float = 0.0
+
+
 def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     t = np.clip((x - edge0) / max(edge1 - edge0, 1e-6), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
-def _saccade_profile(u: np.ndarray, overshoot: float = 0.065) -> np.ndarray:
-    """Human head-saccade curve 0->1: brisk acceleration, peak velocity ~1.95x mean rate,
-    subtle realistic overshoot around u ~ 0.78 and crisp settle onto fixation."""
-    u = np.clip(u, 0.0, 1.0)
-    # Slightly asymmetric fast-attack human head turn
-    uw = np.power(u, 0.86)
-    base = 10.0 * uw**3 - 15.0 * uw**4 + 6.0 * uw**5
-    bump = overshoot * np.sin(np.pi * u) * np.exp(-3.4 * (1.0 - u)) * (u**2) * (1.0 - u) * 18.0
-    return base + bump
+def _bell(u: np.ndarray) -> np.ndarray:
+    """Head-movement position profile 0 -> 1 with a bell-shaped, slightly late-skewed velocity."""
+    return betainc(_PROFILE_A, _PROFILE_B, np.clip(u, 0.0, 1.0))
+
+
+def head_movement_duration(amp_deg: float) -> float:
+    """Head main sequence duration for a gaze shift of `amp_deg`, lengthened so the peak stays under the cap
+    (big shifts become combined head-and-body turns)."""
+    main_seq = 0.30 + 0.005 * amp_deg
+    for_cap = _PROFILE_PEAK * (1.0 - TAIL_FRAC) * amp_deg / PEAK_SPEED_CAP_DEG_S
+    return max(main_seq, for_cap)
 
 
 def _unwrap_angle_deg(prev_deg: float, target_deg: float) -> float:
@@ -110,63 +151,59 @@ def _unwrap_angle_deg(prev_deg: float, target_deg: float) -> float:
     return ang
 
 
-def _build_saccade_gaze(
+def _build_head_gaze(
     t: np.ndarray,
-    fixations: list[tuple[float, float, float, float, float]],
-    seed: int = 0,
+    gazes: list[Gaze],
+    rng: np.random.Generator,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Build piecewise-constant fixation gaze with fast saccadic turns (150-300 deg/s over 0.22-0.50 s).
+    """Voluntary head orientation (yaw, pitch, roll in degrees) from a gaze schedule on the head main sequence."""
+    if len(gazes) < 1:
+        raise ValueError("Gaze schedule needs at least one entry")
+    for a, b in zip(gazes, gazes[1:]):
+        if b.t <= a.t:
+            raise ValueError(f"Gaze schedule out of order at t={b.t}")
+    g0 = gazes[0]
+    yaw = np.full_like(t, g0.yaw, dtype=np.float64)
+    pitch = np.full_like(t, g0.pitch, dtype=np.float64)
+    roll = np.full_like(t, g0.roll, dtype=np.float64)
 
-    Each item in `fixations` is:
-      (t_turn_start, turn_dur, yaw_deg, pitch_deg, roll_bias_deg)
-    The first item's yaw/pitch/roll holds from t = 0 until the second item's `t_turn_start`.
-    Between turns, the gaze locks onto the fixation target with near-zero deterministic drift.
-    Also injects subtle transient head bank (roll) during fast yaw turns.
-    """
-    rng = np.random.default_rng(seed + 77)
-    y0 = float(fixations[0][2])
-    p0 = float(fixations[0][3])
-    r0 = float(fixations[0][4])
+    cur_y, cur_p, cur_r = g0.yaw, g0.pitch, g0.roll
+    for g in gazes[1:]:
+        tgt_y = _unwrap_angle_deg(cur_y, g.yaw)
+        dy, dp, dr = tgt_y - cur_y, g.pitch - cur_p, g.roll - cur_r
+        amp = math.hypot(dy * math.cos(math.radians(0.5 * (cur_p + g.pitch))), dp)
 
-    yaw = np.full_like(t, y0, dtype=np.float64)
-    pitch = np.full_like(t, p0, dtype=np.float64)
-    roll = np.full_like(t, r0, dtype=np.float64)
+        # Head movements usually undershoot slightly; ~30% of the time a small follow-up finishes the shift.
+        corrective = amp > 8.0 and rng.random() < CORRECTIVE_PROB
+        frac_c = float(rng.uniform(0.06, 0.12)) if corrective else 0.0
+        dur = head_movement_duration(amp * (1.0 - frac_c))
 
-    cur_y, cur_p, cur_r = y0, p0, r0
-    for idx in range(1, len(fixations)):
-        t_start, dur, tgt_y_raw, tgt_p, tgt_r = fixations[idx]
-        tgt_y = _unwrap_angle_deg(cur_y, tgt_y_raw)
-        dy = tgt_y - cur_y
-        dp = tgt_p - cur_p
-        dr = tgt_r - cur_r
+        u = (t - g.t) / dur
+        main = (1.0 - TAIL_FRAC) * _bell(u) + TAIL_FRAC * _bell((t - g.t) / (dur + TAIL_EXTRA_SEC))
+        yaw += (1.0 - frac_c) * dy * main
+        pitch += (1.0 - frac_c) * dp * main
+        roll += dr * main
+        # A slight bank into large yaw turns
+        if abs(dy) > 15.0:
+            bank = np.where((u > 0.0) & (u < 1.0), np.sin(np.pi * np.clip(u, 0.0, 1.0)), 0.0)
+            roll += 0.6 * float(np.clip(dy / 45.0, -1.0, 1.0)) * bank
 
-        # Enforce realistic human head-saccade peak angular velocity (~150-290 deg/s over 0.24-0.54 s)
-        ang_mag = math.hypot(dy, dp)
-        min_dur_for_rate = ang_mag / 138.0  # peak rate ~ 1.98 * mean -> caps peak <= ~275 deg/s
-        dur_eff = max(0.22, float(dur), min_dur_for_rate)
-        t_end = t_start + dur_eff
-
-        os_y = rng.uniform(0.045, 0.075) if abs(dy) > 10.0 else 0.0
-        os_p = rng.uniform(0.035, 0.060) if abs(dp) > 8.0 else 0.0
-
-        m_turn = (t >= t_start) & (t < t_end)
-        if np.any(m_turn):
-            u = (t[m_turn] - t_start) / dur_eff
-            wy = _saccade_profile(u, overshoot=os_y)
-            wp = _saccade_profile(u, overshoot=os_p)
-            wr = _saccade_profile(u, overshoot=0.02)
-            yaw[m_turn] = cur_y + dy * wy
-            pitch[m_turn] = cur_p + dp * wp
-            # Humans subtly bank their head into fast yaw turns (~1.5-3.0 deg)
-            turn_bank = np.clip(dy / 45.0, -1.0, 1.0) * 2.1 * np.sin(np.pi * u) if ang_mag > 18.0 else 0.0
-            roll[m_turn] = cur_r + dr * wr + turn_bank
-
-        m_after = t >= t_end
-        yaw[m_after] = tgt_y
-        pitch[m_after] = tgt_p
-        roll[m_after] = tgt_r
-
-        cur_y, cur_p, cur_r = tgt_y, tgt_p, tgt_r
+        if corrective:
+            # The follow-up mostly continues the shift, deviating a little in direction
+            dev = math.radians(float(rng.uniform(-25.0, 25.0)))
+            cy_, cp_ = frac_c * dy, frac_c * dp
+            cy2 = cy_ * math.cos(dev) - cp_ * math.sin(dev)
+            cp2 = cy_ * math.sin(dev) + cp_ * math.cos(dev)
+            t_c = g.t + dur + float(rng.uniform(0.08, 0.25))
+            d_c = head_movement_duration(math.hypot(cy2, cp2))
+            prof = _bell((t - t_c) / d_c)
+            yaw += cy2 * prof
+            pitch += cp2 * prof
+            tgt_y = cur_y + (1.0 - frac_c) * dy + cy2
+            g_pitch = cur_p + (1.0 - frac_c) * dp + cp2
+        else:
+            g_pitch = g.pitch
+        cur_y, cur_p, cur_r = tgt_y, g_pitch, g.roll
 
     return yaw, pitch, roll
 
@@ -184,7 +221,6 @@ def _bandlimited_pink_noise(
     white = rng.standard_normal(n)
     spec = np.fft.rfft(white)
     freqs = np.fft.rfftfreq(n, d=1.0 / hz)
-    # Smooth bandpass with 1/f^alpha spectral tilt
     lo_env = np.clip((freqs - f_lo * 0.5) / max(f_lo * 0.5, 1e-4), 0.0, 1.0)
     hi_env = np.clip((f_hi * 1.15 - freqs) / max(f_hi * 0.25, 1e-4), 0.0, 1.0)
     mask = lo_env * hi_env
@@ -194,6 +230,61 @@ def _bandlimited_pink_noise(
     if cur_rms > 1e-9:
         sig *= rms / cur_rms
     return sig
+
+
+def _per_step_smooth(values: np.ndarray, phi: np.ndarray) -> np.ndarray:
+    """Interpolate per-step values smoothly across the continuous step phase."""
+    k = np.arange(len(values), dtype=np.float64)
+    return np.interp(phi, k, values)
+
+
+def _soft_limit(c: np.ndarray, knee: np.ndarray, limit: np.ndarray) -> np.ndarray:
+    """Identity up to `knee`, then compress smoothly so |output| never exceeds `limit`."""
+    a = np.abs(c)
+    over = a > knee
+    out = c.copy()
+    span = limit - knee
+    out[over] = np.sign(c[over]) * (knee[over] + span[over] * np.tanh((a[over] - knee[over]) / span[over]))
+    return out
+
+
+def gyro_eis(head_deg: np.ndarray, hz: float) -> np.ndarray:
+    """Stabilised output rotation (N, 3: yaw, pitch, roll degrees) from raw head rotation.
+
+    A near-critically-damped 2nd-order low-pass (cut-off EIS_CUTOFF_HZ) follows the head rotation
+    EIS_LOOKAHEAD_FRAMES ahead, cancelling most of its group delay. The correction (output minus head) is the
+    rotation the crop window applies; it is soft-limited to the margin, and when the filter falls further behind
+    than the margin allows its state is dragged along with the head. Like real pan detection, the cut-off rises
+    as the correction grows, so deliberate turns are followed closely while small jitter is still removed.
+    """
+    n = head_deg.shape[0]
+    dt = 1.0 / hz
+    # -3 dB point of a critically damped 2nd-order low-pass is 0.6436 * wn
+    wn = 2.0 * math.pi * EIS_CUTOFF_HZ / 0.6436
+    look = int(round(EIS_LOOKAHEAD_FRAMES / float(FPS) * hz))
+    tgt = np.concatenate([head_deg[look:], np.repeat(head_deg[-1:], look, axis=0)], axis=0)
+    head_vel = np.gradient(head_deg, dt, axis=0)
+
+    margin = np.array(EIS_MARGIN_DEG, dtype=np.float64)
+    state_limit = 1.3 * margin
+    knee = 0.6 * margin
+
+    x = tgt[0].copy()
+    v = head_vel[0].copy()
+    out = np.empty_like(head_deg)
+    for i in range(n):
+        w = wn * (1.0 + 4.0 * np.square((x - head_deg[i]) / margin))
+        acc = w * w * (tgt[i] - x) - 2.0 * EIS_ZETA * w * v
+        v = v + acc * dt
+        x = x + v * dt
+        c = x - head_deg[i]
+        over = np.abs(c) > state_limit
+        if over.any():
+            x = np.where(over, head_deg[i] + np.sign(c) * state_limit, x)
+            v = np.where(over, head_vel[i], v)
+            c = x - head_deg[i]
+        out[i] = head_deg[i] + _soft_limit(c, knee, margin)
+    return out
 
 
 def _angles_to_axes_np(yaw: float, pitch: float, roll: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -212,35 +303,54 @@ def _angles_to_axes_np(yaw: float, pitch: float, roll: float) -> tuple[np.ndarra
     return fwd, right, up
 
 
+def _axes_to_matrix(yaw: float, pitch: float, roll: float) -> Matrix:
+    fwd_np, right_np, up_np = _angles_to_axes_np(yaw, pitch, roll)
+    # Blender camera looks along -Z, with +X right and +Y up
+    return Matrix((
+        (float(right_np[0]), float(up_np[0]), float(-fwd_np[0])),
+        (float(right_np[1]), float(up_np[1]), float(-fwd_np[1])),
+        (float(right_np[2]), float(up_np[2]), float(-fwd_np[2])),
+    ))
+
+
 @dataclass
 class WalkingTrajectory:
-    """Precomputed high-rate (240 Hz) head-cam pose trajectory with low-frequency-only EIS
-    and exact rolling-shutter angular readout deltas."""
+    """Head-cam trajectory at 240 Hz: camera position, raw head rotation and EIS-stabilised output rotation."""
     dt: float
     duration: float
-    pos: np.ndarray        # shape (N, 3): world (x, y, z) including temple offset
-    yaw_rad: np.ndarray    # shape (N,): compass heading in radians (0 = +Y North, clockwise positive)
-    pitch_rad: np.ndarray  # shape (N,): elevation angle in radians (+ = look up)
-    roll_rad: np.ndarray   # shape (N,): camera bank in radians (+ = tilt right)
-    speed: np.ndarray      # shape (N,): walking speed m/s
-    step_times: np.ndarray # shape (M,): exact heel-strike timestamps (for telemetry/diagnostics)
+    pos: np.ndarray            # (N, 3) world position of the lens (temple offset around the neck pivot)
+    yaw_rad: np.ndarray        # (N,) stabilised output: compass heading (0 = +Y north, clockwise positive)
+    pitch_rad: np.ndarray      # (N,) stabilised output: elevation (+ = up)
+    roll_rad: np.ndarray       # (N,) stabilised output: bank (+ = tilt right)
+    head_yaw_rad: np.ndarray   # (N,) raw head (sensor) rotation, same conventions
+    head_pitch_rad: np.ndarray
+    head_roll_rad: np.ndarray
+    speed: np.ndarray          # (N,) walking speed m/s
+    step_times: np.ndarray     # (M,) heel-strike times
 
-    def sample_angles(self, t: float) -> tuple[float, float, float]:
-        """Interpolate exact (yaw_rad, pitch_rad, roll_rad) at time t."""
+    def _interp(self, arr: np.ndarray, t: float) -> float:
         tc = max(0.0, min(self.duration, float(t)))
         idx_f = tc / self.dt
-        i0 = int(math.floor(idx_f))
-        i1 = min(i0 + 1, len(self.pos) - 1)
+        i0 = min(int(math.floor(idx_f)), len(arr) - 1)
+        i1 = min(i0 + 1, len(arr) - 1)
         frac = idx_f - i0
-        yaw = float(self.yaw_rad[i0] * (1.0 - frac) + self.yaw_rad[i1] * frac)
-        pitch = float(self.pitch_rad[i0] * (1.0 - frac) + self.pitch_rad[i1] * frac)
-        roll = float(self.roll_rad[i0] * (1.0 - frac) + self.roll_rad[i1] * frac)
-        return yaw, pitch, roll
+        return float(arr[i0] * (1.0 - frac) + arr[i1] * frac)
+
+    def sample_angles(self, t: float) -> tuple[float, float, float]:
+        """Stabilised output (yaw, pitch, roll) in radians at time t."""
+        return self._interp(self.yaw_rad, t), self._interp(self.pitch_rad, t), self._interp(self.roll_rad, t)
+
+    def sample_head_angles(self, t: float) -> tuple[float, float, float]:
+        """Raw head (yaw, pitch, roll) in radians at time t."""
+        return (self._interp(self.head_yaw_rad, t), self._interp(self.head_pitch_rad, t),
+                self._interp(self.head_roll_rad, t))
+
+    def sample_position(self, t: float) -> np.ndarray:
+        return np.array([self._interp(self.pos[:, k], t) for k in range(3)], dtype=np.float64)
 
     def camera_axes(self, t: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return world (fwd, right, up) unit vectors at time t (pure NumPy, no bpy dependency)."""
-        yaw, pitch, roll = self.sample_angles(t)
-        return _angles_to_axes_np(yaw, pitch, roll)
+        """World (fwd, right, up) unit vectors of the delivered (stabilised) view at time t."""
+        return _angles_to_axes_np(*self.sample_angles(t))
 
     def rolling_shutter_deltas(
         self,
@@ -248,281 +358,264 @@ class WalkingTrajectory:
         n_rows: int,
         readout_sec: float = 0.0175,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return per-row (dyaw_rad, dpitch_rad, droll_rad) across a top-to-bottom rolling-shutter readout.
+        """Per-row (dyaw, dpitch, droll) in radians left after EIS's rolling-shutter correction.
 
-        Row 0 (top) is exposed at `t_center - 0.5 * readout_sec`, row `n_rows-1` (bottom) at
-        `t_center + 0.5 * readout_sec`. Because `yaw_rad`/`pitch_rad`/`roll_rad` preserve both fast
-        saccadic turns and uncorrected 10-15 Hz heel-strike ringing, this captures both diagonal
-        vertical-line skew on pans and high-frequency jello on heel strikes.
+        Row 0 (top) is read at t_center - readout/2 and the last row at t_center + readout/2. The skew comes from
+        the raw head rotation during readout, of which EIS corrects all but EIS_RS_RESIDUAL.
         """
-        t_grid = np.arange(len(self.yaw_rad), dtype=np.float64) * self.dt
-        t_rows = np.clip(
-            t_center + np.linspace(-0.5, 0.5, n_rows, dtype=np.float64) * readout_sec,
-            0.0,
-            self.duration,
-        )
-        y0, p0, r0 = self.sample_angles(t_center)
-        dyaw = np.interp(t_rows, t_grid, self.yaw_rad) - y0
-        dpitch = np.interp(t_rows, t_grid, self.pitch_rad) - p0
-        droll = np.interp(t_rows, t_grid, self.roll_rad) - r0
-        return dyaw.astype(np.float32), dpitch.astype(np.float32), droll.astype(np.float32)
+        t_grid = np.arange(len(self.head_yaw_rad), dtype=np.float64) * self.dt
+        t_rows = np.clip(t_center + np.linspace(-0.5, 0.5, n_rows) * readout_sec, 0.0, self.duration)
+        out = []
+        for arr in (self.head_yaw_rad, self.head_pitch_rad, self.head_roll_rad):
+            d = (np.interp(t_rows, t_grid, arr) - self._interp(arr, t_center)) * EIS_RS_RESIDUAL
+            out.append(d.astype(np.float32))
+        return out[0], out[1], out[2]
 
-    def sample(self, t: float) -> tuple[Vector, Euler]:
-        """Interpolate exact camera world position and Blender XYZ Euler rotation at time t."""
-        tc = max(0.0, min(self.duration, float(t)))
-        idx_f = tc / self.dt
-        i0 = int(math.floor(idx_f))
-        i1 = min(i0 + 1, len(self.pos) - 1)
-        frac = idx_f - i0
+    def sample_exposure(self, t_center: float, t: float) -> tuple[Vector, Matrix]:
+        """Camera pose at time t within the exposure centred on t_center: the stabilised orientation of the frame
+        plus the raw head rotation since t_center (EIS can't remove blur within an exposure), and the raw
+        position (EIS never corrects translation)."""
+        yo, po, ro = self.sample_angles(t_center)
+        yh0, ph0, rh0 = self.sample_head_angles(t_center)
+        yh, ph, rh = self.sample_head_angles(t)
+        rot = _axes_to_matrix(yo + (yh - yh0), po + (ph - ph0), ro + (rh - rh0))
+        p = self.sample_position(t)
+        return Vector((float(p[0]), float(p[1]), float(p[2]))), rot
 
-        p = self.pos[i0] * (1.0 - frac) + self.pos[i1] * frac
-        yaw = float(self.yaw_rad[i0] * (1.0 - frac) + self.yaw_rad[i1] * frac)
-        pitch = float(self.pitch_rad[i0] * (1.0 - frac) + self.pitch_rad[i1] * frac)
-        roll = float(self.roll_rad[i0] * (1.0 - frac) + self.roll_rad[i1] * frac)
+    def fingerprint(self, fps: int = FPS) -> str:
+        """Short hash of the per-frame stabilised pose, to tie stored exposure metering to this trajectory."""
+        tf = np.arange(0.0, self.duration + 1e-9, 1.0 / fps)
+        idx = np.clip(np.round(tf / self.dt).astype(int), 0, len(self.yaw_rad) - 1)
+        data = np.concatenate([
+            np.round(self.pos[idx], 3).ravel(),
+            np.round(np.degrees(self.yaw_rad[idx]), 2),
+            np.round(np.degrees(self.pitch_rad[idx]), 2),
+        ])
+        return hashlib.sha1(data.astype(np.float64).tobytes()).hexdigest()[:16]
 
-        fwd_np, right_np, up_np = _angles_to_axes_np(yaw, pitch, roll)
-        # Blender camera looks along -Z, with +X right and +Y up
-        rot_mat = Matrix((
-            (float(right_np[0]), float(up_np[0]), float(-fwd_np[0])),
-            (float(right_np[1]), float(up_np[1]), float(-fwd_np[1])),
-            (float(right_np[2]), float(up_np[2]), float(-fwd_np[2])),
-        ))
-        return Vector((float(p[0]), float(p[1]), float(p[2]))), rot_mat.to_euler("XYZ")
+
+@dataclass(frozen=True)
+class WalkPath:
+    """Walking route: a spline through `waypoints`, optionally preceded by a straight lead-in leg from
+    `lead_in_from` to the first waypoint (walked before turning onto the spline, e.g. stroll, stop, turn back)."""
+    waypoints: tuple[tuple[float, float], ...]
+    lead_in_from: tuple[float, float] | None = None
+
+
+def _path_positions(path: WalkPath, dist: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(x, y, tangent_x, tangent_y) at distance `dist` along the route."""
+    wp = np.array(path.waypoints, dtype=np.float64)
+    seg_lens = np.linalg.norm(np.diff(wp, axis=0), axis=1)
+    cum_s = np.concatenate([[0.0], np.cumsum(seg_lens)])
+    total = float(cum_s[-1])
+    sx = CubicSpline(cum_s, wp[:, 0], bc_type="natural")
+    sy = CubicSpline(cum_s, wp[:, 1], bc_type="natural")
+
+    lead = 0.0
+    if path.lead_in_from is not None:
+        p0 = np.array(path.lead_in_from, dtype=np.float64)
+        lead = float(np.linalg.norm(wp[0] - p0))
+    if float(dist[-1]) > lead + total + 0.05:
+        raise ValueError(f"Walk covers {dist[-1]:.1f} m but the route is only {lead + total:.1f} m long")
+
+    s_main = np.clip(dist - lead, 0.0, total)
+    x = sx(s_main)
+    y = sy(s_main)
+    dx = sx(s_main, 1)
+    dy = sy(s_main, 1)
+    nrm = np.maximum(np.hypot(dx, dy), 1e-6)
+    tx, ty = dx / nrm, dy / nrm
+    if lead > 0.0:
+        p0 = np.array(path.lead_in_from, dtype=np.float64)
+        d_in = (wp[0] - p0) / lead
+        on_lead = dist < lead
+        x = np.where(on_lead, p0[0] + d_in[0] * dist, x)
+        y = np.where(on_lead, p0[1] + d_in[1] * dist, y)
+        tx = np.where(on_lead, d_in[0], tx)
+        ty = np.where(on_lead, d_in[1], ty)
+    return x, y, tx, ty
 
 
 def _synthesize_headcam_trajectory(
-    waypoints: np.ndarray,
+    path: WalkPath,
     t: np.ndarray,
     speed: np.ndarray,
-    fixations: list[tuple[float, float, float, float, float]],
+    gazes: list[Gaze],
     duration: float,
     sidesteps: list[tuple[float, float, float]] | None = None,
     step_downs: list[tuple[float, float]] | None = None,
-    hz: float = 240.0,
+    hz: float = TRAJECTORY_HZ,
     seed: int = 2300,
 ) -> WalkingTrajectory:
-    """Head-cam biomechanical synthesis:
-    - Saccadic turns (150-300 deg/s over 0.22-0.50 s) + near-zero-drift fixations
-    - Irregular step timing (per-step cadence jitter + left/right asymmetry)
-    - Damped 10.8-13.8 Hz heel-strike ringing (~80 ms decay) + broadband 1/f micro-motion
-    - Explicit gait events: slowing (in `speed`), lateral sidesteps, kerb/threshold step-downs
-    - Temple camera offset rotated around the neck pivot
-    - Low-frequency-only EIS: damps ~55-60% of low-freq gait bob/sway/roll while leaving
-      fast saccades, high-freq heel-strike ringing (>6 Hz), and broadband tremor uncorrected.
+    """Build the head trajectory and its EIS-stabilised output.
+
+    `sidesteps` are (t_centre, duration_s, lateral_offset_m); `step_downs` are (t_event, drop_m).
     """
     rng = np.random.default_rng(seed)
     dt = 1.0 / hz
     n = len(t)
 
-    # 1. Path integration along cubic spline
-    seg_lens = np.linalg.norm(np.diff(waypoints, axis=0), axis=1)
-    cum_s = np.concatenate([[0.0], np.cumsum(seg_lens)])
-    total_len = float(cum_s[-1])
-    spline_x = CubicSpline(cum_s, waypoints[:, 0], bc_type="natural")
-    spline_y = CubicSpline(cum_s, waypoints[:, 1], bc_type="natural")
+    # 1. Route
+    dist = np.concatenate([[0.0], np.cumsum(speed[1:]) * dt])
+    base_x, base_y, tx, ty = _path_positions(path, dist)
+    rx, ry = ty, -tx  # right-hand lateral vector
 
-    dist = np.clip(np.cumsum(speed) * dt, 0.0, total_len)
-    base_x = spline_x(dist)
-    base_y = spline_y(dist)
-    dx_ds = spline_x(dist, 1)
-    dy_ds = spline_y(dist, 1)
-    norm_t = np.maximum(np.hypot(dx_ds, dy_ds), 1e-6)
-    tx, ty = dx_ds / norm_t, dy_ds / norm_t
-    rx, ry = ty, -tx  # right-hand lateral vector perpendicular to walking path
+    walk_env = _smoothstep(0.14, 0.72, speed)
 
-    # Explicit lateral sidesteps: list of (t_center, duration_sec, offset_m)
-    sidestep_lat = np.zeros(n, dtype=np.float64)
-    sidestep_roll_deg = np.zeros(n, dtype=np.float64)
-    if sidesteps:
-        for t_mid, sd_dur, amp_m in sidesteps:
-            t0 = t_mid - 0.5 * sd_dur
-            t1 = t_mid + 0.5 * sd_dur
-            # Smooth bell bump (shift out around obstacle, then drift back)
-            env = _smoothstep(t0, t_mid - 0.10 * sd_dur, t) * (1.0 - _smoothstep(t_mid + 0.12 * sd_dur, t1, t))
-            sidestep_lat += amp_m * env
-            # Leaning subtly into/out of the sidestep
-            d_env = np.gradient(env, dt)
-            sidestep_roll_deg += np.clip(amp_m * d_env * 1.8, -2.5, 2.5)
+    sidestep_lat = np.zeros(n)
+    sidestep_roll = np.zeros(n)
+    for t_mid, sd_dur, amp_m in sidesteps or []:
+        t0, t1 = t_mid - 0.5 * sd_dur, t_mid + 0.5 * sd_dur
+        env = _smoothstep(t0, t_mid - 0.10 * sd_dur, t) * (1.0 - _smoothstep(t_mid + 0.12 * sd_dur, t1, t))
+        sidestep_lat += amp_m * env
+        sidestep_roll += np.clip(amp_m * np.gradient(env, dt) * 1.5, -2.0, 2.0)
 
-    # Explicit step-down / kerb / sett-dip events: list of (t_event, drop_m)
-    stepdown_z = np.zeros(n, dtype=np.float64)
-    stepdown_pitch_deg = np.zeros(n, dtype=np.float64)
-    extra_ring_events: list[tuple[float, float, int]] = []
-    if step_downs:
-        for t_ev, drop_m in step_downs:
-            # Crisp downward drop over ~0.18 s followed by natural recovery over ~0.45 s
-            dip = _smoothstep(t_ev - 0.08, t_ev + 0.08, t) * (1.0 - _smoothstep(t_ev + 0.14, t_ev + 0.62, t))
-            stepdown_z -= drop_m * dip
-            # Brief pitch dip on step-down impact
-            stepdown_pitch_deg -= (drop_m / 0.10) * 1.45 * np.exp(-((t - (t_ev + 0.05)) / 0.085) ** 2)
-            extra_ring_events.append((t_ev + 0.04, 1.95, 1))
+    stepdown_z = np.zeros(n)
+    stepdown_pitch = np.zeros(n)
+    stepdown_events: list[tuple[float, float]] = []
+    for t_ev, drop_m in step_downs or []:
+        dip = _smoothstep(t_ev - 0.08, t_ev + 0.08, t) * (1.0 - _smoothstep(t_ev + 0.14, t_ev + 0.62, t))
+        stepdown_z -= drop_m * dip
+        # The head nods a little on the landing, then recovers
+        stepdown_pitch -= (drop_m / 0.10) * 0.9 * np.exp(-((t - (t_ev + 0.09)) / 0.10) ** 2)
+        stepdown_events.append((t_ev + 0.04, 1.6))
 
-    # 2. Irregular step phase with per-step timing jitter & left/right cadence asymmetry
+    # 2. Regular gait: step-to-step cadence variation (white + slowly wandering), 1-1.5% left/right asymmetry
     max_steps = int(duration * 3.0) + 16
-    # Per-step cadence variation (+/- 10%) + subtle L/R stride asymmetry (+3.5% / -3.5%)
-    lr_cadence = np.where(np.arange(max_steps) % 2 == 0, 1.035, 0.965)
-    step_cadence_mult = rng.uniform(0.90, 1.11, size=max_steps) * lr_cadence
-    amp_jitter = rng.uniform(0.78, 1.24, size=max_steps)
-    jolt_jitter = rng.uniform(0.68, 1.38, size=max_steps)
-    lat_jitter = rng.uniform(0.80, 1.22, size=max_steps)
-    lr_amp_asym = np.where(np.arange(max_steps) % 2 == 0, 1.09, 0.91)
+    slow = np.zeros(max_steps)
+    for k in range(1, max_steps):
+        slow[k] = 0.85 * slow[k - 1] + math.sqrt(1.0 - 0.85 ** 2) * rng.standard_normal()
+    lr = np.where(np.arange(max_steps) % 2 == 0, 1.0 + 0.006, 1.0 - 0.006)
+    cadence_mult = (1.0 + 0.017 * rng.standard_normal(max_steps) + 0.011 * slow) * lr
+    amp_jit = rng.uniform(0.90, 1.10, size=max_steps)
+    lat_jit = rng.uniform(0.90, 1.10, size=max_steps)
+    jolt_jit = rng.uniform(0.85, 1.15, size=max_steps)
+    stride_yaw_amp = np.exp(0.30 * rng.standard_normal(max_steps))
+    stride_roll_amp = np.exp(0.40 * rng.standard_normal(max_steps))
+    pitch_ctr_amp = rng.uniform(0.80, 1.20, size=max_steps)
 
-    phi = np.zeros(n, dtype=np.float64)
-    step_idx = np.zeros(n, dtype=np.int64)
-    step_times_list: list[float] = []
-    cur_phi = 0.0
-    cur_step = 0
+    phi = np.zeros(n)
+    step_times: list[float] = []
+    cur_phi, cur_step = 0.0, 0
     for i in range(1, n):
         spd = speed[i]
         if spd > 0.08:
-            base_f = 1.90 * ((spd / 1.38) ** 0.78)
-            f_inst = base_f * step_cadence_mult[min(cur_step, max_steps - 1)]
+            # ~1.88 steps/s at 1.40 m/s, slower cadence at strolling speeds
+            f_inst = 1.88 * (spd / 1.40) ** 0.45 * cadence_mult[min(cur_step, max_steps - 1)]
             cur_phi += f_inst * dt
             new_step = int(math.floor(cur_phi))
             if new_step > cur_step:
                 cur_step = new_step
-                step_times_list.append(float(t[i]))
+                step_times.append(float(t[i]))
         phi[i] = cur_phi
-        step_idx[i] = min(cur_step, max_steps - 1)
-
     u = phi - np.floor(phi)
-    walk_env = _smoothstep(0.14, 0.72, speed)
+    step_k = np.minimum(np.floor(phi).astype(int), max_steps - 1)
 
-    # Low-frequency gait vault & sway (1.6-4.5 Hz, partially damped by low-freq EIS)
-    vault = -np.cos(2.0 * np.pi * u) - 0.28 * np.sin(4.0 * np.pi * u)
-    dz_gait_low = walk_env * 0.026 * vault * amp_jitter[step_idx] * lr_amp_asym[step_idx]
-    d_lat_gait_low = walk_env * 0.025 * np.sin(np.pi * phi) * lat_jitter[step_idx]
+    # Vertical bob (~4 cm peak to peak, lowest at heel strike) and lateral sway at stride frequency
+    vault = -np.cos(2.0 * np.pi * u) - 0.22 * np.sin(4.0 * np.pi * u)
+    dz_gait = walk_env * 0.020 * vault * _per_step_smooth(amp_jit, phi)
+    dlat_gait = walk_env * 0.022 * np.sin(np.pi * phi) * _per_step_smooth(lat_jit, phi)
 
-    # Subtle breathing / standing postural sway when paused
-    idle_z = (1.0 - walk_env) * 0.0035 * np.sin(2.0 * np.pi * 0.27 * t + 0.3)
-    idle_lat = (1.0 - walk_env) * 0.006 * np.sin(2.0 * np.pi * 0.16 * t + 1.2)
+    # Standing postural sway (weight shifts, breathing)
+    still = 1.0 - walk_env
+    idle_z = still * _bandlimited_pink_noise(n, hz, 0.08, 1.0, 0.0030, rng, alpha=1.0)
+    idle_lat = still * _bandlimited_pink_noise(n, hz, 0.05, 0.8, 0.0065, rng, alpha=1.0)
+    idle_fwd = still * _bandlimited_pink_noise(n, hz, 0.05, 0.8, 0.0045, rng, alpha=1.0)
 
-    # Low-freq step pitch & roll (partially damped by EIS)
-    step_pitch_low_deg = walk_env * (-0.36 * np.cos(2.0 * np.pi * u) * amp_jitter[step_idx])
-    step_roll_low_deg = walk_env * (1.05 * np.sin(np.pi * phi) * lat_jitter[step_idx])
+    # 3. Head rotation (degrees)
+    gaze_y, gaze_p, gaze_r = _build_head_gaze(t, gazes, rng)
 
-    # 3. High-frequency heel-strike ringing (10.8-13.8 Hz, ~80 ms decay) — UNCORRECTED by EIS!
-    dz_hf = np.zeros(n, dtype=np.float64)
-    pitch_hf_deg = np.zeros(n, dtype=np.float64)
-    roll_hf_deg = np.zeros(n, dtype=np.float64)
-    yaw_hf_deg = np.zeros(n, dtype=np.float64)
+    # 1/f wander of the fixation (never tripod-locked), slightly calmer when standing
+    wander_gain = 0.80 + 0.20 * walk_env
+    wander_y = wander_gain * _bandlimited_pink_noise(n, hz, 0.05, 0.6, 3.0, rng, alpha=1.0)
+    wander_p = wander_gain * _bandlimited_pink_noise(n, hz, 0.05, 0.6, 1.5, rng, alpha=1.0)
+    wander_r = _bandlimited_pink_noise(n, hz, 0.05, 0.6, 0.55, rng, alpha=1.0)
 
-    all_strikes: list[tuple[float, float, int]] = []
-    for k, ts in enumerate(step_times_list):
-        i_hit = min(int(round(ts * hz)), n - 1)
-        w_env = float(walk_env[i_hit])
+    # Stride-frequency yaw and roll, varying stride to stride in amplitude and phase
+    phase_y = _bandlimited_pink_noise(n, hz, 0.05, 0.6, 0.40, rng, alpha=1.0)
+    phase_r = _bandlimited_pink_noise(n, hz, 0.05, 0.6, 0.60, rng, alpha=1.0)
+    stride_y = walk_env * 1.35 * _per_step_smooth(stride_yaw_amp, phi) * np.sin(np.pi * phi + phase_y)
+    stride_r = walk_env * 1.25 * _per_step_smooth(stride_roll_amp, phi) * np.sin(np.pi * phi + 0.5 + phase_r)
+
+    # Pitch counter-rotation at step frequency: the head pitches up as it drops, holding gaze on the path ahead
+    pitch_ctr = -walk_env * 0.75 * _per_step_smooth(pitch_ctr_amp, phi) * np.cos(2.0 * np.pi * u - 0.35)
+
+    # Mid-frequency head jitter (1-6 Hz) and a small high-frequency floor (6-14 Hz)
+    active = 0.35 + 0.65 * walk_env
+    mid_y = active * _bandlimited_pink_noise(n, hz, 1.0, 6.0, 0.14, rng, alpha=1.0)
+    mid_p = active * _bandlimited_pink_noise(n, hz, 1.0, 6.0, 0.14, rng, alpha=1.0)
+    mid_r = active * _bandlimited_pink_noise(n, hz, 1.0, 6.0, 0.12, rng, alpha=1.0)
+    hf_y = active * _bandlimited_pink_noise(n, hz, 6.0, 14.0, 0.012, rng, alpha=0.7)
+    hf_p = active * _bandlimited_pink_noise(n, hz, 6.0, 14.0, 0.022, rng, alpha=0.7)
+    hf_r = active * _bandlimited_pink_noise(n, hz, 6.0, 14.0, 0.018, rng, alpha=0.7)
+
+    # 4. Heel strikes: a ~7 mm downward thump in translation, only a slight rotational ring
+    dz_hf = np.zeros(n)
+    dfwd_hf = np.zeros(n)
+    strikes: list[tuple[float, float, int]] = []
+    for k, ts in enumerate(step_times):
+        w_env = float(walk_env[min(int(round(ts * hz)), n - 1)])
         if w_env > 0.22:
-            strength = w_env * float(jolt_jitter[min(k, max_steps - 1)]) * (1.08 if k % 2 == 0 else 0.92)
-            sign_lr = 1 if k % 2 == 0 else -1
-            all_strikes.append((ts, strength, sign_lr))
-    all_strikes.extend(extra_ring_events)
-
-    for ts, strength, sign_lr in all_strikes:
+            strikes.append((ts, w_env * float(jolt_jit[min(k, max_steps - 1)]), 1 if k % 2 == 0 else -1))
+    strikes.extend((ts, s, 1) for ts, s in stepdown_events)
+    for ts, strength, sign_lr in strikes:
         i0 = max(0, int(math.floor(ts * hz)))
-        i1 = min(n, i0 + int(math.ceil(0.18 * hz)))  # 180 ms window covers full decay
+        i1 = min(n, i0 + int(math.ceil(0.20 * hz)))
         if i1 <= i0:
             continue
-        dt_hit = t[i0:i1] - ts
-        mask = dt_hit >= 0.0
-        dt_pos = dt_hit[mask]
-        f_ring = rng.uniform(10.8, 13.8)    # 10-15 Hz damped skull/glasses resonance (inside 15 Hz Nyquist!)
-        tau_dec = rng.uniform(0.030, 0.044) # decays to ~15% in ~70-85 ms
-        # Sharp heel-impact onset + damped ringing oscillation
-        attack = 1.0 - np.exp(-dt_pos / 0.0045)
-        ring = np.exp(-dt_pos / tau_dec) * np.sin(2.0 * np.pi * f_ring * dt_pos + 0.15) * attack
-        thump = -np.exp(-((dt_pos - 0.014) / 0.011) ** 2)
+        dtp = t[i0:i1] - ts
+        m = dtp >= 0.0
+        dtp = dtp[m]
+        idx = np.arange(i0, i1)[m]
+        f_ring = rng.uniform(9.0, 13.0)
+        tau = rng.uniform(0.030, 0.042)
+        attack = 1.0 - np.exp(-dtp / 0.005)
+        ring = np.exp(-dtp / tau) * np.sin(2.0 * np.pi * f_ring * dtp) * attack
+        thump = -np.exp(-((dtp - 0.016) / 0.013) ** 2)
+        dz_hf[idx] += strength * (0.0058 * thump - 0.0011 * ring)
+        dfwd_hf[idx] += strength * 0.0015 * thump
+        hf_p[idx] += strength * (0.05 * thump - 0.05 * ring)
+        hf_r[idx] += strength * sign_lr * 0.035 * ring
+        hf_y[idx] += strength * sign_lr * 0.012 * ring
 
-        idx_slice = np.arange(i0, i1)[mask]
-        dz_hf[idx_slice] += strength * (0.0085 * thump - 0.0048 * ring)
-        pitch_hf_deg[idx_slice] += strength * (0.68 * thump - 0.88 * ring)
-        roll_hf_deg[idx_slice] += strength * sign_lr * (0.28 * thump + 0.46 * ring)
-        # Heel-strike impact acts mostly in the sagittal plane (pitch/z) and lightly in roll; yaw stays steadier
-        yaw_hf_deg[idx_slice] += strength * sign_lr * (0.06 * ring)
+    head_y = gaze_y + wander_y + stride_y + mid_y + hf_y
+    head_p = gaze_p + wander_p + pitch_ctr + mid_p + hf_p + stepdown_pitch
+    head_r = gaze_r + wander_r + stride_r + mid_r + hf_r + sidestep_roll
 
-    # 4. Broadband 1/f micro-motion (0.6-14 Hz) so spectrum has a realistic floor between harmonics
-    active_env = 0.20 + 0.80 * walk_env
-    pitch_hf_deg += active_env * _bandlimited_pink_noise(n, hz, 1.2, 13.8, rms=0.16, rng=rng, alpha=0.65)
-    yaw_hf_deg += active_env * _bandlimited_pink_noise(n, hz, 1.2, 13.5, rms=0.045, rng=rng, alpha=0.75)
-    roll_hf_deg += active_env * _bandlimited_pink_noise(n, hz, 1.2, 13.8, rms=0.17, rng=rng, alpha=0.65)
-    dz_hf += active_env * _bandlimited_pink_noise(n, hz, 1.5, 13.8, rms=0.0022, rng=rng, alpha=0.70)
-    dlat_hf = active_env * _bandlimited_pink_noise(n, hz, 1.5, 13.5, rms=0.0024, rng=rng, alpha=0.75)
+    # 5. Gyro EIS on rotation only
+    out = gyro_eis(np.column_stack([head_y, head_p, head_r]), hz)
 
-    # Very subtle fixation VOR micro-motion (near-zero drift during holds: < 0.08 deg RMS!)
-    vor_yaw_deg = _bandlimited_pink_noise(n, hz, 0.22, 1.8, rms=0.055, rng=rng, alpha=0.90)
-    vor_pitch_deg = _bandlimited_pink_noise(n, hz, 0.22, 1.8, rms=0.065, rng=rng, alpha=0.90)
-    vor_roll_deg = _bandlimited_pink_noise(n, hz, 0.20, 1.6, rms=0.14, rng=rng, alpha=0.90)
+    hy, hp, hr = np.deg2rad(head_y), np.deg2rad(head_p), np.deg2rad(head_r)
 
-    # 5. Voluntary saccadic gaze schedule
-    yaw_gaze_deg, pitch_gaze_deg, roll_bias_deg = _build_saccade_gaze(t, fixations, seed=seed)
+    # 6. Lens position: neck pivot (route + gait translation) plus the temple offset carried by the head rotation
+    lat_total = sidestep_lat + dlat_gait + idle_lat
+    pivot_x = base_x + rx * lat_total + tx * (idle_fwd + dfwd_hf)
+    pivot_y = base_y + ry * lat_total + ty * (idle_fwd + dfwd_hf)
+    pivot_z = (EYE_HEIGHT - NECK_PIVOT_DROP_M) + dz_gait + idle_z + stepdown_z + dz_hf
 
-    # 6. Low-frequency-only EIS (smart glasses / action-cam style):
-    #    - Voluntary saccades pass cleanly (only tiny 15 ms smoothing to avoid mathematical corner kink)
-    #    - Low-frequency gait bob/sway/pitch/roll (< 4 Hz) are damped ~55-60% by EIS
-    #    - High-frequency heel-strike ringing (10-14 Hz) & broadband micro-vibration pass UNCORRECTED!
-    sigma_sacc = 0.014 * hz
-    sigma_eis = 0.095 * hz
-
-    yaw_vol = gaussian_filter1d(yaw_gaze_deg, sigma=sigma_sacc, mode="nearest")
-    pitch_vol = gaussian_filter1d(pitch_gaze_deg, sigma=sigma_sacc, mode="nearest")
-    roll_vol = gaussian_filter1d(roll_bias_deg + sidestep_roll_deg, sigma=0.04 * hz, mode="nearest")
-
-    # Damped low-freq gait components (residual ~40-48% of low-freq gait survives EIS)
-    dz_gait_eis = 0.44 * dz_gait_low + 0.56 * gaussian_filter1d(dz_gait_low, sigma=sigma_eis, mode="nearest")
-    dlat_gait_eis = 0.46 * d_lat_gait_low + 0.54 * gaussian_filter1d(d_lat_gait_low, sigma=sigma_eis, mode="nearest")
-    pitch_gait_eis = 0.42 * step_pitch_low_deg + 0.58 * gaussian_filter1d(step_pitch_low_deg, sigma=sigma_eis, mode="nearest")
-    roll_gait_eis = 0.48 * step_roll_low_deg + 0.52 * gaussian_filter1d(step_roll_low_deg, sigma=sigma_eis, mode="nearest")
-
-    # Combine low-freq EIS output with UNCORRECTED high-frequency heel-strike ringing & broadband tremor
-    yaw_rad = np.deg2rad(yaw_vol + vor_yaw_deg + yaw_hf_deg)
-    pitch_rad = np.deg2rad(pitch_vol + vor_pitch_deg + pitch_gait_eis + stepdown_pitch_deg + pitch_hf_deg)
-    roll_rad = np.deg2rad(roll_vol + vor_roll_deg + roll_gait_eis + roll_hf_deg)
-
-    # Neck-pivot position in world space
-    lat_total = sidestep_lat + dlat_gait_eis + idle_lat + dlat_hf
-    pivot_x = base_x + rx * lat_total
-    pivot_y = base_y + ry * lat_total
-    pivot_z = (EYE_HEIGHT - NECK_PIVOT_DROP_M) + dz_gait_eis + idle_z + stepdown_z + dz_hf
-
-    # Rigid-body smart-glasses temple offset around the neck pivot
-    cp = np.cos(pitch_rad)
-    sp = np.sin(pitch_rad)
-    sy = np.sin(yaw_rad)
-    cy = np.cos(yaw_rad)
-    fwd_x = sy * cp
-    fwd_y = cy * cp
-    fwd_z = sp
-    # Right vector before roll (horizontal cross product fwd x +Z = (cy, -sy, 0))
-    r_x = cy
-    r_y = -sy
-    r_z = np.zeros_like(cy)
-    # Up vector before roll = right x fwd
-    u_x = -sy * sp
-    u_y = -cy * sp
-    u_z = cp
-    cr = np.cos(roll_rad)
-    sr = np.sin(roll_rad)
-    right_x = r_x * cr - u_x * sr
-    right_y = r_y * cr - u_y * sr
-    right_z = r_z * cr - u_z * sr
-    up_x = r_x * sr + u_x * cr
-    up_y = r_y * sr + u_y * cr
-    up_z = r_z * sr + u_z * cr
-
-    cam_x = pivot_x + TEMPLE_RIGHT_M * right_x + TEMPLE_FWD_M * fwd_x + NECK_PIVOT_DROP_M * up_x
-    cam_y = pivot_y + TEMPLE_RIGHT_M * right_y + TEMPLE_FWD_M * fwd_y + NECK_PIVOT_DROP_M * up_y
-    cam_z = pivot_z + TEMPLE_RIGHT_M * right_z + TEMPLE_FWD_M * fwd_z + NECK_PIVOT_DROP_M * up_z
-
-    pos = np.column_stack([cam_x, cam_y, cam_z])
+    cp, sp = np.cos(hp), np.sin(hp)
+    sy, cy = np.sin(hy), np.cos(hy)
+    fwd = np.stack([sy * cp, cy * cp, sp])
+    r0 = np.stack([cy, -sy, np.zeros_like(cy)])
+    u0 = np.stack([-sy * sp, -cy * sp, cp])
+    cr, sr = np.cos(hr), np.sin(hr)
+    right = r0 * cr - u0 * sr
+    up = r0 * sr + u0 * cr
+    pivot = np.stack([pivot_x, pivot_y, pivot_z])
+    pos = (pivot + TEMPLE_RIGHT_M * right + TEMPLE_FWD_M * fwd + NECK_PIVOT_DROP_M * up).T
 
     return WalkingTrajectory(
         dt=dt,
         duration=duration,
-        pos=pos,
-        yaw_rad=yaw_rad,
-        pitch_rad=pitch_rad,
-        roll_rad=roll_rad,
+        pos=np.ascontiguousarray(pos),
+        yaw_rad=np.deg2rad(out[:, 0]),
+        pitch_rad=np.deg2rad(out[:, 1]),
+        roll_rad=np.deg2rad(out[:, 2]),
+        head_yaw_rad=hy,
+        head_pitch_rad=hp,
+        head_roll_rad=hr,
         speed=speed,
-        step_times=np.array(step_times_list, dtype=np.float64),
+        step_times=np.array(step_times, dtype=np.float64),
     )
 
 
@@ -532,152 +625,109 @@ def build_walking_trajectory(
     clip: str = "A",
 ) -> WalkingTrajectory:
     """Build the head-mounted walking trajectory for Clip A (Bank junction -> Poultry),
-    Clip B (Cheapside past St Mary-le-Bow), or Clip C (west Cheapside -> St Paul's Cathedral)."""
+    Clip B (Cheapside past St Mary-le-Bow), or Clip C (west Cheapside -> St Paul's Cathedral).
+
+    Gaze schedules: while walking the head pitches ~6-10 deg down and changes target every 3-6 s; look-ups are
+    rare and reached at head speed; looking down at the path is mostly done with the eyes, so the head only dips.
+    """
     clip_u = clip.upper()
     if duration is None:
         duration = CLIP_DURATIONS.get(clip_u, CLIP_DURATION)
 
-    hz = 240.0
+    hz = TRAJECTORY_HZ
     n = int(round(duration * hz)) + 1
     t = np.linspace(0.0, duration, n)
 
     if clip_u == "A":
-        # Clip A (28 s): Bank of England -> Bank junction -> Royal Exchange & Eastern Skyline ->
-        # Mansion House & Walbrook -> Poultry & No 1 Poultry.
-        waypoints = np.array([
-            [9.5, 13.0],
-            [5.5, 11.8],
-            [-3.0, 8.2],
-            [-14.5, 4.6],
-            [-26.5, 4.2],
-            [-36.0, 5.2],
-        ], dtype=np.float64)
+        # Strolling north-east along the Bank of England's Threadneedle Street front, stop, turn to the Royal
+        # Exchange and the towers beyond, then turn back and walk west across the junction into Poultry.
+        path = WalkPath(
+            waypoints=((9.5, 13.0), (5.5, 11.8), (-3.0, 8.2), (-14.5, 4.6), (-26.5, 4.2), (-36.0, 5.2)),
+            lead_in_from=(8.25, 11.45),
+        )
+        speed = 1.02 * (1.0 - _smoothstep(1.0, 2.6, t))
+        speed += 1.40 * _smoothstep(7.5, 8.7, t) * (1.0 - 0.30 * _smoothstep(25.5, duration, t))
+        # Checking footing at the rill before the step-down
+        speed *= 1.0 - 0.18 * _smoothstep(10.3, 10.8, t) * (1.0 - _smoothstep(11.4, 12.0, t))
+        # Slowing a little for the sidestep around an oncoming pedestrian
+        speed *= 1.0 - 0.15 * _smoothstep(16.8, 17.4, t) * (1.0 - _smoothstep(18.0, 18.8, t))
+        speed *= 1.0 + 0.015 * np.sin(2.0 * np.pi * 0.23 * t + 0.7) * (speed > 0.3)
 
-        # Irregular walking speed with brief pause at Bank junction, slight check before crossing,
-        # brief hesitation during sidestep (~17.5 s), and slight slowing into Poultry.
-        speed = np.zeros_like(t)
-        speed += 1.12 * _smoothstep(1.9, 2.7, t) * (1.0 - _smoothstep(4.4, 5.1, t))
-        speed += 1.68 * _smoothstep(9.3, 10.5, t) * (1.0 - 0.58 * _smoothstep(26.2, duration, t))
-        # Gait event: brief slowing while checking kerb & crossing Bank junction (10.5..11.6 s)
-        speed *= 1.0 - 0.24 * _smoothstep(10.4, 10.9, t) * (1.0 - _smoothstep(11.3, 12.0, t))
-        # Gait event: slight slowing during lateral sidestep around oncoming pedestrian/pod (~17.5 s)
-        speed *= 1.0 - 0.20 * _smoothstep(16.8, 17.4, t) * (1.0 - _smoothstep(18.0, 18.8, t))
-        speed *= 1.0 + 0.035 * np.sin(2.0 * np.pi * 0.29 * t + 0.7) * (speed > 0.3)
-
-        # Saccadic head fixations: (t_turn_start, turn_dur, yaw_deg, pitch_deg, roll_bias_deg)
-        # Note: with ~15.3 mm lens (~99 deg horiz / ~66 deg vert FOV), slight downward walking pitch
-        # (-3 to +4 deg) frames street + full classical facades; look-ups at +20..+24 deg capture full spires!
-        fixations = [
-            (0.00, 0.00,  31.0,   6.5, -0.9),   # Bank of England Soane wall + Baker upper block (hold 0..2.6s)
-            (2.65, 0.26,  42.0, -16.5, -0.4),   # Quick glance down at paving as we step forward
-            (3.35, 0.28,  46.0,   2.5,  0.6),   # Look up ahead toward Bank junction
-            (4.70, 0.34,  79.0,   3.0,  1.2),   # Crisp saccade east -> Royal Exchange portico & Wellington (hold 5.0..6.7s)
-            (6.75, 0.34,  82.5,  23.5,  0.8),   # Quick tilt UP -> Eastern Skyline supertalls, sky parks & air streams
-            (8.85, 0.30,  85.0,   1.0,  0.2),   # Quick tilt back down to street level
-            (9.45, 0.36, 152.0,  -1.5,  1.6),   # Quick sideways check toward Cornhill before crossing
-            (10.35, 0.25, 196.0, -19.5, 0.5),   # Glance down at kerb/drainage rill before step-down at 11.4s
-            (11.15, 0.34, 229.0,  1.5, -1.3),   # Crisp turn SW -> Mansion House portico & sunlit Walbrook (hold 11.5..14.6s)
-            (14.65, 0.32, 268.0, -2.5, -0.6),   # Turn west along Mansion House St into Poultry mouth
-            (16.85, 0.26, 286.0, -13.5, 1.4),   # Quick glance right-down during sidestep around pedestrian/pod
-            (17.75, 0.28, 273.0, -2.0, -0.8),   # Lock back forward down Mansion House St
-            (21.40, 0.24, 267.0, -18.5, -0.3),  # Natural glance down at setts/paving
-            (22.15, 0.28, 274.0,  1.5,  0.9),   # Back up toward Poultry canopies & shops
-            (25.20, 0.30, 272.5,  5.5,  0.5),   # Crisp settling hold on No 1 Poultry, canopies & Cheapside beyond
+        gazes = [
+            Gaze(0.00, 30.0, 1.5, -0.6),    # Bank of England's Soane wall while strolling along it
+            Gaze(2.50, 79.0, 0.0, 0.4),     # Stop; Royal Exchange portico and Wellington across Threadneedle St
+            Gaze(4.80, 83.5, 20.0, 0.6),    # Look up: the tower range rising beyond the Royal Exchange
+            Gaze(7.15, 222.0, -6.0, -0.5),  # Turn back towards the junction and Mansion House, start walking
+            Gaze(10.45, 236.0, -13.0, 0.3), # Head dips to the rill before stepping down at 11.35 s
+            Gaze(11.75, 226.0, -4.0, -0.8), # Mansion House portico and the Walbrook
+            Gaze(14.70, 262.0, -9.0, 0.2),  # Ahead along Mansion House Street towards Poultry
+            Gaze(18.30, 268.0, -9.0, -0.4), # Ahead into Poultry, past the sidestep around a pedestrian
+            Gaze(21.60, 244.0, -5.0, -0.6), # Shopfronts and No 1 Poultry on the left
+            Gaze(24.60, 271.0, -6.5, 0.3),  # Settle on the view down Poultry and Cheapside beyond
         ]
-        sidesteps = [(17.6, 1.7, 0.46)]         # Sidestep ~46 cm right around oncoming pedestrian/pod
-        step_downs = [(11.35, 0.11)]            # Step down off kerb / Walbrook drainage rill
-
+        sidesteps = [(17.6, 1.7, 0.46)]
+        step_downs = [(11.35, 0.11)]
         return _synthesize_headcam_trajectory(
-            waypoints, t, speed, fixations, duration,
-            sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed,
+            path, t, speed, gazes, duration, sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed,
         )
 
     if clip_u == "B":
-        # Clip B (25 s): walking west along Cheapside (~33 m), approaching and passing St Mary-le-Bow,
-        # brief look-up at Wren's full steeple, side check, sidestep, brief skyline look-up, closing view.
-        waypoints = np.array([
-            [-284.0, 70.0],
-            [-296.0, 73.3],
-            [-309.0, 77.0],
-            [-322.0, 80.6],
-        ], dtype=np.float64)
+        # Walking west along Cheapside: slow down near St Mary-le-Bow and look up at the steeple from about 30 m,
+        # the nearest point where the whole tower clears the infill in front of it; pass the doorway and Bow
+        # Churchyard, sidestep, and settle on the view west.
+        path = WalkPath(waypoints=((-284.0, 70.0), (-296.0, 73.3), (-309.0, 77.0), (-322.0, 80.6)))
+        speed = np.full_like(t, 1.40)
+        speed *= 1.0 - 0.38 * _smoothstep(4.2, 5.2, t) * (1.0 - _smoothstep(8.2, 9.3, t))
+        speed *= 1.0 - 0.12 * _smoothstep(14.8, 15.4, t) * (1.0 - _smoothstep(16.2, 17.0, t))
+        speed *= 1.0 - 0.15 * _smoothstep(23.0, duration, t)
+        speed *= 1.0 + 0.015 * np.sin(2.0 * np.pi * 0.21 * t + 0.4)
 
-        speed = np.full_like(t, 1.44)
-        # Slowing gently while glancing up at St Mary-le-Bow steeple
-        speed *= 1.0 - 0.34 * _smoothstep(6.6, 7.6, t) * (1.0 - _smoothstep(9.8, 11.0, t))
-        # Slight hesitation during sidestep near Bow Churchyard
-        speed *= 1.0 - 0.18 * _smoothstep(14.8, 15.4, t) * (1.0 - _smoothstep(16.2, 17.0, t))
-        # Slight slowing during Cheapside skyline look-up
-        speed *= 1.0 - 0.24 * _smoothstep(18.0, 18.8, t) * (1.0 - _smoothstep(20.4, 21.4, t))
-        speed *= 1.0 - 0.16 * _smoothstep(23.0, duration, t)
-        speed *= 1.0 + 0.035 * np.sin(2.0 * np.pi * 0.27 * t + 0.4)
-
-        fixations = [
-            (0.00, 0.00, 278.5,   3.5,  0.8),   # Walking west down Cheapside, Bow Clock ahead-left (hold 0..3.6s)
-            (3.65, 0.24, 274.0, -17.5,  0.2),   # Glance down at Cheapside paving
-            (4.35, 0.26, 266.0,   4.0, -0.7),   # Look back up approaching St Mary-le-Bow
-            (6.55, 0.36, 244.0,  37.5, -1.6),   # Crisp turn left + quick tilt UP -> full Baroque steeple & gilded dragon
-            (9.85, 0.32, 240.0,   1.5, -0.5),   # Quick tilt back down to street level
-            (10.85, 0.32, 304.0, -1.5,  1.5),   # Quick side check right across Cheapside
-            (11.75, 0.34, 232.0,  2.5, -1.1),   # Crisp turn back left -> St Mary-le-Bow doorway & Bow Churchyard (hold 12.1..14.7s)
-            (14.80, 0.26, 268.0, -16.5, 1.3),   # Glance down-right during sidestep around pedestrian
-            (15.65, 0.28, 281.0, -1.5,  0.6),   # Turn forward west down Cheapside
-            (18.10, 0.32, 286.0, 19.5,  0.9),   # Brief quick look-up -> Farringdon/Holborn spires, wide sky park & air streams
-            (20.30, 0.28, 283.0, -15.5, -0.4),  # Quick tilt down + glance at uneven sett dip (step-down at 21.3s)
-            (21.45, 0.28, 283.5,  3.5, -0.8),   # Crisp settle onto closing view west down Cheapside (hold 21.8..25s)
+        gazes = [
+            Gaze(0.00, 279.0, -6.0, 0.6),   # Walking west down Cheapside, Bow steeple ahead-left
+            Gaze(1.60, 284.0, -9.0, 0.2),   # Ahead along Cheapside
+            Gaze(5.00, 250.0, 34.0, -1.0),  # Slow down and look up at Wren's steeple and the dragon vane
+            Gaze(8.30, 280.0, -8.5, 0.2),   # Back down, ahead along Cheapside
+            Gaze(10.60, 229.0, -4.0, -0.9), # St Mary-le-Bow's doorway and Bow Churchyard as we pass
+            Gaze(13.60, 286.0, -9.5, 0.5),  # Ahead again; sidestep around a pedestrian at 15.6 s
+            Gaze(18.70, 284.0, -14.0, -0.3),# Head dips to the uneven setts before the step at 19.5 s
+            Gaze(20.00, 283.5, -7.0, -0.6), # Settle on the closing view west down Cheapside
         ]
-        sidesteps = [(15.6, 1.6, 0.44)]         # Sidestep right near Bow Churchyard
-        step_downs = [(21.25, 0.095)]           # Uneven sett/drainage channel dip
-
+        sidesteps = [(15.6, 1.6, 0.44)]
+        step_downs = [(19.5, 0.095)]
         return _synthesize_headcam_trajectory(
-            waypoints, t, speed, fixations, duration,
-            sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed + 101,
+            path, t, speed, gazes, duration, sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed + 101,
         )
 
     if clip_u == "C":
-        # Clip C (28 s): West Cheapside / New Change -> NE Churchyard Gate -> quick right look-up across
-        # Northern/Eastern vertical city -> churchyard gardens -> climactic look-up at St Paul's Dome.
-        waypoints = np.array([
-            [-557.5, 118.2],
-            [-562.2, 116.0],
-            [-566.4, 114.2],
-            [-569.6, 109.6],
-            [-573.2, 105.4],
-            [-583.8, 105.2],
-            [-594.8, 104.7],
-        ], dtype=np.float64)
+        # West Cheapside to the churchyard's NE gate, stopping to turn and look up at the towers to the north,
+        # into the gardens, slowing to a stop with a final look up at the dome.
+        path = WalkPath(waypoints=(
+            (-557.5, 118.2), (-562.2, 116.0), (-566.4, 114.2), (-569.6, 109.6),
+            (-573.2, 105.4), (-583.8, 105.2), (-594.8, 104.7),
+        ))
+        speed = np.full_like(t, 1.42)
+        speed *= 1.0 - _smoothstep(4.9, 5.9, t) * (1.0 - _smoothstep(9.4, 10.4, t))
+        speed *= 1.0 - 0.15 * _smoothstep(17.2, 17.8, t) * (1.0 - _smoothstep(18.6, 19.4, t))
+        speed *= 1.0 - _smoothstep(23.6, 26.0, t)
+        speed *= 1.0 + 0.015 * np.sin(2.0 * np.pi * 0.19 * t + 1.2) * (speed > 0.3)
 
-        speed = np.full_like(t, 1.72)
-        # Slowing / brief pause at the NE gate threshold while checking & admiring the northern vertical city
-        speed *= 1.0 - 0.60 * _smoothstep(5.1, 6.1, t) * (1.0 - _smoothstep(9.5, 10.8, t))
-        # Slight hesitation during garden sidestep
-        speed *= 1.0 - 0.18 * _smoothstep(17.2, 17.8, t) * (1.0 - _smoothstep(18.6, 19.4, t))
-        # Coming to a peaceful halt right in front of St Paul's Dome
-        speed *= 1.0 - _smoothstep(24.8, 26.6, t)
-        speed *= 1.0 + 0.035 * np.sin(2.0 * np.pi * 0.24 * t + 1.2) * (speed > 0.3)
-
-        fixations = [
-            (0.00, 0.00, 234.0,  12.5, -0.7),   # Approaching NE Churchyard Gate & St Paul's Dome ahead (hold 0..3.1s)
-            (3.15, 0.28, 198.0, -13.5, -1.2),   # Quick side check left + glance at footing before gate
-            (3.95, 0.28, 236.0,   7.5,  0.4),   # Back to gate piers
-            (5.45, 0.38, 336.0,   9.0,  1.8),   # Crisp turn right past Paternoster Square as skyline opens
-            (6.45, 0.36,  42.0,  20.5,  1.2),   # Fast saccade NNE + tilt UP -> Northern/Eastern 3-rank vertical city & sky park
-            (8.35, 0.28,  54.0,  21.5,  0.6),   # Secondary saccade across eastern towers & high air streams
-            (9.85, 0.36, 326.0,   5.5, -1.6),   # Turning back toward the churchyard
-            (10.85, 0.36, 234.0, -17.5, -0.5),  # Turning onto garden walk + glance down at gate threshold (step-down 12.0s)
-            (12.25, 0.30, 233.0,  6.5,  0.9),   # Stepping into sunlit churchyard gardens (hold 12.6..17.2s)
-            (17.25, 0.26, 248.0, -16.5, 1.3),   # Quick glance down-right during sidestep around garden visitor
-            (18.10, 0.28, 227.5,  8.5, -0.6),   # Looking back ahead toward St Paul's Choir & Bastion
-            (20.15, 0.32, 226.0, 15.0, -0.9),   # Close approach: carved Portland walls & 32-column Drum looming above
-            (24.45, 0.36, 225.0, 23.5, -0.5),   # First beat of awe-struck look-up as we slow to a stop
-            (25.85, 0.38, 224.5, 31.0,  0.4),   # Final crisp tilt UP -> Drum, Ribbed Lead Dome, Golden Gallery & Lantern
+        gazes = [
+            Gaze(0.00, 237.0, 1.0, -0.6),   # Approaching the churchyard gate, the dome ahead
+            Gaze(2.90, 241.0, -9.0, 0.3),   # Ahead to the gate piers and the footing, slowing to a stop
+            Gaze(5.55, 28.0, 3.0, 1.0),     # Stop and turn round: Paternoster and the north
+            Gaze(7.10, 37.0, 19.0, 0.7),    # Look up at the tower range to the north and east
+            Gaze(9.20, 238.0, -8.0, -0.6),  # Turn back to the gate and walk on
+            Gaze(11.25, 236.0, -14.0, -0.3),# Head dips to the gate threshold (step down at 11.95 s)
+            Gaze(12.55, 233.0, -7.0, 0.6),  # Into the sunlit churchyard gardens
+            Gaze(15.70, 219.0, -10.0, -0.8),# Glance at the garden visitor before sidestepping left
+            Gaze(18.40, 230.0, -6.0, 0.2),  # Ahead towards the choir and the drum
+            Gaze(20.70, 228.0, 9.5, -0.7),  # The carved walls and the drum looming as we slow
+            Gaze(24.20, 226.0, 23.5, -0.3), # Final look up at the dome, lantern and cross
         ]
-        sidesteps = [(17.9, 1.7, -0.45)]        # Sidestep slightly left along the garden path
-        step_downs = [(11.95, 0.11)]            # Step down at the NE churchyard gate threshold
-
+        sidesteps = [(17.9, 1.7, -0.45)]
+        step_downs = [(11.95, 0.11)]
         return _synthesize_headcam_trajectory(
-            waypoints, t, speed, fixations, duration,
-            sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed + 202,
+            path, t, speed, gazes, duration, sidesteps=sidesteps, step_downs=step_downs, hz=hz, seed=seed + 202,
         )
 
     raise ValueError(f"Unknown clip '{clip}' (expected 'A', 'B', or 'C')")
@@ -694,6 +744,8 @@ def create_walking_camera(scene: bpy.types.Scene) -> bpy.types.Object:
     cam_data.dof.use_dof = False
 
     cam_obj = bpy.data.objects.new("HeadCam", cam_data)
+    # 2 -> Cycles samples the camera transform at 5 times across the exposure
+    cam_obj.cycles.motion_steps = 2
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
     return cam_obj
@@ -714,16 +766,13 @@ def pose_camera_static(
     if cam_obj.animation_data:
         cam_obj.animation_data_clear()
     cam_obj.data.lens = lens_mm
-    fwd_np, right_np, up_np = _angles_to_axes_np(
-        math.radians(yaw_deg), math.radians(pitch_deg), math.radians(roll_deg)
-    )
-    rot_mat = Matrix((
-        (float(right_np[0]), float(up_np[0]), float(-fwd_np[0])),
-        (float(right_np[1]), float(up_np[1]), float(-fwd_np[1])),
-        (float(right_np[2]), float(up_np[2]), float(-fwd_np[2])),
-    ))
+    rot_mat = _axes_to_matrix(math.radians(yaw_deg), math.radians(pitch_deg), math.radians(roll_deg))
     cam_obj.location = Vector((x, y, z))
     cam_obj.rotation_euler = rot_mat.to_euler("XYZ")
+
+
+# Exposure sample positions, as fractions of the shutter interval centred on the frame
+_EXPOSURE_FRACTIONS = (-0.5, -0.25, 0.0, 0.25, 0.5)
 
 
 def pose_camera_at_frame(
@@ -732,30 +781,29 @@ def pose_camera_at_frame(
     traj: WalkingTrajectory,
     frame: int,
     fps: int = FPS,
-    keyframe_motion_blur: bool = True,
+    shutter_sec: float | None = None,
 ) -> None:
-    """Pose camera at `frame` and optionally keyframe sub-frame samples for crisp exposure-driven
-    short-shutter motion blur (1/500-1/2000 s)."""
+    """Pose the camera at `frame`. With motion blur on, keys the pose at 5 times across the exposure
+    (`shutter_sec`, centred on the frame) so the blur follows the raw head motion during the exposure."""
     cam_obj.data.lens = LENS_MM
-    if keyframe_motion_blur and scene.render.use_motion_blur:
+    t_c = max(0.0, min(traj.duration, frame / float(fps)))
+    if scene.render.use_motion_blur:
+        if shutter_sec is None:
+            raise ValueError("pose_camera_at_frame: motion blur is on, so the exposure time is needed")
         if cam_obj.animation_data:
             cam_obj.animation_data_clear()
         prev_rot = None
-        # Sub-frame samples around `frame` accurately capture fast saccade velocities & 10-15 Hz heel-strike
-        # bursts within short daylight shutters without Bezier overshoot between integer frames.
-        sub_offsets = (-0.25, 0.0, 0.25)
-        for df in sub_offsets:
-            f = frame + df
-            t = max(0.0, min(traj.duration, f / float(fps)))
-            loc, rot = traj.sample(t)
-            if prev_rot is not None:
-                rot = rot.to_matrix().to_euler("XYZ", prev_rot)
+        shutter_frames = shutter_sec * fps
+        for frac in _EXPOSURE_FRACTIONS:
+            df = frac * shutter_frames
+            t = max(0.0, min(traj.duration, (frame + df) / float(fps)))
+            loc, rot_m = traj.sample_exposure(t_c, t)
+            rot = rot_m.to_euler("XYZ") if prev_rot is None else rot_m.to_euler("XYZ", prev_rot)
             prev_rot = rot
             cam_obj.location = loc
             cam_obj.rotation_euler = rot
-            cam_obj.keyframe_insert(data_path="location", frame=f)
-            cam_obj.keyframe_insert(data_path="rotation_euler", frame=f)
-        # Set LINEAR interpolation so short shutter velocity matches exact finite difference around frame
+            cam_obj.keyframe_insert(data_path="location", frame=frame + df)
+            cam_obj.keyframe_insert(data_path="rotation_euler", frame=frame + df)
         if cam_obj.animation_data and cam_obj.animation_data.action:
             act = cam_obj.animation_data.action
             fcurves = getattr(act, "fcurves", None)
@@ -770,8 +818,7 @@ def pose_camera_at_frame(
                     kp.interpolation = "LINEAR"
         scene.frame_set(frame)
     else:
-        t = max(0.0, min(traj.duration, frame / float(fps)))
-        loc, rot = traj.sample(t)
+        loc, rot_m = traj.sample_exposure(t_c, t_c)
         scene.frame_set(frame)
         cam_obj.location = loc
-        cam_obj.rotation_euler = rot
+        cam_obj.rotation_euler = rot_m.to_euler("XYZ")

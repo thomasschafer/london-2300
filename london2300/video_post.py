@@ -1,14 +1,16 @@
-"""Whole-sequence head-cam video finishing pass:
-  1. Motion-aware temporal noise reduction (3-frame sliding window, zero clip-boundary bleed)
-  2. Rare deterministic capture glitches (occasional dropped/duplicated frame like real head-cams)
-  3. Device codec pass (H.264 or HEVC at ~12 Mbps @ 1080p, strict GOP 30, realistic macroblocking on
-     foliage & setts in motion — bitrate scales automatically with resolution for previews).
+"""Whole-sequence head-cam finishing pass, run once over every clip's frames in order:
+  1. Motion-aware temporal noise reduction (3-frame window, reset at each clip's jump cut).
+  2. One encode, as the device's hardware encoder makes it: H.264 High, constant 16 Mbps at 1080p30 (scaled by
+     area for previews), a keyframe every 30 frames, no B-frames, no scene-cut keyframes, no adaptive
+     quantisation, psy tuning or macroblock-tree, BT.709 colour. The 720p phone copy is encoded from the same
+     raw frames in the same pass, so nothing is ever encoded twice.
+  3. The soundtrack (AAC 48 kHz stereo) is muxed in the same pass when `--audio` gives one.
 
-Streams raw RGB24 frames directly into ffmpeg stdin so zero extra intermediate PNGs are written,
-and joins independently rendered Runpod frame ranges seamlessly.
+Frames stream into ffmpeg's stdin as raw RGB, so no intermediate files are written, and independently rendered
+frame ranges join seamlessly.
 
-CLI usage (called by assemble.sh and render.py preview):
-  .venv/bin/python -m london2300.video_post --clips A:frames/clipA B:frames/clipB C:frames/clipC --out renders/final/london-2300.mp4
+  .venv/bin/python -m london2300.video_post --clips A:frames/clipA B:frames/clipB C:frames/clipC \
+      --out renders/final/london-2300.mp4 --phone-out renders/final/london-2300-720p.mp4 [--audio mix.wav]
 """
 
 from __future__ import annotations
@@ -25,13 +27,8 @@ from PIL import Image
 
 from .config import FPS
 
-# Rare deterministic capture glitch timestamps (seconds from clip start) — placed during casual walk
-# moments rather than key architectural holds or climaxes (~1 dropped/duplicated frame per ~25-28 s clip).
-GLITCH_TIMES_BY_CLIP: dict[str, list[float]] = {
-    "A": [16.10],
-    "B": [12.55],
-    "C": [14.25],
-}
+BITRATE_1080P_MBPS = 16.0
+GOP = 30
 
 
 def _list_sorted_pngs(frame_dir: str) -> list[str]:
@@ -101,22 +98,46 @@ def _temporal_nr_frame(
     return num / den[:, :, None]
 
 
+def _h264_args(mbps: float, gop: int) -> list[str]:
+    """Encoder settings of a phone/action-cam hardware H.264 encoder: CBR, fixed GOP, P-frames only, no
+    perceptual tuning (x264's AQ, psy-RD and macroblock-tree are software-encoder features)."""
+    rate = f"{mbps:.3f}M"
+    return [
+        "-c:v", "libx264",
+        "-profile:v", "high",
+        "-preset", "medium",
+        "-b:v", rate, "-minrate", rate, "-maxrate", rate, "-bufsize", f"{mbps:.3f}M",
+        "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-bf", "0",
+        "-x264-params",
+        f"nal-hrd=cbr:keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:aq-mode=0:psy=0:mbtree=0:"
+        "rc-lookahead=0:weightp=0",
+        "-pix_fmt", "yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+        "-movflags", "+faststart",
+    ]
+
+
+def _mbps_for(w: int, h: int, mbps_1080p: float) -> float:
+    """Bitrate for a frame size, scaled from the 1080p rate by area (slightly sublinear, as small frames carry
+    relatively more header overhead) so previews show the same compression character."""
+    return max(0.5, mbps_1080p * ((w * h) / float(1920 * 1080)) ** 0.85)
+
+
 def encode_sequence_with_device_post(
     clip_specs: Sequence[tuple[str, str]],
     out_mp4: str,
+    phone_mp4: str | None = None,
     in_fps: float = float(FPS),
-    out_fps: int = FPS,
-    bitrate_1080p_mbps: float = 12.0,
-    gop: int = 30,
-    codec: str = "h264",
+    bitrate_1080p_mbps: float = BITRATE_1080P_MBPS,
+    gop: int = GOP,
     temporal_nr_strength: float = 0.28,
-    enable_glitches: bool = True,
     check_gaps: bool = True,
+    audio_path: str | None = None,
 ) -> dict[str, float | int | str]:
-    """Run whole-sequence temporal NR, rare capture glitches, and a device-realistic codec pass.
+    """Temporal NR over the whole sequence, then a single device-style encode (plus a 720p copy if
+    `phone_mp4` is given, and the soundtrack if `audio_path` is given).
 
     `clip_specs` is an ordered list of `(clip_id, frames_dir)` pairs (e.g. `[("A", "frames/clipA"), ...]`).
-    Returns encoding telemetry (frames, bitrate_mbps, glitches, elapsed_sec).
     """
     clip_lists: list[tuple[str, list[str]]] = []
     for clip_id, fdir in clip_specs:
@@ -124,95 +145,57 @@ def encode_sequence_with_device_post(
         if check_gaps:
             _check_contiguous(paths, fdir)
         clip_lists.append((clip_id.upper(), paths))
+    if audio_path is not None and not os.path.isfile(audio_path):
+        raise FileNotFoundError(f"Audio track {audio_path} not found")
 
-    # Inspect resolution from first frame
     first_arr = _load_frame_f32(clip_lists[0][1][0])
     h, w, _ = first_arr.shape
-
-    # Scale bitrate proportionally to pixel area (slightly sublinear for low-res codec header overhead)
-    # so low-res previews exhibit the same macroblocking density as 12 Mbps at 1080p!
-    area_ratio = (w * h) / float(1920 * 1080)
-    eff_mbps = max(0.65, bitrate_1080p_mbps * (area_ratio ** 0.85))
-    maxrate_mbps = eff_mbps * 1.28
-    bufsize_mbps = eff_mbps * 1.50
+    main_mbps = _mbps_for(w, h, bitrate_1080p_mbps)
 
     os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
-    if codec.lower() in ("hevc", "h265", "x265"):
-        vcodec = "libx265"
-        codec_args = [
-            "-c:v", vcodec,
-            "-preset", "medium",
-            "-b:v", f"{eff_mbps:.2f}M",
-            "-maxrate", f"{maxrate_mbps:.2f}M",
-            "-bufsize", f"{bufsize_mbps:.2f}M",
-            "-x265-params", f"keyint={gop}:min-keyint={gop}:scenecut=0",
-            "-tag:v", "hvc1",
-        ]
-    else:
-        vcodec = "libx264"
-        codec_args = [
-            "-c:v", vcodec,
-            "-profile:v", "high",
-            "-preset", "medium",
-            "-b:v", f"{eff_mbps:.2f}M",
-            "-maxrate", f"{maxrate_mbps:.2f}M",
-            "-bufsize", f"{bufsize_mbps:.2f}M",
-            "-g", str(gop),
-            "-keyint_min", str(gop),
-            "-sc_threshold", "0",
-            "-bf", "1",
-        ]
-
+    # RGB -> Y'CbCr with the BT.709 matrix into limited range (ffmpeg would otherwise use BT.601)
+    tags = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    to_709 = f"scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p,{tags}"
     cmd = [
         "ffmpeg", "-v", "error", "-y",
-        "-f", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-s", f"{w}x{h}",
-        "-framerate", f"{in_fps:.6f}",
-        "-i", "pipe:0",
-        "-r", str(out_fps),
-        *codec_args,
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        out_mp4,
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-framerate", f"{in_fps:.6f}", "-i", "pipe:0",
     ]
+    if audio_path is not None:
+        cmd += ["-i", audio_path]
+    audio_args = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"] \
+        if audio_path is not None else []
+    if phone_mp4 is not None:
+        ph = 720 if h > 720 else h - (h % 2)
+        pw = int(round(w * ph / h / 2.0)) * 2
+        phone_mbps = _mbps_for(pw, ph, bitrate_1080p_mbps)
+        cmd += [
+            "-filter_complex",
+            f"[0:v]split=2[a][b];[a]{to_709}[main];"
+            f"[b]scale={pw}:{ph}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd,format=yuv420p,{tags}[phone]",
+            "-map", "[main]", *_h264_args(main_mbps, gop), *audio_args, out_mp4,
+            "-map", "[phone]", *_h264_args(phone_mbps, gop), *audio_args, phone_mp4,
+        ]
+    else:
+        cmd += ["-vf", to_709, "-map", "0:v:0", *_h264_args(main_mbps, gop), *audio_args, out_mp4]
 
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
 
     total_frames = 0
-    total_glitches = 0
     try:
-        for clip_id, paths in clip_lists:
+        for _clip_id, paths in clip_lists:
             n = len(paths)
-            glitch_indices: set[int] = set()
-            if enable_glitches and n >= 12:
-                for t_g in GLITCH_TIMES_BY_CLIP.get(clip_id, []):
-                    idx_g = int(round(t_g * in_fps))
-                    if 2 <= idx_g < n - 2:
-                        glitch_indices.add(idx_g)
-
-            # Sliding 3-frame window (prev, curr, next) within each clip so cuts stay crisp
+            # Sliding 3-frame window (prev, curr, next) within each clip so the cuts stay hard
             prev_f: np.ndarray | None = None
             curr_f: np.ndarray = _load_frame_f32(paths[0])
             next_f: np.ndarray | None = _load_frame_f32(paths[1]) if n > 1 else None
-            last_written_u8: np.ndarray | None = None
-
             for idx in range(n):
-                if idx in glitch_indices and last_written_u8 is not None:
-                    # Rare capture glitch: dropped frame replaced by duplicating previous frame
-                    out_u8 = last_written_u8
-                    total_glitches += 1
-                else:
-                    nr_f = _temporal_nr_frame(prev_f, curr_f, next_f, strength=temporal_nr_strength)
-                    out_u8 = np.clip(np.rint(nr_f), 0.0, 255.0).astype(np.uint8)
-                    last_written_u8 = out_u8
-
-                proc.stdin.write(out_u8.tobytes())
+                if curr_f.shape != first_arr.shape:
+                    raise ValueError(f"{paths[idx]} is {curr_f.shape}, expected {first_arr.shape}")
+                nr_f = _temporal_nr_frame(prev_f, curr_f, next_f, strength=temporal_nr_strength)
+                proc.stdin.write(np.clip(np.rint(nr_f), 0.0, 255.0).astype(np.uint8).tobytes())
                 total_frames += 1
-
-                # Advance sliding window
                 prev_f = curr_f
                 curr_f = next_f if next_f is not None else curr_f
                 next_f = _load_frame_f32(paths[idx + 2]) if (idx + 2) < n else None
@@ -229,24 +212,24 @@ def encode_sequence_with_device_post(
     elapsed = time.time() - t0
     size_mb = os.path.getsize(out_mp4) / (1024.0 * 1024.0)
     print(
-        f"Device video post: {total_frames} frames ({w}x{h}) -> {out_mp4} "
-        f"({size_mb:.1f} MB, {vcodec} @ {eff_mbps:.2f} Mbps, GOP {gop}, "
-        f"temporal_nr={temporal_nr_strength:.2f}, glitches={total_glitches}, {elapsed:.1f}s)",
+        f"Device video post: {total_frames} frames ({w}x{h}) -> {out_mp4} ({size_mb:.1f} MB, H.264 CBR "
+        f"{main_mbps:.2f} Mbps, GOP {gop}, temporal_nr={temporal_nr_strength:.2f}, "
+        f"audio={'yes' if audio_path else 'none'}, {elapsed:.1f}s)"
+        + (f"; phone copy -> {phone_mp4}" if phone_mp4 else ""),
         flush=True,
     )
     return {
         "frames": total_frames,
         "width": w,
         "height": h,
-        "bitrate_mbps": eff_mbps,
-        "glitches": total_glitches,
+        "bitrate_mbps": main_mbps,
         "elapsed_sec": elapsed,
         "out": out_mp4,
     }
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Whole-sequence head-cam temporal NR, glitches & device codec encode")
+    ap = argparse.ArgumentParser(description="Whole-sequence head-cam temporal NR and single device-style encode")
     ap.add_argument(
         "--clips",
         nargs="+",
@@ -254,35 +237,32 @@ def main() -> None:
         help="Ordered clip specs as ID:DIR (e.g. A:frames/clipA B:frames/clipB C:frames/clipC)",
     )
     ap.add_argument("--out", required=True, help="Output MP4 path")
+    ap.add_argument("--phone-out", default=None, help="Also write a 720p copy, encoded from the same frames")
+    ap.add_argument("--audio", default=None, help="Soundtrack to mux as AAC 48 kHz stereo")
     ap.add_argument("--in-fps", type=float, default=float(FPS))
-    ap.add_argument("--out-fps", type=int, default=FPS)
-    ap.add_argument("--bitrate", type=float, default=12.0, help="Target bitrate in Mbps at 1080p (default 12.0)")
-    ap.add_argument("--gop", type=int, default=30, help="Keyint / GOP size (default 30)")
-    ap.add_argument("--codec", default="h264", choices=["h264", "hevc"])
+    ap.add_argument("--bitrate", type=float, default=BITRATE_1080P_MBPS, help="Constant bitrate in Mbps at 1080p")
+    ap.add_argument("--gop", type=int, default=GOP, help="Keyframe interval (frames)")
     ap.add_argument("--temporal-nr", type=float, default=0.28, help="Temporal NR blend strength (0 disables)")
-    ap.add_argument("--no-glitches", action="store_true", help="Disable rare dropped/duplicated frame glitches")
     ap.add_argument("--allow-gaps", action="store_true", help="Skip contiguous frame-number check")
     args = ap.parse_args()
 
     specs: list[tuple[str, str]] = []
     for item in args.clips:
-        if ":" in item:
-            cid, fdir = item.split(":", 1)
-        else:
-            cid, fdir = "A", item
+        if ":" not in item:
+            raise SystemExit(f"Clip spec '{item}' must be ID:DIR")
+        cid, fdir = item.split(":", 1)
         specs.append((cid, fdir))
 
     encode_sequence_with_device_post(
         clip_specs=specs,
         out_mp4=args.out,
+        phone_mp4=args.phone_out,
         in_fps=args.in_fps,
-        out_fps=args.out_fps,
         bitrate_1080p_mbps=args.bitrate,
         gop=args.gop,
-        codec=args.codec,
         temporal_nr_strength=args.temporal_nr,
-        enable_glitches=not args.no_glitches,
         check_gaps=not args.allow_gaps,
+        audio_path=args.audio,
     )
 
 

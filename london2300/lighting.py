@@ -391,9 +391,19 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
 
     nt.links.new(comp_rgb.outputs["Result"], glare.inputs["Image"])
 
+    # Keep the render's geometry coverage as the output alpha: the camera post uses it as a true sky mask (hazy
+    # towers can be as blue as the sky, so colour alone can't tell them apart). The colour stays un-premultiplied.
+    set_alpha = nt.nodes.new("CompositorNodeSetAlpha")
+    if hasattr(set_alpha, "mode"):
+        set_alpha.mode = "REPLACE_ALPHA"
+    elif "Type" in set_alpha.inputs:
+        set_alpha.inputs["Type"].default_value = "Replace Alpha"
+    nt.links.new(glare.outputs["Image"], set_alpha.inputs["Image"])
+    nt.links.new(alpha_out, set_alpha.inputs["Alpha"])
+
     if hasattr(scene, "compositing_node_group"):
         out = nt.nodes.new("NodeGroupOutput")
-        nt.links.new(glare.outputs["Image"], out.inputs[0])
+        nt.links.new(set_alpha.outputs["Image"], out.inputs[0])
     else:
         out = nt.nodes.new("CompositorNodeComposite")
-        nt.links.new(glare.outputs["Image"], out.inputs["Image"])
+        nt.links.new(set_alpha.outputs["Image"], out.inputs["Image"])
