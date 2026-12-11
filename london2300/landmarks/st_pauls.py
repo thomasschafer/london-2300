@@ -1028,12 +1028,12 @@ def _build_real_churchyard_gardens_and_railings(osm: OsmData, mats: MaterialPale
             extrude_polygon(f"Churchyard_Kerb_{wid}", kerb_ring, 0.0, 0.18, mats.stpauls_portland_trim, mats.stpauls_portland_trim, coll)
         # Lush summer green lawn slightly raised inside kerb (z = 0..0.12 m)
         extrude_polygon(f"Churchyard_Lawn_{wid}", poly, 0.0, 0.12, mats.churchyard_lawn, mats.churchyard_lawn, coll)
-        # Rich dark earth flowerbed border tucked around the inner rim of the NE lawns & One New Change garden
-        # (populated with dense 3D perennial grass & lavender tufts in foliage.py!)
+        # Warm pale dry-climate limestone gravel margin tucked around the inner rim of the NE meadow beds
+        # (populated with dry summer-gold meadow grasses, creeping thyme & lavender in foliage.py!)
         if wid in (327242732, 1216264602, 1216264603, 1216264605):
             border_ring = poly.buffer(-0.20, join_style=2).difference(poly.buffer(-1.30, join_style=2))
             if border_ring.geom_type == "Polygon" and border_ring.area > 4.0:
-                extrude_polygon(f"Churchyard_FlowerBorder_{wid}", border_ring, 0.10, 0.16, mats.soil_mulch, mats.soil_mulch, coll)
+                extrude_polygon(f"Churchyard_FlowerBorder_{wid}", border_ring, 0.10, 0.14, mats.churchyard_path, mats.churchyard_path, coll)
 
     # 2. Warm buff bound-stone garden walkway surface inside St Paul's Churchyard (distinguishes the
     # intimate churchyard paths from the outer York-stone City pavements!)

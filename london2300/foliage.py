@@ -779,19 +779,19 @@ def _build_broadleaf_perennial_mesh(name: str, seed: int, leaf_mat: bpy.types.Ma
     return me
 
 
-def _build_lawn_turf_patch_mesh(name: str, seed: int, grass_mat: bpy.types.Material, straw_mat: bpy.types.Material) -> bpy.types.Mesh:
-    """Instanced 3D summer lawn turf sward mat (95 fine curved short grass blades across a ~0.92 m
-    overlapping disc) so St Paul's Churchyard lawns read with continuous blade-level relief and soft edges."""
+def _build_lawn_turf_patch_mesh(name: str, seed: int, gold_mat: bpy.types.Material, sage_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Instanced 3D dry summer-gold meadow grass tuft (85 arched sun-cured golden-straw & pale
+    sage-olive meadow stalks across a ~0.95 m disc, height 0.10-0.28 m) for St Paul's Churchyard."""
     rng = random.Random(seed)
     bm = bmesh.new()
-    for i in range(95):
-        r = math.sqrt(rng.random()) * 0.46
+    for i in range(85):
+        r = math.sqrt(rng.random()) * 0.48
         ang = rng.uniform(0.0, 2.0 * math.pi)
         px, py = math.cos(ang) * r, math.sin(ang) * r
         az = rng.uniform(0.0, 2.0 * math.pi)
-        bh = rng.uniform(0.042, 0.095)
-        lean = rng.uniform(0.025, 0.068)
-        bw = rng.uniform(0.005, 0.010)
+        bh = rng.uniform(0.095, 0.275)
+        lean = rng.uniform(0.06, 0.16)
+        bw = rng.uniform(0.0055, 0.011)
         ca, sa = math.cos(az), math.sin(az)
         rx, ry = -sa * bw, ca * bw
         v0 = bm.verts.new((px - rx, py - ry, -0.005))
@@ -799,7 +799,7 @@ def _build_lawn_turf_patch_mesh(name: str, seed: int, grass_mat: bpy.types.Mater
         v2 = bm.verts.new((px + ca * lean, py + sa * lean, bh))
         try:
             f = bm.faces.new((v0, v1, v2))
-            f.material_index = 1 if i % 7 == 0 else 0
+            f.material_index = 1 if i % 4 == 0 else 0
             f.smooth = True
         except ValueError:
             pass
@@ -807,8 +807,38 @@ def _build_lawn_turf_patch_mesh(name: str, seed: int, grass_mat: bpy.types.Mater
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
-    me.materials.append(grass_mat)
-    me.materials.append(straw_mat)
+    me.materials.append(gold_mat)
+    me.materials.append(sage_mat)
+    return me
+
+
+def _build_thyme_cushion_mesh(name: str, seed: int, leaf_mat: bpy.types.Material, bloom_mat: bpy.types.Material) -> bpy.types.Mesh:
+    """Low mounded Mediterranean creeping-thyme cushion (~0.75 m wide, 0.10 m tall) with silvery-sage
+    foliage pads and tiny dusty-mauve summer blooms for St Paul's dry gravel/meadow gardens."""
+    rng = random.Random(seed)
+    bm = bmesh.new()
+    for i in range(28):
+        r = math.sqrt(rng.random()) * 0.36
+        a = rng.uniform(0.0, 2.0 * math.pi)
+        px, py = math.cos(a) * r, math.sin(a) * r
+        pz = 0.02 + 0.075 * max(0.0, 1.0 - (r / 0.40) ** 2)
+        cr = rng.uniform(0.06, 0.115)
+        ret = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
+        is_bloom = (i % 3 == 0)
+        for v in ret["verts"]:
+            v.co.x = px + v.co.x * cr * rng.uniform(0.85, 1.2)
+            v.co.y = py + v.co.y * cr * rng.uniform(0.85, 1.2)
+            v.co.z = pz + v.co.z * cr * 0.48
+        for v in ret["verts"]:
+            for f in v.link_faces:
+                f.material_index = 1 if is_bloom else 0
+                f.smooth = False
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(leaf_mat)
+    me.materials.append(bloom_mat)
     return me
 
 
@@ -1031,8 +1061,8 @@ def build_foliage(
             ("RainGarden_Threadneedle_E", 48.0, 35.8, 5.8, 2.4, 24.5, 0.24),
             ("RainGarden_Cornhill_W", 23.0, -2.5, 5.8, 2.4, -8.0, 0.26),
             ("RainGarden_Cornhill_E", 51.5, 8.2, 4.6, 2.1, -6.0, 0.24),
-            ("RainGarden_Walbrook_E", -9.5, -8.0, 5.4, 2.1, -22.0, 0.20),
-            ("RainGarden_Walbrook_W", -45.5, -2.8, 5.6, 2.2, 12.0, 0.20),
+            ("RainGarden_Walbrook_E", -9.5, -11.4, 5.0, 2.0, -22.0, 0.20),
+            ("RainGarden_Walbrook_W", -46.5, -5.8, 5.0, 2.0, 12.0, 0.20),
             ("RainGarden_Princes_E", -17.5, 11.2, 4.2, 1.8, -10.0, 0.22),
             ("RainGarden_Princes_W", -34.5, 11.4, 5.2, 2.0, -7.0, 0.22),
             ("RainGarden_PoultryMouth_N", -54.0, 12.6, 4.4, 1.9, -14.0, 0.22),
@@ -1053,9 +1083,9 @@ def build_foliage(
             ("Tree_StonePine_PoultryFar", proto_pine, -104.5, 24.6, 0.95, 200.0),
             ("Tree_HolmOak_MansionHouseSt", proto_holm, -34.5, 11.4, 0.92, 40.0),
             ("Tree_HolmOak_RoyalExchS", proto_holm, 51.6, 8.2, 0.92, 155.0),
-            ("Tree_HolmOak_WalbrookW", proto_holm, -45.6, -2.8, 0.88, 260.0),
+            ("Tree_HolmOak_WalbrookW", proto_holm, -46.5, -5.8, 0.88, 260.0),
             ("Tree_HolmOak_PoultryMid", proto_holm, -84.0, 19.2, 0.86, 95.0),
-            ("Tree_Olive_WalbrookE", proto_olive, -9.5, -8.0, 0.98, 18.0),
+            ("Tree_Olive_WalbrookE", proto_olive, -9.5, -11.4, 0.98, 18.0),
             ("Tree_Olive_PrincesE", proto_olive, -17.5, 11.2, 0.90, 132.0),
             ("Tree_Olive_No1PoultryCorner", proto_olive, -72.0, 1.8, 0.94, 240.0),
         ]
@@ -1148,8 +1178,15 @@ def build_foliage(
 
     _add_fallen_leaves(fallen_spots[:10], dry_leaf_mat, coll, rng)
 
-    # Clip C: lush layered perennial flower borders + instanced 3D summer turf patches across churchyard lawns!
+    # Clip C: dry summer-gold meadow, creeping thyme cushions & lavender gravel borders at St Paul's!
     if clip_u == "C":
+        meadow_gold_mat = _make_simple_mat("meadow_summer_gold", (0.36, 0.28, 0.125), rough=0.84)
+        meadow_wheat_mat = _make_simple_mat("meadow_pale_wheat", (0.44, 0.36, 0.185), rough=0.86)
+        thyme_leaf_mat = _make_simple_mat("creeping_thyme_leaf", (0.115, 0.14, 0.088), rough=0.82)
+        thyme_bloom_mat = _make_simple_mat("creeping_thyme_bloom", (0.24, 0.14, 0.23), rough=0.78)
+        dry_sedge_mesh = _build_feathery_grass_mesh("Proto_DryMeadowSedge", 611, radius=0.46, height=0.46, leaf_mat=meadow_gold_mat, straw_mat=meadow_wheat_mat)
+        thyme_mesh = _build_thyme_cushion_mesh("Proto_CreepingThyme", 612, leaf_mat=thyme_leaf_mat, bloom_mat=thyme_bloom_mat)
+
         border_runs = (
             ((-575.5, 102.4), (-599.5, 100.6), 34),
             ((-563.8, 108.5), (-571.8, 101.2), 18),
@@ -1163,7 +1200,7 @@ def build_foliage(
                 u = (k + 0.5) / count
                 wx = x0 + (x1 - x0) * u + rng.uniform(-0.34, 0.34)
                 wy = y0 + (y1 - y0) * u + rng.uniform(-0.34, 0.34)
-                gmesh = perennial_meshes[1] if (k % 3 == 0) else rng.choice(perennial_meshes)
+                gmesh = perennial_meshes[1] if (k % 3 == 0) else (thyme_mesh if k % 3 == 1 else dry_sedge_mesh)
                 gobj = bpy.data.objects.new(f"ChurchyardBorderPlant_{t_idx}", gmesh)
                 gobj.location = (wx, wy, 0.13)
                 gobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
@@ -1172,36 +1209,35 @@ def build_foliage(
                 link_obj(gobj, coll)
                 t_idx += 1
 
-        # Instanced 3D grass-blade turf patches across the visible St Paul's Churchyard lawns & kerb rims!
-        turf_a = _build_lawn_turf_patch_mesh("Proto_TurfPatch_A", 701, mats.leaf_rain_garden, straw_mat)
-        turf_b = _build_lawn_turf_patch_mesh("Proto_TurfPatch_B", 702, mats.leaf_london_plane, straw_mat)
+        # Instanced 3D dry summer-gold meadow grass tufts & creeping-thyme cushions across St Paul's lawns!
+        turf_a = _build_lawn_turf_patch_mesh("Proto_MeadowPatch_A", 701, meadow_gold_mat, meadow_wheat_mat)
+        turf_b = _build_lawn_turf_patch_mesh("Proto_MeadowPatch_B", 702, meadow_wheat_mat, thyme_leaf_mat)
         lawn_zones = (
-            # Middle NE lawn directly visible in churchyard_gardens & st_pauls_close_approach
-            (-599.0, -576.0, 88.5, 101.8, 520),
-            # East lawn right inside the NE Gate
-            (-572.0, -560.5, 90.0, 103.0, 220),
-            # Lawn around St Paul's Cross
-            (-614.0, -601.5, 85.0, 96.0, 180),
-            # North lawn border under London planes
-            (-605.0, -572.0, 108.5, 114.5, 240),
+            (-599.0, -576.0, 88.5, 101.8, 460),
+            (-572.0, -560.5, 90.0, 103.0, 200),
+            (-614.0, -601.5, 85.0, 96.0, 160),
+            (-605.0, -572.0, 108.5, 114.5, 220),
         )
-        # Keep picnic blanket footprints clear of tall grass blades
         blankets = ((-589.5, 95.8), (-566.5, 95.0), (-608.5, 89.5), (-583.5, 112.2))
         ti = 0
         for x0, x1, y0, y1, count in lawn_zones:
             for _ in range(count):
                 gx = rng.uniform(x0, x1)
                 gy = rng.uniform(y0, y1)
-                if any(math.hypot(gx - bx, gy - by) < 1.15 for bx, by in blankets):
+                if any(math.hypot(gx - bx, gy - by) < 1.20 for bx, by in blankets):
                     continue
-                # Create natural worn bare patches by skipping small organic pockets
-                if math.sin(gx * 0.45) * math.cos(gy * 0.45) > 0.72:
+                # Leave natural pale gravel pockets clear of tall meadow grass!
+                if math.sin(gx * 0.42) * math.cos(gy * 0.42) > 0.56:
                     continue
-                tobj = bpy.data.objects.new(f"LawnTurf_{ti}", turf_a if ti % 2 == 0 else turf_b)
+                if ti % 9 == 0:
+                    tobj = bpy.data.objects.new(f"MeadowThyme_{ti}", thyme_mesh)
+                    sc = rng.uniform(0.80, 1.35)
+                else:
+                    tobj = bpy.data.objects.new(f"LawnMeadow_{ti}", turf_a if ti % 2 == 0 else turf_b)
+                    sc = rng.uniform(0.85, 1.40)
                 tobj.location = (gx, gy, 0.115)
                 tobj.rotation_euler = (0.0, 0.0, rng.uniform(0.0, 2.0 * math.pi))
-                sc = rng.uniform(0.85, 1.45)
-                tobj.scale = (sc, sc, rng.uniform(0.75, 1.35))
+                tobj.scale = (sc, sc, rng.uniform(0.75, 1.30))
                 link_obj(tobj, coll)
                 ti += 1
 

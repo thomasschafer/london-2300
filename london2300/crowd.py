@@ -237,6 +237,7 @@ def build_crowd_and_vehicles(
     mats: MaterialPalette,
     seating_spots: list[tuple[float, float, float]],
     clip: str = "A",
+    walbrook_seating: list[tuple[float, float, float, float]] | None = None,
 ) -> tuple[bpy.types.Collection, StreetLife]:
     """Populate the active clip's streetscape with photorealistic MakeHuman pedestrians
     (varied ages, ethnicities, builds, close passersby walking in both directions, conversing
@@ -281,12 +282,12 @@ def build_crowd_and_vehicles(
             ([(24.0, 14.5), (48.0, 22.0), (66.0, 24.0)], 1.38, "m", "young", "african", False, None, "backpack"),
             # 9. Mid-plaza pedestrian near Wellington / Royal Exchange steps
             ([(58.0, 14.0), (38.0, 15.5), (22.0, 11.5)], 1.28, "f", "middle", "caucasian", False, None, "phone_r"),
-            # 10. Porter with powered Carry Exoskeleton carrying modular crate along Mansion House margin (clear of bench!)
-            ([(-24.0, -2.8), (-2.0, -2.0), (24.0, -1.6)], 1.16, "m", "middle", "caucasian", False, "carry", "exo_crate"),
-            # 11. Pedestrian crossing Mansion House south side toward camera (clear of Mansion House bench!)
-            ([(20.0, -2.6), (-2.0, -3.0), (-22.0, -2.2)], 1.30, "f", "young", "mixed_sc", False, None, "tote_l"),
-            # 12. Older gentleman strolling along Cornhill / Mansion House
-            ([(-18.0, -6.5), (4.0, -10.5), (22.0, -15.5)], 1.08, "m", "old", "caucasian", False, None, "none"),
+            # 10. Porter with powered Carry Exoskeleton carrying modular crate along Mansion House north promenade (clear of Walbrook!)
+            ([(-26.0, 2.6), (-2.0, 0.6), (24.0, -0.8)], 1.16, "m", "middle", "caucasian", False, "carry", "exo_crate"),
+            # 11. Pedestrian crossing north of Walbrook toward Mansion House plaza
+            ([(20.0, -1.5), (-2.0, -1.2), (-24.0, 2.4)], 1.30, "f", "young", "mixed_sc", False, None, "tote_l"),
+            # 12. Older gentleman strolling along Cornhill / Mansion House south side of Walbrook
+            ([(-18.0, -9.8), (2.0, -12.8), (18.0, -19.5)], 1.08, "m", "old", "caucasian", False, None, "none"),
             # 13-14. Close Poultry pair walking EAST TOWARD camera (faces camera clearly at t=24..28s!)
             (pair_poultry, 1.26, "f", "young", "caucasian", False, None, "tote_l"),
             (_pair_offset(pair_poultry, 0.78), 1.26, "m", "middle", "african", False, None, "coffee_r"),
@@ -359,22 +360,22 @@ def build_crowd_and_vehicles(
         )
         rob_state.delivery_bots.append(
             robots.build_delivery_bot(
-                "DeliveryBot_1", rmats, waypoints=[(-58.0, 1.4), (-32.0, 0.4), (-10.0, -2.0), (10.0, -8.5)], speed=1.18, livery="ochre", collection=rob_coll
+                "DeliveryBot_1", rmats, waypoints=[(-58.0, 3.6), (-32.0, 2.8), (-8.0, 1.2), (12.0, -4.5)], speed=1.18, livery="ochre", collection=rob_coll
             )
         )
-        # 5. Guided autonomous passenger pods gliding at walking pace on inlaid brass guide strips!
-        pod_lane_a = [(62.0, -0.5), (28.0, 2.2), (-6.0, 0.2), (-46.0, 3.6), (-92.0, 15.2)]
+        # 5. Guided autonomous passenger pods gliding at walking pace on a single narrow inlaid strip!
+        pod_lane_a = [(62.0, 0.4), (28.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)]
         robots.build_guided_lane_strip("GuidedLane_BankPoultry", pod_lane_a, rmats, collection=rob_coll)
         rob_state.pods.append(
             robots.build_passenger_pod(
-                "PassengerPod_A0", rmats, waypoints=[(44.0, 1.0), (24.0, 2.2), (-6.0, 0.2), (-46.0, 3.6), (-92.0, 15.2)],
+                "PassengerPod_A0", rmats, waypoints=[(44.0, 1.8), (24.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)],
                 speed=1.85, livery="burgundy", seed=410, with_passengers=True, collection=rob_coll
             )
         )
         # Second pod gliding smoothly past Mansion House and down Poultry ahead of camera
         rob_state.pods.append(
             robots.build_passenger_pod(
-                "PassengerPod_A1", rmats, waypoints=[(-4.0, 0.4), (-46.0, 3.6), (-92.0, 15.2), (-124.0, 24.5)],
+                "PassengerPod_A1", rmats, waypoints=[(-4.0, 2.2), (-46.0, 4.8), (-92.0, 15.2), (-124.0, 24.5)],
                 speed=1.82, livery="sage", seed=422, with_passengers=True, collection=rob_coll
             )
         )
@@ -596,6 +597,21 @@ def build_crowd_and_vehicles(
             collection=coll,
         )
         idlers.append(IdlePerson(human=hum, kind="sitting", variant=si))
+
+    # 2b. People seated relaxed on the carved stone steps of the daylit Walbrook channel (Clip A)
+    if walbrook_seating:
+        for wi, (wx, wy, wz_feet, whdg) in enumerate(walbrook_seating):
+            hum = humans.build_human(
+                f"WalbrookSeated_{wi:02d}",
+                seed=620 + seed_off + wi * 31,
+                loc=(wx, wy, wz_feet),
+                heading=whdg,
+                height=rng.uniform(0.95, 1.04),
+                allow_hat=(wi % 2 == 0),
+                carry=rng.choice(("coffee_r", "none", "phone_r", "none")),
+                collection=coll,
+            )
+            idlers.append(IdlePerson(human=hum, kind="sitting", variant=wi + 1))
 
     # 3. Standing conversing groups/pairs (animated idle breathing, gestures & head turns)
     for sti, (px, py, hdg, sex, age_grp, race) in enumerate(standing_specs):

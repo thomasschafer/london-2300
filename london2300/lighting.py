@@ -127,12 +127,12 @@ def setup_daylight(
     # Exposure calibrated for linear HDR handoff (or AgX preview); postprocess.py handles camera AE & tone curve
     scene.view_settings.exposure = -1.10
 
-    # Consistent hazy June morning aerial perspective across 42 m..3,642 m:
-    # foreground (<42 m) stays crisp; near 700 m supertalls sit in ~31% pale atmospheric air;
-    # 1.4 km mid-range towers in ~52% (strong depth separation & scale); farthest 3 km ridges soften into the sky.
+    # Consistent hazy June morning aerial perspective across 42 m..2,842 m:
+    # foreground (<42 m) stays crisp; Rank 1 (~750 m) retains ~68% contrast; Rank 2 (~1.35 km) ~42%;
+    # Rank 3 (2.1-2.7 km) softens to ~14-20% contrast, nearly merging into the pale summer sky.
     world.mist_settings.use_mist = True
     world.mist_settings.start = 42.0
-    world.mist_settings.depth = 3600.0
+    world.mist_settings.depth = 2800.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -202,12 +202,34 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(mist_premult.outputs["Value"], mist_geo.inputs[0])
     nt.links.new(safe_a.outputs["Value"], mist_geo.inputs[1])
 
-    # Beer-Lambert hazy June morning optical depth: exp(-k * mist_geo) with k = 2.45
-    # Foreground stays crisp; 700 m towers gain ~31% pale haze; 1.4 km towers ~52%; 3 km ridges fade into summer sky.
+    # Beer-Lambert optical depth with mild boundary-layer horizon weighting:
+    #   tau = 1.25 * m + 1.90 * m^2  (over mist_start=42 m, mist_depth=2800 m)
+    #   Rank 1 (~750 m) -> ~67% contrast; Rank 2 (~1.35 km) -> ~42%; Rank 3 (2.1-2.7 km) -> ~14-20%,
+    #   nearly merging with the hazy summer sky behind each rank.
+    m_sq = nt.nodes.new("ShaderNodeMath")
+    m_sq.operation = "MULTIPLY"
+    nt.links.new(mist_geo.outputs["Value"], m_sq.inputs[0])
+    nt.links.new(mist_geo.outputs["Value"], m_sq.inputs[1])
+
+    tau_lin = nt.nodes.new("ShaderNodeMath")
+    tau_lin.operation = "MULTIPLY"
+    tau_lin.inputs[1].default_value = 1.25
+    nt.links.new(mist_geo.outputs["Value"], tau_lin.inputs[0])
+
+    tau_quad = nt.nodes.new("ShaderNodeMath")
+    tau_quad.operation = "MULTIPLY"
+    tau_quad.inputs[1].default_value = 1.90
+    nt.links.new(m_sq.outputs["Value"], tau_quad.inputs[0])
+
+    tau_sum = nt.nodes.new("ShaderNodeMath")
+    tau_sum.operation = "ADD"
+    nt.links.new(tau_lin.outputs["Value"], tau_sum.inputs[0])
+    nt.links.new(tau_quad.outputs["Value"], tau_sum.inputs[1])
+
     neg_k_m = nt.nodes.new("ShaderNodeMath")
     neg_k_m.operation = "MULTIPLY"
-    neg_k_m.inputs[1].default_value = -2.45
-    nt.links.new(mist_geo.outputs["Value"], neg_k_m.inputs[0])
+    neg_k_m.inputs[1].default_value = -1.0
+    nt.links.new(tau_sum.outputs["Value"], neg_k_m.inputs[0])
 
     transmittance = nt.nodes.new("ShaderNodeMath")
     transmittance.operation = "EXPONENT"
@@ -219,8 +241,8 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     one_minus_t.inputs[0].default_value = 1.0
     nt.links.new(transmittance.outputs["Value"], one_minus_t.inputs[1])
 
-    # Cap asymptotic haze at ~0.84 so distant ridges soften majestically into hazy summer morning air
-    max_haze = min(0.84, max(0.84, haze_strength))
+    # Cap asymptotic haze at 0.92 so the farthest 2.5-3 km horizon spires nearly merge with the sky
+    max_haze = min(0.92, max(0.92, haze_strength))
     h_geo = nt.nodes.new("ShaderNodeMath")
     h_geo.operation = "MULTIPLY"
     h_geo.use_clamp = True
@@ -247,10 +269,11 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(img_out, geo_atten.inputs["A"])
     nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
 
-    # Inscatter radiance: luminous pale June morning haze blended 50% with sky Environment
+    # Inscatter radiance: luminous pale June morning haze blended 68% with local sky Environment
+    # so farthest ranks merge seamlessly into the actual sky behind them
     haze_sky_blend = nt.nodes.new("ShaderNodeMix")
     haze_sky_blend.data_type = "RGBA"
-    haze_sky_blend.inputs["Factor"].default_value = 0.50
+    haze_sky_blend.inputs["Factor"].default_value = 0.68
     haze_sky_blend.inputs["A"].default_value = (1.06, 1.13, 1.20, 1.0)
     nt.links.new(env_out, haze_sky_blend.inputs["B"])
 

@@ -1158,24 +1158,21 @@ def build_guided_lane_strip(
     rmats: RobotMaterials,
     collection: bpy.types.Collection | None = None,
 ) -> None:
-    """Lay subtle flush inlaid bronze/stone magnetic guide rails along a passenger-pod lane (z=0.004 m)."""
+    """Lay a single subtle narrow flush inlaid bronze-and-stone strip marking the autonomous
+    passenger-pod lane on the level shared surface (no railway-like twin tracks or raised kerbs)."""
     coll = collection or get_collection("Robots")
     bm = bmesh.new()
-    half_gauge = 0.54
-    strip_w = 0.040
+    # Narrow 9 cm flush inlaid bronze guide band (z = 0.0035 m, flush with pale setts & slabs)
+    strip_w = 0.085
     for i in range(len(waypoints) - 1):
         p0 = Vector((waypoints[i][0], waypoints[i][1], 0.0))
         p1 = Vector((waypoints[i + 1][0], waypoints[i + 1][1], 0.0))
         d = p1 - p0
         if d.length < 0.1:
             continue
-        tang = d.normalized()
-        perp = Vector((-tang.y, tang.x, 0.0))
         mid = 0.5 * (p0 + p1)
         ang = math.atan2(d.y, d.x)
-        for sign in (-1.0, 1.0):
-            c = mid + perp * (sign * half_gauge)
-            _bm_box(bm, d.length, strip_w, 0.008, c.x, c.y, 0.004, mat_idx=0, rot_z=ang)
+        _bm_box(bm, d.length + 0.04, strip_w, 0.004, mid.x, mid.y, 0.0035, mat_idx=0, rot_z=ang)
     me = _finish_mesh(name, bm, [rmats.guide_brass])
     obj = bpy.data.objects.new(name, me)
     link_obj(obj, coll)

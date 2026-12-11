@@ -70,13 +70,15 @@ def build_scene(
     setup_daylight(scene)
 
     excluded_ids, landmark_polys = build_landmarks(osm, mats, clip=clip_u)
-    _, walbrook_line = build_streets(osm, mats, landmark_footprints=landmark_polys, clip=clip_u)
+    _, walbrook_line, walbrook_seating = build_streets(osm, mats, landmark_footprints=landmark_polys, clip=clip_u)
     build_context_buildings(osm, mats, exclude_ids=excluded_ids, exclude_footprints=landmark_polys, clip=clip_u)
     vertical_city = build_vertical_city(mats, clip=clip_u)
 
     build_foliage(mats, walbrook_line=walbrook_line, clip=clip_u)
     _, _, seating_spots = build_street_furniture(mats, clip=clip_u)
-    _, street_life = build_crowd_and_vehicles(mats, seating_spots=seating_spots, clip=clip_u)
+    _, street_life = build_crowd_and_vehicles(
+        mats, seating_spots=seating_spots, walbrook_seating=walbrook_seating, clip=clip_u,
+    )
     air_traffic = build_air_traffic(mats, vertical_city, clip=clip_u)
 
     cam_obj = create_walking_camera(scene)
