@@ -320,8 +320,10 @@ def _frosted_light_strip_mat(name: str) -> bpy.types.Material:
     bsdf.inputs["Base Color"].default_value = (0.94, 0.90, 0.80, 1.0)
     bsdf.inputs["Roughness"].default_value = 0.24
     if "Emission Color" in bsdf.inputs:
-        bsdf.inputs["Emission Color"].default_value = (1.0, 0.88, 0.66, 1.0)
-        bsdf.inputs["Emission Strength"].default_value = 2.6
+        bsdf.inputs["Emission Color"].default_value = (1.0, 0.88, 0.64, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = 4.2
+    if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+        m.cycles.emission_sampling = "NONE"
     return m
 
 
@@ -448,6 +450,8 @@ def _emissive_dot_mat(name: str, rgb: tuple[float, float, float], strength: floa
     if "Emission Color" in bsdf.inputs:
         bsdf.inputs["Emission Color"].default_value = (*rgb, 1.0)
         bsdf.inputs["Emission Strength"].default_value = strength
+    if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+        m.cycles.emission_sampling = "NONE"
     return m
 
 
@@ -906,45 +910,30 @@ def _build_humanoid_meshes(
         rmats.fabric_oat,
     ]
 
-    # 1. Tailored Quilted Soft-Shell Torso + Padded Shoulder Yoke + Rib-Knit Turtleneck Collar
+    # 1. Draped Woven-Fabric Work Smock / Tunic Torso over Padded Soft-Shells (ZERO boxy backpack, ZERO mannequin!)
     bm_t = bmesh.new()
-    # Continuous tailored jacket/smock silhouette over a rib-knit flexible hip skirt (40 radial segs!)
-    # Smooth sloped raglan shoulders (zero boxy shelf!) + soft quilted contour ribs + draped tunic hem
+    # Flowing tailored woven work tunic/smock draping gently below the hips (breaks human/mannequin silhouette!)
     torso_st = [
-        (-0.085, 0.108, 0.078, 0.0,  0.004, 2.2, 3),  # rib-knit flexible pelvis/hip gaiter
-        (-0.025, 0.132, 0.092, 0.0,  0.002, 2.3, 3),  # hip flex core
-        (0.032,  0.150, 0.104, 0.0,  0.000, 2.4, 2),  # tailored jacket hem flare (drapes cleanly over hips!)
-        (0.085,  0.138, 0.098, 0.0, -0.001, 2.4, 2),  # tailored waist taper
-        (0.148,  0.134, 0.096, 0.0, -0.002, 2.3, 2),  # subtle quilted baffle seam
-        (0.198,  0.146, 0.106, 0.0, -0.004, 2.4, 2),  # padded mid-torso soft baffle
-        (0.255,  0.148, 0.108, 0.0, -0.004, 2.4, 2),  # subtle chest stitch contour
-        (0.320,  0.160, 0.114, 0.0, -0.004, 2.4, 2),  # padded upper chest shell
-        (0.378,  0.156, 0.106, 0.0,  0.000, 2.2, 2),  # gently sloping raglan upper shoulder!
-        (0.416,  0.128, 0.090, 0.0,  0.003, 2.1, 2),  # soft curved knit collar shoulder slope
-        (0.438,  0.102, 0.078, 0.0,  0.005, 2.1, 0),  # refined matte warm-ceramic collar ring
-        (0.456,  0.068, 0.066, 0.0,  0.005, 2.0, 3),  # rib-knit turtleneck neck gaiter base
-        (0.512,  0.056, 0.056, 0.0,  0.003, 2.0, 3),  # rib-knit neck gaiter top (seamless collar!)
+        (-0.145, 0.168, 0.122, 0.0,  0.008, 2.3, 2),  # draped flared woven smock hem below hips!
+        (-0.070, 0.158, 0.114, 0.0,  0.004, 2.3, 2),  # mid-hip fabric drape
+        (0.025,  0.148, 0.106, 0.0,  0.000, 2.4, 2),  # gentle waist belt line
+        (0.085,  0.140, 0.100, 0.0, -0.002, 2.4, 3),  # woven waist cinch sash
+        (0.148,  0.146, 0.105, 0.0, -0.003, 2.4, 2),  # soft padded mid-torso weave
+        (0.245,  0.158, 0.114, 0.0, -0.004, 2.4, 2),  # padded upper chest weave
+        (0.325,  0.164, 0.118, 0.0, -0.004, 2.4, 1),  # contrasting woven owner-livery shoulder yoke!
+        (0.382,  0.158, 0.108, 0.0,  0.000, 2.2, 1),  # sloping raglan livery yoke
+        (0.420,  0.128, 0.092, 0.0,  0.003, 2.1, 1),  # curved yoke collar
+        (0.440,  0.102, 0.080, 0.0,  0.005, 2.1, 0),  # matte warm-ceramic collar ring
+        (0.458,  0.068, 0.066, 0.0,  0.005, 2.0, 3),  # rib-knit neck gaiter base
+        (0.514,  0.056, 0.056, 0.0,  0.003, 2.0, 3),  # rib-knit neck gaiter top
     ]
     _bm_loft_z(bm_t, torso_st, segs=40, cap_bottom=True, cap_top=True)
 
-    # Subtle vertical front jacket placket seam + warm-ceramic collar accent clasp
-    _bm_box(bm_t, 0.018, 0.016, 0.36, 0.0, -0.108, 0.22, mat_idx=3, bevel=0.005)
-    _bm_box(bm_t, 0.032, 0.014, 0.012, 0.0, -0.095, 0.430, mat_idx=11, bevel=0.003)  # brushed collar clasp
-
-    # Sculpted dorsal ceramic battery/service pack flush-integrated into the upper back
-    # (Dieter Rams appliance details: soft chamfered shell, recessed carry bar, hairline parting seam, tiny status dot)
-    pack_st = [
-        (0.14, 0.088, 0.032, 0.0, 0.118, 2.8, 0),
-        (0.18, 0.108, 0.044, 0.0, 0.128, 3.0, 0),
-        (0.35, 0.106, 0.044, 0.0, 0.130, 3.0, 0),
-        (0.39, 0.084, 0.030, 0.0, 0.118, 2.8, 0),
-    ]
-    _bm_loft_z(bm_t, pack_st, segs=24, cap_bottom=True, cap_top=True)
-    # Recessed brushed-alloy service handle + cooling slot accents on rear pack
-    _bm_box(bm_t, 0.10, 0.014, 0.014, 0.0, 0.174, 0.355, mat_idx=11, bevel=0.004)
-    for vz in (0.22, 0.24, 0.26):
-        _bm_box(bm_t, 0.11, 0.008, 0.006, 0.0, 0.172, vz, mat_idx=4, bevel=0.002)
-    _bm_cyl(bm_t, 0.006, 0.006, 0.008, 0.068, 0.173, 0.355, segs=10, mat_idx=5, rot_x=math.pi * 0.5)
+    # Flush dorsal seam + subtle brushed-alloy rear charge port (NO boxy backpack!)
+    _bm_box(bm_t, 0.018, 0.016, 0.36, 0.0, -0.112, 0.22, mat_idx=3, bevel=0.005)
+    _bm_box(bm_t, 0.036, 0.014, 0.014, 0.0, -0.098, 0.432, mat_idx=11, bevel=0.003)
+    _bm_box(bm_t, 0.092, 0.012, 0.055, 0.0, 0.118, 0.310, mat_idx=0, bevel=0.004)
+    _bm_cyl(bm_t, 0.008, 0.008, 0.008, 0.0, 0.125, 0.310, segs=10, mat_idx=5, rot_x=math.pi * 0.5)
 
     # Rounded raglan knit shoulder cups bridging torso cleanly into upper sleeves (zero exposed metal drums!)
     for sx in (-0.156, 0.156):
@@ -1044,21 +1033,19 @@ def _build_humanoid_meshes(
     ]
     _bm_loft_y(bm_h, head_y_st, segs=36, cap_front=True, cap_back=True)
 
-    # CLEARLY VISIBLE curved horizontal light-strip nestled in a crisp slim dark-anodised bezel
-    # cleanly PROUD of the front ceramic face (y = -0.079 at center -> ZERO burying inside the shell!)
+    # CLEARLY VISIBLE curved horizontal light-strip nestled in a crisp dark-anodised horizontal fascia
+    # clearly proud of the front ceramic face (readable from 15 m — unmistakably a calm 2300 service robot!)
     n_seg_ls = 11
     for k in range(n_seg_ls):
         u0 = -1.0 + 2.0 * (k / n_seg_ls)
         u1 = -1.0 + 2.0 * ((k + 1) / n_seg_ls)
         um = 0.5 * (u0 + u1)
-        lx = um * 0.056
-        ly = -0.078 + 0.014 * (um * um)
-        ang_z = -math.atan(0.028 * um / 0.056)
-        # Crisp slim dark-anodised micro-channel bezel (15 mm tall) framing the light-strip
-        _bm_box(bm_h, 0.013, 0.008, 0.016, lx, ly + 0.0025, 0.116, mat_idx=4, bevel=0.0025, rot_z=ang_z)
-        # Luminous frosted-opal warm cream-amber light-strip (9 mm tall, 3 calm segments!)
-        if abs(abs(um) - 0.56) > 0.08:
-            _bm_box(bm_h, 0.0125, 0.006, 0.0095, lx, ly - 0.0015, 0.116, mat_idx=5, bevel=0.002, rot_z=ang_z)
+        lx = um * 0.064
+        ly = -0.079 + 0.015 * (um * um)
+        ang_z = -math.atan(0.030 * um / 0.064)
+        _bm_box(bm_h, 0.015, 0.009, 0.026, lx, ly + 0.0025, 0.116, mat_idx=4, bevel=0.003, rot_z=ang_z)
+        if abs(abs(um) - 0.58) > 0.07:
+            _bm_box(bm_h, 0.014, 0.007, 0.015, lx, ly - 0.0020, 0.116, mat_idx=5, bevel=0.0025, rot_z=ang_z)
 
     # Two tiny, discreet flush optical micro-apertures (5 mm) cleanly on the outer ceramic chin below the light-strip
     for lx in (-0.028, 0.028):
@@ -1344,102 +1331,95 @@ def build_cable_conservation_rig(
 
     dz_up = max(1.6, cable_anchor_z - rig_loc[2])
 
-    # 1. Taut suspension cables, upper bronze cornice anchor clamps, and translucent protective mesh scrim!
+    # 1. A7: Clearly visible taut suspension cables, upper bronze cornice gantry rail, and protective
+    #    conservation mesh scrim readable from real street walk distance (40-85 m)!
     bm_static = bmesh.new()
+    # Upper bronze cornice anchor gantry rail linking both cable pulley heads
+    _bm_strut(bm_static, (-cable_spread_x * 0.68, 0.25, dz_up), (cable_spread_x * 0.68, 0.25, dz_up), 0.14, 0.14, segs=10, mat_idx=2)
     for sx in (-1.0, 1.0):
-        # Upper bronze cornice anchor clamp & pulley block
-        ax, ay, az = sx * cable_spread_x * 0.5, -0.22, dz_up
-        _bm_box(bm_static, 0.24, 0.26, 0.14, ax, ay, az, mat_idx=2, bevel=0.015)
-        # Taut braided steel/aramid primary suspension cable down to spider rig eye
-        _bm_strut(bm_static, (sx * 0.34, 0.08, 0.28), (ax, ay + 0.12, az - 0.04), 0.014, 0.014, segs=8, mat_idx=1)
-        # Secondary diagonal tension cable for vibration damping
-        _bm_strut(bm_static, (sx * 0.38, 0.18, -0.10), (ax * 1.18, ay + 0.08, az - 0.15), 0.010, 0.010, segs=6, mat_idx=1)
+        ax, ay, az = sx * cable_spread_x * 0.60, 0.25, dz_up
+        _bm_box(bm_static, 0.56, 0.52, 0.34, ax, ay, az, mat_idx=1, bevel=0.025)
+        # Thick taut dark-carbon suspension cables clearly readable against weathered Portland stone!
+        _bm_strut(bm_static, (sx * 0.78, 0.62, 0.55), (ax, ay + 0.16, az - 0.06), 0.062, 0.062, segs=8, mat_idx=1)
+        _bm_strut(bm_static, (sx * 0.96, 0.72, -0.26), (ax * 1.15, ay + 0.14, az - 0.20), 0.044, 0.044, segs=6, mat_idx=1)
 
-    # Lightweight gossamer single-sheet protective conservation mesh hung neatly BELOW the spider legs
-    # (so all 4 spider legs & both poulticing arms remain 100% unobstructed in front of the carving!)
-    scrim_w = max(2.2, cable_spread_x * 0.92)
-    scrim_z_top = -0.68
-    scrim_z_bot = scrim_z_top - min(mesh_drop, 2.2)
-    # Slim bronze perimeter frame bars + open single-quad gossamer woven catch-mesh
-    _bm_strut(bm_static, (-scrim_w * 0.5, 0.30, scrim_z_top), (scrim_w * 0.5, 0.30, scrim_z_top), 0.018, 0.018, segs=8, mat_idx=2)
-    _bm_strut(bm_static, (-scrim_w * 0.5, 0.30, scrim_z_bot), (scrim_w * 0.5, 0.30, scrim_z_bot), 0.016, 0.016, segs=8, mat_idx=2)
+    # Prominent translucent conservation catch-mesh veil framed in slim bronze & dark rods right around work zone!
+    scrim_w = max(5.0, cable_spread_x * 1.55)
+    scrim_z_top = -1.05
+    scrim_z_bot = scrim_z_top - max(mesh_drop, 3.6)
+    _bm_strut(bm_static, (-scrim_w * 0.5, 0.92, scrim_z_top), (scrim_w * 0.5, 0.92, scrim_z_top), 0.072, 0.072, segs=8, mat_idx=2)
+    _bm_strut(bm_static, (-scrim_w * 0.5, 0.92, scrim_z_bot), (scrim_w * 0.5, 0.92, scrim_z_bot), 0.072, 0.072, segs=8, mat_idx=2)
     for sx in (-1.0, 1.0):
-        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.30, scrim_z_top), (sx * scrim_w * 0.5, 0.30, scrim_z_bot), 0.012, 0.012, segs=6, mat_idx=2)
-        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.30, scrim_z_top), (sx * scrim_w * 0.5, -0.35, scrim_z_top + 0.16), 0.009, 0.009, segs=6, mat_idx=1)
-        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.30, scrim_z_bot), (sx * scrim_w * 0.5, -0.35, scrim_z_bot), 0.009, 0.009, segs=6, mat_idx=1)
-    # Single-sheet gossamer catch-scrim quad (never double-walled opaque box!)
-    v0 = bm_static.verts.new((-scrim_w * 0.49, 0.30, scrim_z_bot))
-    v1 = bm_static.verts.new((scrim_w * 0.49, 0.30, scrim_z_bot))
-    v2 = bm_static.verts.new((scrim_w * 0.49, 0.30, scrim_z_top))
-    v3 = bm_static.verts.new((-scrim_w * 0.49, 0.30, scrim_z_top))
+        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.92, scrim_z_top), (sx * scrim_w * 0.5, 0.92, scrim_z_bot), 0.062, 0.062, segs=8, mat_idx=2)
+        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.92, scrim_z_top), (sx * scrim_w * 0.5, -0.45, scrim_z_top + 0.25), 0.042, 0.042, segs=6, mat_idx=1)
+        _bm_strut(bm_static, (sx * scrim_w * 0.5, 0.92, scrim_z_bot), (sx * scrim_w * 0.5, -0.45, scrim_z_bot), 0.042, 0.042, segs=6, mat_idx=1)
+    # Single-sheet translucent conservation catch-scrim quad
+    v0 = bm_static.verts.new((-scrim_w * 0.49, 0.92, scrim_z_bot))
+    v1 = bm_static.verts.new((scrim_w * 0.49, 0.92, scrim_z_bot))
+    v2 = bm_static.verts.new((scrim_w * 0.49, 0.92, scrim_z_top))
+    v3 = bm_static.verts.new((-scrim_w * 0.49, 0.92, scrim_z_top))
     f_scrim = bm_static.faces.new((v0, v1, v2, v3))
     f_scrim.material_index = 5
 
     m_static = _finish_mesh(f"{name}_cables_mesh", bm_static, mlist)
     _make_part(f"{name}_cables_mesh", m_static, root, (0.0, 0.0, 0.0), coll)
 
-    # 2. Compact Spider-Like Conservation Chassis + 4 Articulated Soft-Footed Stabilizer Legs braced on stone!
+    # 2. Clearly Readable Industrial Spider Conservation Chassis (pale ceramic carapace + dark carbon legs + glowing work bar!)
+    #    Scaled to ~2.0 m body / ~4.0 m splayed spider-leg span so it reads unmistakably on Royal Exchange pediment & St Paul's drum!
     bm_tur = bmesh.new()
-    # Sculpted flattened-octagonal pale ceramic & bronze spider chassis
     body_st = [
-        (-0.22, 0.32, 0.14, 0.0, 0.18, 2.8, 0),
-        (-0.08, 0.42, 0.18, 0.0, 0.18, 3.0, 0),
-        (0.10,  0.42, 0.18, 0.0, 0.18, 3.0, 2),
-        (0.24,  0.34, 0.15, 0.0, 0.18, 2.8, 0),
+        (-0.56, 0.88, 0.48, 0.0, 0.68, 2.8, 1),   # contrasting dark carbon lower hull
+        (-0.18, 1.12, 0.58, 0.0, 0.68, 3.0, 2),   # warm satin-bronze equatorial ring
+        (0.22,  1.12, 0.58, 0.0, 0.68, 3.0, 0),   # crisp pale ceramic carapace (pops against dark sooty stone!)
+        (0.58,  0.84, 0.44, 0.0, 0.68, 2.8, 0),
     ]
     _bm_loft_z(bm_tur, body_st, segs=24)
-    # Calm thin warm-white operational light strip across rear/side housing (visible from street!)
-    _bm_box(bm_tur, 0.28, 0.018, 0.022, 0.0, 0.365, 0.02, mat_idx=4, bevel=0.005)
-    # Small poultice reagent canisters mounted neatly on the spider carapace
-    for cx in (-0.20, 0.20):
-        _bm_cyl(bm_tur, 0.065, 0.065, 0.24, cx, 0.26, 0.02, segs=16, mat_idx=2)
+    # Bright calm warm-amber operational light strip across outer housing (clearly visible from street!)
+    _bm_box(bm_tur, 1.05, 0.075, 0.125, 0.0, 1.26, 0.04, mat_idx=4, bevel=0.015)
+    for cx in (-0.54, 0.54):
+        _bm_cyl(bm_tur, 0.18, 0.18, 0.68, cx, 0.92, 0.06, segs=16, mat_idx=1)
 
-    # 4 splayed articulated spider stabilizer legs arching outward and touching the stone with soft pale pads!
+    # 4 prominent splayed dark-carbon & bronze articulated spider stabilizer legs bracing onto the masonry!
     for sx in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
-            hip = (sx * 0.34, 0.16, sz * 0.14)
-            knee = (sx * 0.78, 0.28, sz * 0.48)
-            foot = (sx * 0.88, -0.32, sz * 0.56)
-            _bm_strut(bm_tur, hip, knee, 0.032, 0.026, segs=10, mat_idx=1)
-            _bm_strut(bm_tur, knee, foot, 0.026, 0.020, segs=10, mat_idx=0)
-            _bm_cyl(bm_tur, 0.042, 0.042, 0.055, knee[0], knee[1], knee[2], segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-            # Soft pale rubberized conservation contact pad resting gently against carved stone!
-            _bm_cyl(bm_tur, 0.085, 0.072, 0.045, foot[0], foot[1] - 0.02, foot[2], segs=16, mat_idx=3, rot_x=math.pi * 0.5)
+            hip = (sx * 0.88, 0.65, sz * 0.36)
+            knee = (sx * 1.92, 1.18, sz * 1.12)
+            foot = (sx * 2.15, -0.45, sz * 1.32)
+            _bm_strut(bm_tur, hip, knee, 0.115, 0.092, segs=10, mat_idx=1)
+            _bm_strut(bm_tur, knee, foot, 0.092, 0.072, segs=10, mat_idx=2)
+            _bm_cyl(bm_tur, 0.15, 0.15, 0.18, knee[0], knee[1], knee[2], segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+            _bm_cyl(bm_tur, 0.22, 0.18, 0.11, foot[0], foot[1] - 0.03, foot[2], segs=16, mat_idx=3, rot_x=math.pi * 0.5)
 
     m_tur = _finish_mesh(f"{name}_spider_body", bm_tur, mlist)
     turret = _make_part(f"{name}_spider_body", m_tur, root, (0.0, 0.0, 0.0), coll)
 
-    # Compact optical photogrammetry scanner head perched on top of spider body
     bm_sc = bmesh.new()
-    _bm_box(bm_sc, 0.16, 0.12, 0.09, 0.0, -0.02, 0.06, mat_idx=0, bevel=0.018)
-    _bm_box(bm_sc, 0.11, 0.015, 0.020, 0.0, -0.082, 0.06, mat_idx=4, bevel=0.004)
+    _bm_box(bm_sc, 0.34, 0.26, 0.20, 0.0, -0.02, 0.12, mat_idx=1, bevel=0.025)
+    _bm_box(bm_sc, 0.24, 0.035, 0.050, 0.0, -0.16, 0.12, mat_idx=4, bevel=0.006)
     m_sc = _finish_mesh(f"{name}_scanner", bm_sc, mlist)
-    scanner_head = _make_part(f"{name}_scanner", m_sc, turret, (0.0, 0.04, 0.26), coll)
+    scanner_head = _make_part(f"{name}_scanner", m_sc, turret, (0.0, 0.10, 0.52), coll)
 
-    # Dual precision articulated soft-tipped poulticing & lime-cleaning arms reaching into -Y stonework!
     bm_au = bmesh.new()
-    _bm_cyl(bm_au, 0.040, 0.040, 0.07, 0.0, 0.0, 0.0, segs=14, mat_idx=1, rot_y=math.pi * 0.5)
-    _bm_strut(bm_au, (0.0, 0.0, 0.0), (0.0, -0.42, 0.0), 0.030, 0.024, segs=12, mat_idx=0)
+    _bm_cyl(bm_au, 0.082, 0.082, 0.14, 0.0, 0.0, 0.0, segs=14, mat_idx=1, rot_y=math.pi * 0.5)
+    _bm_strut(bm_au, (0.0, 0.0, 0.0), (0.0, -0.82, 0.0), 0.064, 0.052, segs=12, mat_idx=2)
     m_au = _finish_mesh(f"{name}_armU", bm_au, mlist)
 
     bm_al = bmesh.new()
-    _bm_cyl(bm_al, 0.032, 0.032, 0.06, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-    _bm_strut(bm_al, (0.0, 0.0, 0.0), (0.0, -0.38, 0.0), 0.024, 0.018, segs=10, mat_idx=1)
-    # Soft pale cellulose poulticing pad gently pressing onto carved relief
-    _bm_cyl(bm_al, 0.058, 0.048, 0.065, 0.0, -0.41, 0.0, segs=16, mat_idx=6, rot_x=math.pi * 0.5)
+    _bm_cyl(bm_al, 0.064, 0.064, 0.12, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_strut(bm_al, (0.0, 0.0, 0.0), (0.0, -0.72, 0.0), 0.052, 0.040, segs=10, mat_idx=1)
+    _bm_cyl(bm_al, 0.12, 0.10, 0.12, 0.0, -0.76, 0.0, segs=16, mat_idx=6, rot_x=math.pi * 0.5)
     m_al = _finish_mesh(f"{name}_armL_poultice", bm_al, mlist)
 
     bm_ar = bmesh.new()
-    _bm_cyl(bm_ar, 0.032, 0.032, 0.06, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-    _bm_strut(bm_ar, (0.0, 0.0, 0.0), (0.0, -0.38, 0.0), 0.024, 0.018, segs=10, mat_idx=1)
-    # Precision soft mist / micro-brush cleaning nozzle
-    _bm_cyl(bm_ar, 0.024, 0.012, 0.11, 0.0, -0.43, 0.0, segs=14, mat_idx=2, rot_x=math.pi * 0.5)
+    _bm_cyl(bm_ar, 0.064, 0.064, 0.12, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_strut(bm_ar, (0.0, 0.0, 0.0), (0.0, -0.72, 0.0), 0.052, 0.040, segs=10, mat_idx=1)
+    _bm_cyl(bm_ar, 0.055, 0.028, 0.22, 0.0, -0.82, 0.0, segs=14, mat_idx=2, rot_x=math.pi * 0.5)
     m_ar = _finish_mesh(f"{name}_armR_brush", bm_ar, mlist)
 
-    arm_l_u = _make_part(f"{name}_armLU", m_au, turret, (0.22, 0.04, 0.04), coll)
-    arm_l_l = _make_part(f"{name}_armLL", m_al, arm_l_u, (0.0, -0.42, 0.0), coll)
-    arm_r_u = _make_part(f"{name}_armRU", m_au, turret, (-0.22, 0.04, 0.04), coll)
-    arm_r_l = _make_part(f"{name}_armRL", m_ar, arm_r_u, (0.0, -0.42, 0.0), coll)
+    arm_l_u = _make_part(f"{name}_armLU", m_au, turret, (0.42, 0.08, 0.06), coll)
+    arm_l_l = _make_part(f"{name}_armLL", m_al, arm_l_u, (0.0, -0.82, 0.0), coll)
+    arm_r_u = _make_part(f"{name}_armRU", m_au, turret, (-0.42, 0.08, 0.06), coll)
+    arm_r_l = _make_part(f"{name}_armRL", m_ar, arm_r_u, (0.0, -0.82, 0.0), coll)
 
     # 3. Ground Work Zone (optional): soft fabric-and-bronze barrier + neat stack of crisp new Portland blocks!
     if ground_zone_loc is not None:
@@ -1547,37 +1527,40 @@ def build_quadruped_porter(
     for sx in (-0.235, 0.235):
         for sy in (-0.38, 0.38):
             _bm_cyl(bm_b, 0.074, 0.074, 0.072, sx, sy, -0.02, segs=18, mat_idx=2, rot_y=math.pi * 0.5)
+    # A6: Full draped woven saddle-cloth apron & WIDE pleated fabric-skirted legs (zero bare skinny stilts!)
+    for sx in (-0.25, 0.25):
+        _bm_box(bm_b, 0.06, 1.02, 0.30, sx, 0.0, -0.10, mat_idx=5, bevel=0.020)
     m_body = _finish_mesh(f"{name}_body", bm_b, mlist)
-    body = _make_part(f"{name}_body", m_body, root, (0.0, 0.0, 1.02), coll)
+    body = _make_part(f"{name}_body", m_body, root, (0.0, 0.0, 0.96), coll)
 
-    # Woven fabric-skirted articulated upper & lower legs (~0.51 m upper + ~0.51 m lower -> ground at Z=0!)
+    # Full flared pleated woven-canvas leg skirts draping cleanly over both upper and lower legs!
     bm_ul = bmesh.new()
     ul_st = [
-        (0.03,  0.056, 0.072, 0.0, 0.000, 2.2, 5),   # pleated woven fabric hip skirt!
-        (-0.12, 0.064, 0.078, 0.0, 0.024, 2.2, 5),   # flared weatherproof leg skirt
-        (-0.30, 0.056, 0.066, 0.0, 0.058, 2.1, 5),   # lower thigh fabric sleeve
-        (-0.46, 0.044, 0.052, 0.0, 0.088, 2.1, 5),   # woven knee gaiter cuff
-        (-0.51, 0.034, 0.040, 0.0, 0.096, 2.0, 2),   # mechanical knee joint
+        (0.05,  0.095, 0.112, 0.0, 0.000, 2.3, 5),   # broad woven hip apron skirt
+        (-0.12, 0.108, 0.125, 0.0, 0.024, 2.3, 5),   # wide pleated bellows fabric skirt!
+        (-0.28, 0.098, 0.114, 0.0, 0.052, 2.2, 5),   # draped mid-thigh canvas shroud
+        (-0.44, 0.082, 0.096, 0.0, 0.078, 2.2, 5),   # pleated knee-skirt cuff
+        (-0.48, 0.064, 0.074, 0.0, 0.086, 2.1, 2),   # concealed knee flex band
     ]
-    _bm_loft_z(bm_ul, ul_st, segs=18)
+    _bm_loft_z(bm_ul, ul_st, segs=20)
     m_ul = _finish_mesh(f"{name}_legU", bm_ul, mlist)
 
     bm_ll = bmesh.new()
     ll_st = [
-        (0.02,  0.042, 0.048, 0.0, 0.094, 2.1, 5),   # upper shin fabric gaiter
-        (-0.14, 0.044, 0.050, 0.0, 0.062, 2.1, 5),   # lower weatherproof leg skirt
-        (-0.32, 0.036, 0.040, 0.0, 0.022, 2.0, 1),   # pale ceramic ankle guard
-        (-0.46, 0.024, 0.028, 0.0, 0.000, 2.0, 2),   # slim mechanical pastern
-        (-0.50, 0.038, 0.044, 0.0, -0.006, 2.0, 3),  # wide soft padded rubber foot touching Z=0!
-        (-0.525, 0.032, 0.038, 0.0, -0.006, 2.0, 3),
+        (0.03,  0.080, 0.092, 0.0, 0.084, 2.2, 5),   # upper shin fabric skirt overlap
+        (-0.14, 0.084, 0.096, 0.0, 0.056, 2.2, 5),   # flared pleated lower-leg canvas skirt!
+        (-0.30, 0.074, 0.086, 0.0, 0.024, 2.1, 5),   # draped ankle gaiter hem
+        (-0.42, 0.052, 0.060, 0.0, 0.004, 2.0, 1),   # pale ceramic weatherproof boot cuff
+        (-0.46, 0.062, 0.072, 0.0, -0.006, 2.0, 3),  # wide soft cushioned rubber hoof pad touching Z=0!
+        (-0.495, 0.056, 0.066, 0.0, -0.006, 2.0, 3),
     ]
-    _bm_loft_z(bm_ll, ll_st, segs=16)
+    _bm_loft_z(bm_ll, ll_st, segs=18)
     m_ll = _finish_mesh(f"{name}_legL", bm_ll, mlist)
 
     legs: dict[str, tuple[bpy.types.Object, bpy.types.Object]] = {}
     for key, sx, sy in (("fl", 0.275, -0.38), ("fr", -0.275, -0.38), ("rl", 0.275, 0.38), ("rr", -0.275, 0.38)):
         up = _make_part(f"{name}_{key}_u", m_ul, body, (sx, sy, -0.02), coll)
-        lo = _make_part(f"{name}_{key}_l", m_ll, up, (0.0, 0.0, -0.50), coll)
+        lo = _make_part(f"{name}_{key}_l", m_ll, up, (0.0, 0.0, -0.46), coll)
         legs[key] = (up, lo)
 
     return QuadrupedPorter(root=root, body=body, legs=legs, waypoints=waypoints, speed=speed, phase=phase)
@@ -1733,12 +1716,10 @@ def build_guided_lane_strip(
     rmats: RobotMaterials,
     collection: bpy.types.Collection | None = None,
 ) -> None:
-    """Lay a single subtle narrow flush inlaid bronze-and-stone strip marking the autonomous
-    passenger-pod lane on the level shared surface (no railway-like twin tracks or raised kerbs)."""
+    """A3: Lay a thin (3.6 cm) flush inlaid dark-bronze strip with a subtle 1.2 cm faintly glowing
+    warm-amber centre hairline marking the walking-pace passenger-pod lane (never a yellow road line!)."""
     coll = collection or get_collection("Robots")
     bm = bmesh.new()
-    # Narrow 9 cm flush inlaid bronze guide band (z = 0.0035 m, flush with pale setts & slabs)
-    strip_w = 0.085
     for i in range(len(waypoints) - 1):
         p0 = Vector((waypoints[i][0], waypoints[i][1], 0.0))
         p1 = Vector((waypoints[i + 1][0], waypoints[i + 1][1], 0.0))
@@ -1747,8 +1728,10 @@ def build_guided_lane_strip(
             continue
         mid = 0.5 * (p0 + p1)
         ang = math.atan2(d.y, d.x)
-        _bm_box(bm, d.length + 0.04, strip_w, 0.004, mid.x, mid.y, 0.0035, mat_idx=0, rot_z=ang)
-    me = _finish_mesh(name, bm, [rmats.guide_brass])
+        _bm_box(bm, d.length + 0.04, 0.044, 0.003, mid.x, mid.y, 0.0020, mat_idx=0, rot_z=ang)
+        _bm_box(bm, d.length + 0.02, 0.016, 0.004, mid.x, mid.y, 0.0026, mat_idx=1, rot_z=ang)
+    # Subtle inlaid satin-bronze strip with dark-bronze borders (understated 2300 guide, never bright white line)
+    me = _finish_mesh(name, bm, [rmats.anodized_dark, rmats.guide_brass])
     obj = bpy.data.objects.new(name, me)
     link_obj(obj, coll)
 
@@ -1764,18 +1747,16 @@ def build_passenger_pod(
     with_luggage: bool = False,
     collection: bpy.types.Collection | None = None,
 ) -> PassengerPod:
-    """A10 2300 London slow-moving autonomous passenger pod (<= 8 km/h, ~2.64 m x 1.46 m x 1.88 m):
-      - Symmetric bidirectional micro-mover: NO windscreen and NO bonnet!
-      - Low step-in timber floor (z = 0.24 m) ringed by a 360-deg soft rubber/fabric bumper skirt
-      - Open-sided airy cabin above waist height: pale ceramic + oiled-wood trim waist panels,
-        4 slim corner pillars supporting a sculpted curved shade-canopy roof
-      - Warm terracotta-woven facing bench seats (2-4 passengers clearly visible from the street!)
-      - Calm thin warm-white/amber status light strip inlaid flush at both symmetric ends."""
+    """A6: Sleek low sculptural 2300 symmetric autonomous lounge pod (<= 8 km/h, ~2.85 m x 1.54 m x 1.76 m):
+      - Zero golf-buggy vertical sticks, zero exposed buggy tyres, zero bonnet, zero windscreen!
+      - Continuous boat-curved pale-ceramic & oiled-timber lower body hugged by a full 360-deg soft
+        elastomer pedestrian bumper skirt concealing the low omni-wheels
+      - Twin sweeping sculpted C-arch bronze & pale-ceramic end portals arching smoothly from the
+        symmetric end bulkheads into a slim floating timber-slatted shade canopy (wide open lounge sides!)
+      - Warm terracotta-upholstered facing lounge sofas carrying 2300 passengers clearly visible from the street
+      - Calm flush warm-amber directional light bars inlaid cleanly at both symmetric ends."""
     coll = collection or get_collection("Robots")
     trim_band = rmats.ceramic_sage if livery == "sage" else rmats.wood_trim
-    # Slots: 0=ceramic_warm, 1=trim_band, 2=anodized_dark, 3=rubber_worn (soft bumper skirt),
-    #        4=wood_trim (floor & trim), 5=upholstery_warm (seats), 6=light_warm (status strip),
-    #        7=fabric_oat (luggage/cushions), 8=alloy_brushed
     mlist = [
         rmats.ceramic_warm, trim_band, rmats.anodized_dark, rmats.rubber_worn,
         rmats.wood_trim, rmats.upholstery_warm, rmats.light_warm, rmats.fabric_oat, rmats.alloy_brushed,
@@ -1787,57 +1768,68 @@ def build_passenger_pod(
 
     bm = bmesh.new()
 
-    # 1. 360-degree soft dark rubber/fabric pedestrian bumper skirt (z = 0.09..0.38 m) — symmetric front/rear!
+    # 1. Low continuous 360-deg soft quilted dark-elastomer bumper skirt concealing wheels cleanly (z = 0.06..0.38 m)
     bumper_st = [
-        (-1.32, 0.56, 0.13, 0.0, 0.24, 3.0, 3),
-        (-1.18, 0.72, 0.15, 0.0, 0.25, 3.4, 3),
-        (0.0,   0.73, 0.15, 0.0, 0.25, 3.4, 3),
-        (1.18,  0.72, 0.15, 0.0, 0.25, 3.4, 3),
-        (1.32,  0.56, 0.13, 0.0, 0.24, 3.0, 3),
+        (-1.42, 0.54, 0.14, 0.0, 0.21, 3.0, 3),
+        (-1.26, 0.74, 0.17, 0.0, 0.22, 3.4, 3),
+        (0.0,   0.77, 0.17, 0.0, 0.22, 3.4, 3),
+        (1.26,  0.74, 0.17, 0.0, 0.22, 3.4, 3),
+        (1.42,  0.54, 0.14, 0.0, 0.21, 3.0, 3),
     ]
-    _bm_loft_y(bm, bumper_st, segs=32)
+    _bm_loft_y(bm, bumper_st, segs=36)
+    # Sculpted lower pale-ceramic boat hull belt above bumper (z = 0.30..0.50 m)
+    hull_low = [
+        (-1.38, 0.52, 0.09, 0.0, 0.40, 3.0, 0),
+        (-1.18, 0.72, 0.10, 0.0, 0.40, 3.4, 0),
+        (0.0,   0.75, 0.10, 0.0, 0.40, 3.4, 0),
+        (1.18,  0.72, 0.10, 0.0, 0.40, 3.4, 0),
+        (1.38,  0.52, 0.09, 0.0, 0.40, 3.0, 0),
+    ]
+    _bm_loft_y(bm, hull_low, segs=36)
 
-    # Low step-in oiled-wood cabin floor deck (z = 0.28 m)
-    _bm_box(bm, 1.32, 2.34, 0.06, 0.0, 0.0, 0.30, mat_idx=4, bevel=0.015)
+    # Low step-in oiled-wood cabin floor deck (z = 0.30 m)
+    _bm_box(bm, 1.38, 2.48, 0.06, 0.0, 0.0, 0.31, mat_idx=4, bevel=0.015)
 
-    # 2. Half-height pale-ceramic & oiled-wood symmetric end bulkheads (NO bonnet, NO windscreen!)
+    # 2. Sculpted symmetric curved end-cowl bulkheads sweeping smoothly UP into curved C-arch canopy portals!
     for sy_sign in (-1.0, 1.0):
-        ey = sy_sign * 1.12
-        # Curved pale-ceramic half-height end cowl (z = 0.36..0.94 m)
-        _bm_box(bm, 1.36, 0.30, 0.58, 0.0, ey, 0.65, mat_idx=0, bevel=0.065)
-        # Warm oiled-wood upper waist rail cap
-        _bm_box(bm, 1.32, 0.24, 0.065, 0.0, ey, 0.95, mat_idx=4, bevel=0.020)
-        # Calm thin flush warm-white status light strip inlaid at both ends
-        _bm_box(bm, 0.66, 0.025, 0.022, 0.0, sy_sign * 1.28, 0.72, mat_idx=6, bevel=0.005)
-        # Subtle corner half-height side cheek wings leaving a wide 1.16 m open-sided step-in doorway!
-        for sx in (-0.66, 0.66):
-            _bm_box(bm, 0.09, 0.54, 0.56, sx, sy_sign * 0.86, 0.64, mat_idx=0, bevel=0.024)
-            _bm_box(bm, 0.10, 0.56, 0.05, sx, sy_sign * 0.86, 0.94, mat_idx=1, bevel=0.014)
+        # Curved rounded ceramic end prow (no boxy square bumper!)
+        prow_st = [
+            (0.36, 0.68, 0.24, 0.0, sy_sign * 1.12, 3.0, 0),
+            (0.68, 0.72, 0.25, 0.0, sy_sign * 1.15, 3.2, 0),
+            (0.94, 0.66, 0.22, 0.0, sy_sign * 1.10, 3.0, 1),
+            (1.02, 0.62, 0.18, 0.0, sy_sign * 1.06, 2.8, 4),
+        ]
+        _bm_loft_z(bm, prow_st, segs=28, cap_bottom=True, cap_top=True)
+        # Prominent flush warm-amber directional light strip inlaid across both symmetric curved prows
+        _bm_box(bm, 0.84, 0.032, 0.038, 0.0, sy_sign * 1.38, 0.72, mat_idx=6, bevel=0.008)
+        # Sweeping sculpted curved C-arch structural hoops curving smoothly from each end prow into the floating roof!
+        for sx in (-0.64, 0.64):
+            arch_pts = [
+                (sx, sy_sign * 1.08, 0.94),
+                (sx * 0.98, sy_sign * 1.16, 1.24),
+                (sx * 0.94, sy_sign * 1.10, 1.52),
+                (sx * 0.88, sy_sign * 0.92, 1.70),
+            ]
+            for ai in range(len(arch_pts) - 1):
+                _bm_strut(bm, arch_pts[ai], arch_pts[ai + 1], 0.072 - ai * 0.008, 0.064 - ai * 0.008, segs=12, mat_idx=0)
+            # Subtle brushed-bronze inner trim accent along arch
+            _bm_strut(bm, (sx * 0.96, sy_sign * 1.04, 0.96), (sx * 0.86, sy_sign * 0.88, 1.68), 0.024, 0.020, segs=8, mat_idx=8)
 
-    # 3. Four slim tapered corner canopy posts + light floating pale-ceramic & timber sun canopy roof!
-    for sx in (-0.64, 0.64):
-        for sy in (-1.08, 1.08):
-            _bm_strut(bm, (sx, sy, 0.92), (sx * 0.90, sy * 0.94, 1.80), 0.032, 0.024, segs=12, mat_idx=2)
-    # Sculpted curved pale-ceramic shade canopy roof with warm timber underside ribs (open-sided below!)
+    # 3. Sleek sculpted floating ceramic & timber-slat lounge canopy roof (low 1.74 m profile — zero boxy buggy top!)
     roof_st = [
-        (1.78, 0.62, 1.10, 0.0, 0.0, 3.2, 4),   # warm timber roof soffit underside
-        (1.83, 0.65, 1.15, 0.0, 0.0, 3.2, 0),   # pale matte ceramic roof perimeter
-        (1.88, 0.58, 1.04, 0.0, 0.0, 2.8, 0),   # gentle dome crown
-        (1.91, 0.36, 0.72, 0.0, 0.0, 2.4, 2),   # flush dark PV / lidar crown cap
+        (1.68, 0.60, 1.02, 0.0, 0.0, 3.2, 4),   # warm oiled-timber soffit underside
+        (1.73, 0.65, 1.10, 0.0, 0.0, 3.2, 0),   # sleek pale matte-ceramic perimeter shell
+        (1.78, 0.56, 0.98, 0.0, 0.0, 2.8, 0),   # aerodynamic low dome crown
+        (1.81, 0.36, 0.74, 0.0, 0.0, 2.4, 2),   # dark flush solar/lidar roof cap
     ]
     _bm_loft_z(bm, roof_st, segs=32, cap_bottom=True, cap_top=True)
 
-    # 4. Warm terracotta-upholstered facing lounge benches (2-4 facing seats, clearly visible in open sides!)
-    for sy, back_y in ((0.64, 0.90), (-0.64, -0.90)):
-        # Timber bench base box + plush warm-woven seat cushion & gently angled backrest
-        _bm_box(bm, 1.12, 0.44, 0.22, 0.0, sy, 0.42, mat_idx=4, bevel=0.018)
-        _bm_box(bm, 1.10, 0.44, 0.11, 0.0, sy, 0.58, mat_idx=5, bevel=0.036)
-        _bm_box(bm, 1.10, 0.12, 0.44, 0.0, back_y, 0.84, mat_idx=5, bevel=0.036)
-        # Slim bronze grab-handle bar along each side cheek
-        for sx in (-0.60, 0.60):
-            _bm_strut(bm, (sx, sy * 0.65, 0.96), (sx, sy * 1.15, 0.96), 0.014, 0.014, segs=8, mat_idx=2)
+    # 4. Warm terracotta-upholstered facing lounge sofas (clearly visible through the wide 1.7 m open sides!)
+    for sy, back_y in ((0.66, 0.94), (-0.66, -0.94)):
+        _bm_box(bm, 1.18, 0.46, 0.22, 0.0, sy, 0.42, mat_idx=4, bevel=0.020)
+        _bm_box(bm, 1.16, 0.46, 0.12, 0.0, sy, 0.58, mat_idx=5, bevel=0.042)
+        _bm_box(bm, 1.16, 0.14, 0.46, 0.0, back_y, 0.85, mat_idx=5, bevel=0.042)
 
-    # Optional woven luggage & strapped market baskets resting on the facing seat!
     if with_luggage:
         _bm_box(bm, 0.42, 0.28, 0.32, -0.24, -0.64, 0.79, mat_idx=7, bevel=0.028, rot_z=0.10)
         _bm_box(bm, 0.44, 0.04, 0.34, -0.24, -0.64, 0.79, mat_idx=4, bevel=0.006, rot_z=0.10)
@@ -1847,17 +1839,16 @@ def build_passenger_pod(
     m_pod = _finish_mesh(f"{name}_hull", bm, mlist)
     _make_part(f"{name}_hull", m_pod, root, (0.0, 0.0, 0.0), coll)
 
-    # 4 recessed compact rubber transit wheels (touching Z = 0.0 cleanly!)
+    # 4 recessed concealed low-profile transit wheels tucked cleanly inside the soft bumper skirt!
     bm_w = bmesh.new()
-    _bm_cyl(bm_w, 0.20, 0.20, 0.11, 0.0, 0.0, 0.0, segs=22, mat_idx=3, rot_y=math.pi * 0.5)
-    _bm_cyl(bm_w, 0.125, 0.125, 0.118, 0.0, 0.0, 0.0, segs=16, mat_idx=8, rot_y=math.pi * 0.5)
-    _bm_cyl(bm_w, 0.060, 0.060, 0.124, 0.0, 0.0, 0.0, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.15, 0.15, 0.09, 0.0, 0.0, 0.0, segs=20, mat_idx=3, rot_y=math.pi * 0.5)
+    _bm_cyl(bm_w, 0.09, 0.09, 0.096, 0.0, 0.0, 0.0, segs=14, mat_idx=8, rot_y=math.pi * 0.5)
     m_w = _finish_mesh(f"{name}_wheel", bm_w, mlist)
 
     wheels: list[bpy.types.Object] = []
-    for sx in (-0.58, 0.58):
-        for sy in (-0.86, 0.86):
-            wheels.append(_make_part(f"{name}_w_{sx:+.0f}_{sy:+.0f}", m_w, root, (sx, sy, 0.20), coll))
+    for sx in (-0.52, 0.52):
+        for sy in (-0.82, 0.82):
+            wheels.append(_make_part(f"{name}_w_{sx:+.0f}_{sy:+.0f}", m_w, root, (sx, sy, 0.15), coll))
 
     passengers: list[dict] = []
     if with_passengers:

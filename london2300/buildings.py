@@ -203,6 +203,126 @@ def _bm_add_organic_foliage(
             f.smooth = True
 
 
+def _get_or_make_building_extras() -> dict[str, bpy.types.Material]:
+    """Create/cache rich A5 & A8 architectural materials: glazed ceramic relief panels, warm lit
+    open shop-interior plaster (eliminating dark empty glass voids!), fruit produce shaders
+    (figs, apricots, olives, melons), and translucent cool-refuge mist curtains."""
+    def _ceramic_mat(name: str, rgb: tuple[float, float, float]) -> bpy.types.Material:
+        if name in bpy.data.materials:
+            return bpy.data.materials[name]
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        nt = m.node_tree
+        bsdf = nt.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.18
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 0.85
+            bsdf.inputs["Coat Roughness"].default_value = 0.08
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        wave = nt.nodes.new("ShaderNodeTexWave")
+        wave.wave_type = "BANDS"
+        wave.bands_direction = "DIAGONAL"
+        wave.inputs["Scale"].default_value = 3.2
+        wave.inputs["Distortion"].default_value = 1.4
+        nt.links.new(geom.outputs["Position"], wave.inputs["Vector"])
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.52
+        bump.inputs["Distance"].default_value = 0.025
+        nt.links.new(wave.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        return m
+
+    def _simple(name: str, rgb: tuple[float, float, float], rough: float = 0.65, emit: float = 0.0) -> bpy.types.Material:
+        if name in bpy.data.materials:
+            return bpy.data.materials[name]
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+        bsdf.inputs["Roughness"].default_value = rough
+        if emit > 0.0 and "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = (*rgb, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = emit
+            if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+                m.cycles.emission_sampling = "NONE"
+        return m
+
+    def _mist_mat(name: str = "CoolRefuge_Mist") -> bpy.types.Material:
+        if name in bpy.data.materials:
+            return bpy.data.materials[name]
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        transp = nt.nodes.new("ShaderNodeBsdfTransparent")
+        diff = nt.nodes.new("ShaderNodeBsdfDiffuse")
+        diff.inputs["Color"].default_value = (0.90, 0.94, 0.96, 1.0)
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 1.8
+        noise.inputs["Detail"].default_value = 5.0
+        nt.links.new(geom.outputs["Position"], noise.inputs["Vector"])
+        mr = nt.nodes.new("ShaderNodeMapRange")
+        mr.clamp = True
+        mr.inputs["From Min"].default_value = 0.28
+        mr.inputs["From Max"].default_value = 0.78
+        mr.inputs["To Min"].default_value = 0.02
+        mr.inputs["To Max"].default_value = 0.16
+        nt.links.new(noise.outputs["Fac"], mr.inputs["Value"])
+        lp = nt.nodes.new("ShaderNodeLightPath")
+        is_cam = lp.outputs["Is Camera Ray"]
+        fac = nt.nodes.new("ShaderNodeMath")
+        fac.operation = "MULTIPLY"
+        nt.links.new(mr.outputs["Result"], fac.inputs[0])
+        nt.links.new(is_cam, fac.inputs[1])
+        # Soft backlit mist glow (only on camera rays -> zero noisy multi-bounce diffuse speckles!)
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Color"].default_value = (0.86, 0.91, 0.95, 1.0)
+        em.inputs["Strength"].default_value = 1.05
+        mix = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(fac.outputs["Value"], mix.inputs["Fac"])
+        nt.links.new(transp.outputs["BSDF"], mix.inputs[1])
+        nt.links.new(em.outputs["Emission"], mix.inputs[2])
+        nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+        if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+            m.cycles.emission_sampling = "NONE"
+        return m
+
+    return {
+        "cer_celadon": _ceramic_mat("CeramicRelief_Celadon", (0.28, 0.44, 0.38)),
+        "cer_cobalt": _ceramic_mat("CeramicRelief_Cobalt", (0.14, 0.26, 0.40)),
+        "cer_ochre": _ceramic_mat("CeramicRelief_Ochre", (0.58, 0.40, 0.20)),
+        "shop_plaster": _simple("ShopInterior_WarmPlaster", (0.44, 0.36, 0.28), rough=0.88, emit=0.045),
+        "shop_light": _simple("ShopInterior_WarmLamp", (1.00, 0.86, 0.62), rough=0.40, emit=1.55),
+        "fruit_fig": _simple("Produce_Figs", (0.16, 0.04, 0.20), rough=0.50),
+        "fruit_apricot": _simple("Produce_Apricots", (0.86, 0.44, 0.08), rough=0.54),
+        "fruit_olive": _simple("Produce_Olives", (0.14, 0.24, 0.06), rough=0.36),
+        "fruit_melon": _simple("Produce_Melons", (0.16, 0.42, 0.12), rough=0.40),
+        "mist": _mist_mat(),
+    }
+
+
+def _bm_add_fruit_mound(bm: bmesh.types.BMesh, cx: float, cy: float, cz: float, rx: float, ry: float, r_fruit: float, n_items: int, mat_idx: int, seed: int) -> None:
+    rng = random.Random(seed)
+    for fi in range(n_items):
+        ox = rng.uniform(-rx * 0.75, rx * 0.75)
+        oy = rng.uniform(-ry * 0.70, ry * 0.70)
+        oz = rng.uniform(0.0, r_fruit * 0.9)
+        ret = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r_fruit * rng.uniform(0.85, 1.15))
+        faces = set()
+        for v in ret["verts"]:
+            v.co.x += cx + ox
+            v.co.y += cy + oy
+            v.co.z += cz + oz
+            for f in v.link_faces:
+                faces.add(f)
+        for f in faces:
+            f.material_index = mat_idx
+            f.smooth = True
+
+
 def _add_grocer_produce_crates(
     bm: bmesh.types.BMesh,
     bx: float,
@@ -213,33 +333,205 @@ def _add_grocer_produce_crates(
     ny: float,
     rot_z: float,
     mat_timber: int,
-    mat_foliage: int,
-    mat_terracotta: int,
-    mat_sandstone: int,
+    mat_fig: int,
+    mat_apricot: int,
+    mat_olive: int,
+    mat_melon: int,
+    seed: int = 1,
 ) -> None:
-    """Place a shaded arcade vertical-farm produce stand: low timber trestle + stacked slatted
-    timber crates overflowing with leafy greens, red tomatoes, and golden citrus/herbs."""
-    # Place inside the deep shaded ground-floor arcade (recessed ~0.55 m behind outer pier line)
-    cx = bx - nx * 0.55
-    cy = by - ny * 0.55
-    # Low timber trestle table
-    _bm_add_box(bm, 2.25, 0.72, 0.08, cx, cy, 0.62, rot_z=rot_z, mat_idx=mat_timber)
-    for lx in (-0.98, 0.98):
-        for ly in (-0.28, 0.28):
-            _bm_add_box(bm, 0.08, 0.08, 0.60, cx + tx * lx + nx * ly, cy + ty * lx + ny * ly, 0.30, rot_z=rot_z, mat_idx=mat_timber)
-    # Three tilted timber produce crates along the trestle + two lower floor crates
-    for ci, (off_t, produce_mat) in enumerate(((-0.72, mat_foliage), (0.0, mat_terracotta), (0.72, mat_sandstone))):
+    """A5: Open grocer display under the shaded arcade overflowing with distinct crates of purple
+    figs, golden apricots, glossy olives, and round green melons + warm wooden display shelves."""
+    cx = bx - nx * 0.34
+    cy = by - ny * 0.34
+    # Rear dark timber produce shelving inside the bay for authentic shop depth
+    for sz in (0.95, 1.55, 2.15):
+        _bm_add_box(bm, 2.40, 0.36, 0.06, bx - nx * 1.78, by - ny * 1.78, sz, rot_z=rot_z, mat_idx=mat_timber)
+    # Sloped timber display trestle right at the arcade threshold (clearly visible from the walk!)
+    _bm_add_box(bm, 2.75, 0.92, 0.09, cx, cy, 0.72, rot_z=rot_z, mat_idx=mat_timber)
+    for lx in (-1.20, 1.20):
+        for ly in (-0.34, 0.34):
+            _bm_add_box(bm, 0.08, 0.08, 0.70, cx + tx * lx + nx * ly, cy + ty * lx + ny * ly, 0.35, rot_z=rot_z, mat_idx=mat_timber)
+    # Four distinct overflowing crates: purple figs, golden apricots, green olives, striped melons!
+    crate_specs = [
+        (-0.98, mat_fig, 0.052, 16),
+        (-0.32, mat_apricot, 0.056, 16),
+        (+0.34, mat_olive, 0.044, 18),
+        (+1.00, mat_melon, 0.135, 6),
+    ]
+    for ci, (off_t, pmat, frad, n_f) in enumerate(crate_specs):
         px = cx + tx * off_t
         py = cy + ty * off_t
-        _bm_add_box(bm, 0.60, 0.48, 0.22, px, py, 0.78, rot_z=rot_z, rot_x=math.radians(12.0), mat_idx=mat_timber)
-        # Overflowing produce mounds inside crate
-        _bm_add_box(bm, 0.50, 0.38, 0.16, px + nx * 0.03, py + ny * 0.03, 0.90, rot_z=rot_z + 0.18, mat_idx=produce_mat)
-        _bm_add_box(bm, 0.34, 0.28, 0.14, px - tx * 0.08 + nx * 0.06, py - ty * 0.08 + ny * 0.06, 0.96, rot_z=rot_z - 0.22, mat_idx=produce_mat)
-    for off_t, produce_mat in ((-0.45, mat_foliage), (0.45, mat_terracotta)):
-        px = cx + tx * off_t + nx * 0.22
-        py = cy + ty * off_t + ny * 0.22
-        _bm_add_box(bm, 0.56, 0.44, 0.28, px, py, 0.15, rot_z=rot_z + 0.06, mat_idx=mat_timber)
-        _bm_add_box(bm, 0.46, 0.36, 0.14, px, py, 0.30, rot_z=rot_z - 0.10, mat_idx=produce_mat)
+        _bm_add_box(bm, 0.62, 0.60, 0.24, px, py, 0.86, rot_z=rot_z, rot_x=math.radians(16.0), mat_idx=mat_timber)
+        _bm_add_fruit_mound(bm, px + nx * 0.06, py + ny * 0.06, 0.98, 0.24, 0.22, frad, n_f, pmat, seed + ci * 17)
+    # Lower floor crates of melons & apricots spilling slightly forward under the arcade
+    for ci, (off_t, pmat, frad, n_f) in enumerate(((-0.56, mat_melon, 0.140, 5), (+0.56, mat_apricot, 0.056, 14))):
+        px = cx + tx * off_t + nx * 0.36
+        py = cy + ty * off_t + ny * 0.36
+        _bm_add_box(bm, 0.68, 0.52, 0.30, px, py, 0.16, rot_z=rot_z + 0.05 * (ci - 0.5), mat_idx=mat_timber)
+        _bm_add_fruit_mound(bm, px, py, 0.34, 0.26, 0.20, frad, n_f, pmat, seed + 90 + ci * 13)
+
+
+def _add_repair_workshop_bay(
+    bm: bmesh.types.BMesh,
+    bx: float,
+    by: float,
+    tx: float,
+    ty: float,
+    nx: float,
+    ny: float,
+    rot_z: float,
+    mat_timber: int,
+    mat_bronze: int,
+    mat_stone: int,
+    mat_lamp: int,
+) -> None:
+    """A5: Open repair & remake workshop bay: heavy timber workbench, sleek articulated robotic
+    repair arm mounted over the bench, a bicycle mounted on a repair stand, and warm overhead lamp."""
+    # Workbench inside the open arcade mouth (recessed ~0.85 m so clearly visible from the street!)
+    wx = bx - nx * 0.95
+    wy = by - ny * 0.95
+    _bm_add_box(bm, 2.30, 0.78, 0.09, wx, wy, 0.88, rot_z=rot_z, mat_idx=mat_timber)
+    for lx in (-1.02, 1.02):
+        for ly in (-0.30, 0.30):
+            _bm_add_box(bm, 0.09, 0.09, 0.86, wx + tx * lx + nx * ly, wy + ty * lx + ny * ly, 0.43, rot_z=rot_z, mat_idx=mat_bronze)
+    # Articulated robotic repair arm mounted on bench left side (clearly readable 3-link arm!)
+    ax, ay = wx - tx * 0.62, wy - ty * 0.62
+    _bm_add_box(bm, 0.24, 0.24, 0.16, ax, ay, 1.00, rot_z=rot_z, mat_idx=mat_bronze)
+    _bm_add_strut(bm, (ax, ay, 1.08), (ax + tx * 0.26 + nx * 0.18, ay + ty * 0.26 + ny * 0.18, 1.62), 0.10, mat_idx=mat_stone)
+    _bm_add_strut(bm, (ax + tx * 0.26 + nx * 0.18, ay + ty * 0.26 + ny * 0.18, 1.62), (ax + tx * 0.72 + nx * 0.14, ay + ty * 0.72 + ny * 0.14, 1.32), 0.08, mat_idx=mat_bronze)
+    # Bicycle mounted on an open repair stand right in the arcade threshold!
+    sx, sy = bx + tx * 0.78 - nx * 0.32, by + ty * 0.78 - ny * 0.32
+    _bm_add_box(bm, 0.48, 0.48, 0.05, sx, sy, 0.025, rot_z=rot_z, mat_idx=mat_bronze)
+    _bm_add_strut(bm, (sx, sy, 0.05), (sx, sy, 1.32), 0.06, mat_idx=mat_bronze)
+    # Elevated composite bicycle frame + two wheels clamped in the repair stand!
+    _bm_add_strut(bm, (sx - tx * 0.50, sy - ty * 0.50, 0.98), (sx + tx * 0.48, sy + ty * 0.48, 1.24), 0.07, mat_idx=mat_stone)
+    for wx_off in (-0.54, 0.54):
+        for k in range(10):
+            a0 = 2.0 * math.pi * k / 10.0
+            a1 = 2.0 * math.pi * (k + 1) / 10.0
+            r = 0.32
+            p_a = (sx + tx * (wx_off + math.cos(a0) * r), sy + ty * (wx_off + math.cos(a0) * r), 0.96 + math.sin(a0) * r)
+            p_b = (sx + tx * (wx_off + math.cos(a1) * r), sy + ty * (wx_off + math.cos(a1) * r), 0.96 + math.sin(a1) * r)
+            _bm_add_strut(bm, p_a, p_b, 0.04, mat_idx=mat_bronze)
+    # Warm glowing workshop linear task lamp suspended over the workbench
+    _bm_add_box(bm, 1.85, 0.16, 0.08, wx, wy, 2.45, rot_z=rot_z, mat_idx=mat_lamp)
+
+
+def _add_cool_refuge_bay(
+    bm: bmesh.types.BMesh,
+    bx: float,
+    by: float,
+    tx: float,
+    ty: float,
+    nx: float,
+    ny: float,
+    rot_z: float,
+    mat_stone: int,
+    mat_bronze: int,
+    mat_water: int,
+    mat_mist: int,
+    mat_lamp: int,
+) -> None:
+    """A5: Open-arcade Public Cool Refuge: carved stone shallow misting/cooling basin, bronze
+    misting arch nozzles, soft feathered cooling mist curtains drifting out into the street, and
+    carved cool stone benches inside."""
+    cx = bx - nx * 0.85
+    cy = by - ny * 0.85
+    # Low carved stone cooling basin & water surface
+    _bm_add_box(bm, 2.10, 0.92, 0.42, cx, cy, 0.21, rot_z=rot_z, mat_idx=mat_stone)
+    _bm_add_box(bm, 1.82, 0.66, 0.06, cx, cy, 0.42, rot_z=rot_z, mat_idx=mat_water)
+    # Overhead bronze misting bar & soft drifting translucent mist curtains at arcade opening!
+    _bm_add_box(bm, 2.40, 0.06, 0.06, bx - nx * 0.25, by - ny * 0.25, 3.35, rot_z=rot_z, mat_idx=mat_bronze)
+    for mi in range(3):
+        off_t = (mi - 1) * 0.72
+        mx = bx + tx * off_t - nx * (0.20 + 0.14 * (mi % 2))
+        my = by + ty * off_t - ny * (0.20 + 0.14 * (mi % 2))
+        _bm_add_box(bm, 0.76, 0.04, 2.05, mx, my, 2.15, rot_z=rot_z, mat_idx=mat_mist)
+    # Warm calm indirect soffit cove lighting inside the cool refuge
+    _bm_add_box(bm, 2.20, 0.22, 0.06, cx - nx * 0.55, cy - ny * 0.55, 3.65, rot_z=rot_z, mat_idx=mat_lamp)
+
+
+def _add_tea_or_clinic_bay(
+    bm: bmesh.types.BMesh,
+    bx: float,
+    by: float,
+    tx: float,
+    ty: float,
+    nx: float,
+    ny: float,
+    rot_z: float,
+    is_tea: bool,
+    mat_timber: int,
+    mat_stone: int,
+    mat_bronze: int,
+    mat_foliage: int,
+    mat_lamp: int,
+) -> None:
+    """A5: Open Tea Room (warm timber counter, pendant glow & woven timber tables under the arcade)
+    or Neighbourhood Clinic (clean pale stone reception desk, warm lit frosted screen & olive pot)."""
+    cx = bx - nx * 1.15
+    cy = by - ny * 1.15
+    if is_tea:
+        # Warm timber service counter + backlit wall shelving inside open arcade
+        _bm_add_box(bm, 2.20, 0.62, 0.96, cx - nx * 0.35, cy - ny * 0.35, 0.48, rot_z=rot_z, mat_idx=mat_timber)
+        _bm_add_box(bm, 2.26, 0.68, 0.06, cx - nx * 0.35, cy - ny * 0.35, 0.98, rot_z=rot_z, mat_idx=mat_stone)
+        # Two woven-timber café tables right under the shaded arcade mouth!
+        for off_t in (-0.68, 0.68):
+            tx_p = bx + tx * off_t - nx * 0.32
+            ty_p = by + ty * off_t - ny * 0.32
+            _bm_add_box(bm, 0.68, 0.68, 0.05, tx_p, ty_p, 0.74, rot_z=rot_z, mat_idx=mat_stone)
+            _bm_add_box(bm, 0.10, 0.10, 0.72, tx_p, ty_p, 0.36, rot_z=rot_z, mat_idx=mat_timber)
+            for cs in (-0.48, 0.48):
+                _bm_add_box(bm, 0.38, 0.38, 0.05, tx_p + tx * cs, ty_p + ty * cs, 0.45, rot_z=rot_z, mat_idx=mat_timber)
+                _bm_add_box(bm, 0.06, 0.38, 0.38, tx_p + tx * (cs * 1.38), ty_p + ty * (cs * 1.38), 0.64, rot_z=rot_z, mat_idx=mat_timber)
+        _bm_add_box(bm, 1.90, 0.18, 0.08, cx, cy, 2.95, rot_z=rot_z, mat_idx=mat_lamp)
+    else:
+        # Clean pale-stone clinic reception desk + soft warm backlit screen + potted indoor plant
+        _bm_add_box(bm, 1.95, 0.65, 1.02, cx - nx * 0.30, cy - ny * 0.30, 0.51, rot_z=rot_z, mat_idx=mat_stone)
+        _bm_add_box(bm, 1.80, 0.08, 1.85, cx - nx * 0.88, cy - ny * 0.88, 1.45, rot_z=rot_z, mat_idx=mat_lamp)
+        _bm_add_box(bm, 0.44, 0.44, 0.46, bx + tx * 0.95 - nx * 0.45, by + ty * 0.95 - ny * 0.45, 0.23, rot_z=rot_z, mat_idx=mat_stone)
+        _bm_add_organic_foliage(bm, bx + tx * 0.95 - nx * 0.45, by + ty * 0.95 - ny * 0.45, 0.85, 0.34, 0.34, 0.48, seed=11, mat_idx=mat_foliage, n_lobes=2)
+
+
+def _add_carved_stone_arch(
+    bm: bmesh.types.BMesh,
+    bx: float,
+    by: float,
+    tx: float,
+    ty: float,
+    nx: float,
+    ny: float,
+    rot_z: float,
+    clear_w: float,
+    spring_z: float,
+    rise_h: float,
+    mat_stone: int,
+    mat_trim: int,
+) -> None:
+    """A8: Robot-carved stepped stone segmental/pointed arch spanning between ground-floor arcade piers
+    with recessed moulding and carved central keystone medallion."""
+    half_w = clear_w * 0.5
+    n_seg = 7
+    for si in range(n_seg):
+        u0 = si / float(n_seg)
+        u1 = (si + 1) / float(n_seg)
+        a0 = math.pi * (1.0 - u0)
+        a1 = math.pi * (1.0 - u1)
+        am = 0.5 * (a0 + a1)
+        s0, z0 = math.cos(a0) * half_w, spring_z + math.sin(a0) * rise_h
+        s1, z1 = math.cos(a1) * half_w, spring_z + math.sin(a1) * rise_h
+        sm, zm = 0.5 * (s0 + s1), 0.5 * (z0 + z1)
+        seg_l = math.hypot(s1 - s0, z1 - z0) + 0.08
+        # Arch voussoir rib
+        px = bx + tx * sm - nx * 0.14
+        py = by + ty * sm - ny * 0.14
+        _bm_add_box(bm, seg_l, 0.72, 0.28, px, py, zm, rot_z=rot_z, mat_idx=mat_stone)
+        # Spandrel fill above arch up to arcade lintel
+        top_z = spring_z + rise_h + 0.24
+        sp_h = max(0.08, top_z - (zm + 0.10))
+        _bm_add_box(bm, seg_l * 0.92, 0.56, sp_h, px - nx * 0.08, py - ny * 0.08, zm + 0.10 + sp_h * 0.5, rot_z=rot_z, mat_idx=mat_stone)
+    # Carved projecting keystone medallion at crown of arch
+    _bm_add_box(bm, 0.34, 0.86, 0.44, bx - nx * 0.08, by - ny * 0.08, spring_z + rise_h + 0.08, rot_z=rot_z, mat_idx=mat_trim)
 
 
 def _build_detailed_2300_building(
@@ -250,53 +542,51 @@ def _build_detailed_2300_building(
     corridor_pts: list[tuple[float, float]] | None = None,
     sign_counter: list[int] | None = None,
 ) -> bpy.types.Object | None:
-    """Build a single multi-material 3D-detailed London 2300 mid-rise infill (or surviving listed
-    Victorian/Edwardian heritage) building mesh.
+    """Build a single multi-material 3D-detailed London 2300 richly ornamented mid-rise infill
+    (or heavily weathered surviving listed Victorian/Edwardian heritage) building mesh.
 
-    2300 Mid-Rise Infill (archetypes 0-3, ~85% of infill):
-      - Pale warm limestone or compacted rammed-earth ground-floor base with deep shaded arcades
-      - Engineered-timber (CLT) upper storeys with pale stone/earth slab bands & deep recessed loggias
-      - Sun-responsive external louvered timber shutters: 75-85% CLOSED on SE sunny facades, mostly open in shade
-      - Upper residential balconies with window-box planting and subtle drying linen laundry
-      - Roofline timber pergolas draped in climbing vines + quiet carved/brass/painted ground signage
-        and vertical-farm produce crates under grocer arcades.
+    2300 Mid-Rise Infill (archetypes 0-3, ~88% of infill, varied 6-8 storeys):
+      - Robot-carved stone/rammed-earth arcade bases with sculpted arched bays & carved keystones
+      - Open visibly used ground-floor bays (repair workshop w/ robot arm & bike, grocer w/ figs/
+        apricots/olives/melons, open cool refuge w/ mist & basin, tea room w/ arcade tables, clinic)
+      - Engineered-timber upper storeys with elaborate diagonal knee-brace brackets & joinery
+      - Glazed ceramic relief spandrel panels (celadon, cobalt, warm ochre)
+      - Sun-responsive external shutters (~80% closed on sunny SE side), lush window boxes,
+        clearly visible drying linen laundry, and vine-draped roofline timber pergolas.
 
-    Surviving Heritage (archetype 4, ~15%):
-      - Heavily weathered listed Victorian/Edwardian Portland stone or sandstone with classical
-        cornices, arched/hooded windows, and slate mansard roof.
+    Surviving Heritage (archetype 4, ~12%):
+      - Heavily weathered listed Victorian/Edwardian dark-sooty Portland stone with classical
+        cornices, arched/hooded windows, and slate mansard roof (no 1990s orange brick!).
     """
     poly = b.polygon.simplify(0.20, preserve_topology=True)
     if poly.is_empty or poly.geom_type != "Polygon" or poly.area < 25.0:
         poly = b.polygon
 
     rng = random.Random(b.osm_id * 31 + 7)
-    is_heritage = _is_heritage_portland(b) or (b.osm_id % 9 == 0)
-
-    # Archetype selection:
-    #   0: 2300 rammed-earth shaded arcade base + engineered-timber CLT uppers + closed sun shutters + vine pergola
-    #   1: 2300 pale limestone arcade base + engineered-timber upper frame + loggias + laundry + vine pergola
-    #   2: 2300 pale limestone & rammed-earth hybrid + deep planted loggias + shutters + vine pergola
-    #   3: 2300 rammed-earth base + pale-stone/timber upper weave + balconies + shutters + vine pergola
-    #   4: surviving heavily weathered listed Victorian/Edwardian heritage Portland/sandstone block
+    # Keep ~12% heavily weathered Victorian/Edwardian Portland stone survivors (avoiding Bank's old orange-brick look)
+    is_heritage = _is_heritage_portland(b) or (b.osm_id % 11 == 0)
     archetype = 4 if is_heritage else (b.osm_id % 4)
+
+    extras = _get_or_make_building_extras()
+    cer_mat = (extras["cer_celadon"], extras["cer_cobalt"], extras["cer_ochre"])[b.osm_id % 3]
 
     upper_wall_mat = {
         0: mats.engineered_timber,
-        1: mats.engineered_timber,
-        2: mats.warm_limestone,
-        3: mats.engineered_timber,
-        4: mats.portland_weathered if (b.osm_id % 2 == 0) else mats.warm_sandstone,
-    }[archetype]
-    trim_mat = {
-        0: mats.warm_limestone,
         1: mats.warm_limestone,
         2: mats.engineered_timber,
         3: mats.rammed_earth,
+        4: mats.portland_weathered,
+    }[archetype]
+    trim_mat = {
+        0: mats.warm_limestone,
+        1: mats.engineered_timber,
+        2: mats.warm_limestone,
+        3: mats.warm_limestone,
         4: mats.portland_clean,
     }[archetype]
     base_mat = {
-        0: mats.rammed_earth,
-        1: mats.warm_limestone,
+        0: mats.warm_limestone,
+        1: mats.rammed_earth,
         2: mats.warm_limestone,
         3: mats.rammed_earth,
         4: mats.portland_dark,
@@ -306,9 +596,10 @@ def _build_detailed_2300_building(
     roof_mat = mats.roof_slate if archetype == 4 else mats.solar_tile
 
     # Material slots:
-    # 0=upper_wall, 1=trim, 2=shutter, 3=base, 4=dark_glass, 5=shop_glass, 6=dark_iron/bronze,
+    # 0=upper_wall, 1=trim, 2=shutter, 3=base, 4=dark_glass, 5=shop_glass, 6=bronze/iron,
     # 7=awning, 8=foliage, 9=roof, 10=engineered_timber, 11=laundry_0, 12=laundry_1, 13=laundry_2,
-    # 14=terracotta(produce), 15=warm_sandstone(produce)
+    # 14=terracotta, 15=ceramic_relief, 16=shop_plaster, 17=shop_lamp,
+    # 18=fruit_fig, 19=fruit_apricot, 20=fruit_olive, 21=fruit_melon, 22=mist, 23=walbrook_water
     mat_slots = [
         upper_wall_mat,
         trim_mat,
@@ -325,7 +616,15 @@ def _build_detailed_2300_building(
         mats.laundry_linens[1],
         mats.laundry_linens[2],
         mats.terracotta_wall,
-        mats.warm_sandstone,
+        cer_mat,
+        extras["shop_plaster"],
+        extras["shop_light"],
+        extras["fruit_fig"],
+        extras["fruit_apricot"],
+        extras["fruit_olive"],
+        extras["fruit_melon"],
+        extras["mist"],
+        mats.walbrook_water,
     ]
 
     bm = bmesh.new()
@@ -348,8 +647,8 @@ def _build_detailed_2300_building(
     if inset_mode:
         # Upper recessed glazed shell (starts above arcade soffit!)
         _bm_extrude_poly(bm, core_poly, gnd_h - 0.15, height, wall_mat_idx=4, roof_mat_idx=9)
-        # Deeply recessed shaded ground-floor shopfront core behind the monumental arcade piers
-        _bm_extrude_poly(bm, arcade_poly, 0.0, gnd_h, wall_mat_idx=5, roof_mat_idx=10)
+        # Warm softly lit open interior back wall behind the shaded arcade (replaces dark empty glass void!)
+        _bm_extrude_poly(bm, arcade_poly, 0.0, gnd_h, wall_mat_idx=16 if not is_heritage else 5, roof_mat_idx=10)
         # Warm timber / limestone arcade ceiling soffit slab spanning from outer piers back to shopfront
         _bm_extrude_poly(bm, poly.buffer(-0.08, join_style=2), gnd_h - 0.45, gnd_h + 0.15, wall_mat_idx=3, roof_mat_idx=10)
     else:
@@ -404,27 +703,35 @@ def _build_detailed_2300_building(
             if min_cd < 26.0:
                 is_corridor_edge = True
 
-        # Select ground-floor use & quiet signage for corridor-facing edges
+        # Select ground-floor use(s) & quiet signage for corridor-facing edges.
+        # Long edges (n_bays >= 5) host two neighbouring distinct shop uses so Grocer, Repair Workshop,
+        # Cool Refuge, Tea Room, and Clinic all appear visibly along every walk corridor.
         edge_sign_key: str | None = None
+        edge_sign_key_b: str | None = None
         if is_corridor_edge and sign_counter is not None:
             edge_sign_key = _SIGN_KEYS[sign_counter[0] % len(_SIGN_KEYS)]
             sign_counter[0] += 1
+            if n_bays >= 5:
+                edge_sign_key_b = _SIGN_KEYS[sign_counter[0] % len(_SIGN_KEYS)]
+                sign_counter[0] += 1
+                sign_slots = [(n_bays // 4, edge_sign_key, "a"), ((3 * n_bays) // 4, edge_sign_key_b, "b")]
+            else:
+                sign_slots = [(n_bays // 2, edge_sign_key, "a")]
             sign_w = min(4.2, max(2.6, bay_w * 0.92))
             sign_h = sign_w * 0.25
-            s_bay = n_bays // 2
-            sx = p0[0] + tx * ((s_bay + 0.5) * bay_w) + nx * 0.32
-            sy = p0[1] + ty * ((s_bay + 0.5) * bay_w) + ny * 0.32
-            # Subtle backing tablet + crisp UV-mapped quiet carved/brass/painted fascia sign
-            add_box(f"ShopSignBack_{b.osm_id}_{ei}", (sign_w + 0.14, 0.10, sign_h + 0.12), (sx - nx * 0.04, sy - ny * 0.04, gnd_h - 0.04), mats.bronze_patina, rot_z=rot_z, collection=coll)
-            add_uv_quad(
-                f"ShopSign_{edge_sign_key}_{b.osm_id}_{ei}",
-                width=sign_w,
-                height=sign_h,
-                loc=(sx + nx * 0.03, sy + ny * 0.03, gnd_h - 0.04),
-                normal_xy=(nx, ny),
-                material=mats.shop_signs[edge_sign_key],
-                collection=coll,
-            )
+            for s_bay, s_key, s_tag in sign_slots:
+                sx = p0[0] + tx * ((s_bay + 0.5) * bay_w) + nx * 0.32
+                sy = p0[1] + ty * ((s_bay + 0.5) * bay_w) + ny * 0.32
+                add_box(f"ShopSignBack_{b.osm_id}_{ei}_{s_tag}", (sign_w + 0.14, 0.10, sign_h + 0.12), (sx - nx * 0.04, sy - ny * 0.04, gnd_h - 0.04), mats.bronze_patina, rot_z=rot_z, collection=coll)
+                add_uv_quad(
+                    f"ShopSign_{s_key}_{b.osm_id}_{ei}_{s_tag}",
+                    width=sign_w,
+                    height=sign_h,
+                    loc=(sx + nx * 0.03, sy + ny * 0.03, gnd_h - 0.04),
+                    normal_xy=(nx, ny),
+                    material=mats.shop_signs[s_key],
+                    collection=coll,
+                )
 
         # Upper-floor horizontal engineered-timber / limestone loggia deck slabs & railings
         for fi in range(n_upper):
@@ -436,51 +743,61 @@ def _build_detailed_2300_building(
                 _bm_add_box(bm, elen + 0.22, 0.58, spandrel_h, mid_x - nx * 0.22, mid_y - ny * 0.22, fz_bot + spandrel_h * 0.5, rot_z=rot_z, mat_idx=0)
                 _bm_add_box(bm, elen + 0.32, 0.72, 0.18, mid_x - nx * 0.12, mid_y - ny * 0.12, fz_bot + spandrel_h + 0.05, rot_z=rot_z, mat_idx=1)
             else:
-                # 2300 deep horizontal loggia slab & timber ceiling soffit
-                _bm_add_box(bm, elen + 0.26, 0.96, 0.34, mid_x - nx * 0.28, mid_y - ny * 0.28, fz_bot + 0.14, rot_z=rot_z, mat_idx=1)
+                # 2300 deep horizontal loggia slab, elaborate timber joinery brackets & glazed ceramic relief panels!
+                _bm_add_box(bm, elen + 0.28, 0.98, 0.34, mid_x - nx * 0.26, mid_y - ny * 0.26, fz_bot + 0.14, rot_z=rot_z, mat_idx=1)
                 _bm_add_box(bm, elen + 0.18, 0.42, spandrel_h * 0.75, mid_x - nx * 0.58, mid_y - ny * 0.58, fz_bot + 0.35 + spandrel_h * 0.35, rot_z=rot_z, mat_idx=0)
+                # Glazed ceramic relief spandrel panels & carved engineered-timber brackets per bay (A8!)
+                for bi_o in range(n_bays):
+                    so = (bi_o + 0.5) * bay_w
+                    ox_p = p0[0] + tx * so
+                    oy_p = p0[1] + ty * so
+                    if fi % 2 == 0:
+                        _bm_add_box(bm, max(0.8, bay_w - pier_w - 0.28), 0.12, 0.62, ox_p - nx * 0.04, oy_p - ny * 0.04, fz_bot + 0.56, rot_z=rot_z, mat_idx=15)
+                    # Diagonal engineered-timber joinery knee-brace brackets flanking every bay pier!
+                    for side_b in (-1.0, 1.0):
+                        pb0 = (p0[0] + tx * (bi_o * bay_w + (0.0 if side_b < 0 else bay_w)) - nx * 0.16, p0[1] + ty * (bi_o * bay_w + (0.0 if side_b < 0 else bay_w)) - ny * 0.16, fz_top - 0.85)
+                        pb1 = (p0[0] + tx * (bi_o * bay_w + (0.58 if side_b < 0 else bay_w - 0.58)) - nx * 0.08, p0[1] + ty * (bi_o * bay_w + (0.58 if side_b < 0 else bay_w - 0.58)) - ny * 0.08, fz_top - 0.12)
+                        _bm_add_strut(bm, pb0, pb1, 0.14, mat_idx=10)
 
-                # Recessed/projecting loggia balustrades, window-box planting & subtle drying linen laundry!
-                if has_loggias and elen >= 7.0 and (fi >= 1 or archetype in (0, 2)):
-                    bal_out = 0.52 if (fi % 2 == 1) else 0.12
+                # Recessed/projecting loggia balustrades, lush window-box planting & clearly visible drying linen laundry!
+                if has_loggias and elen >= 6.0 and (fi >= 1 or archetype in (0, 2)):
+                    bal_out = 0.58 if (fi % 2 == 1) else 0.18
                     if bal_out > 0.25:
-                        _bm_add_box(bm, elen - 0.8, 0.78, 0.20, mid_x + nx * 0.24, mid_y + ny * 0.24, fz_bot + 0.12, rot_z=rot_z, mat_idx=1)
+                        _bm_add_box(bm, elen - 0.8, 0.84, 0.22, mid_x + nx * 0.26, mid_y + ny * 0.26, fz_bot + 0.12, rot_z=rot_z, mat_idx=1)
                     # Slim horizontal bronze/timber loggia guardrail
                     _bm_add_box(bm, elen - 0.8, 0.06, 0.06, mid_x + nx * (bal_out + 0.05), mid_y + ny * (bal_out + 0.05), fz_bot + 1.08, rot_z=rot_z, mat_idx=6)
-                    _bm_add_box(bm, elen - 0.8, 0.05, 0.76, mid_x + nx * (bal_out + 0.04), mid_y + ny * (bal_out + 0.04), fz_bot + 0.64, rot_z=rot_z, mat_idx=10)
+                    _bm_add_box(bm, elen - 0.8, 0.05, 0.72, mid_x + nx * (bal_out + 0.04), mid_y + ny * (bal_out + 0.04), fz_bot + 0.62, rot_z=rot_z, mat_idx=10)
                     for bi in range(n_bays):
                         s = (bi + 0.5) * bay_w
-                        px = p0[0] + tx * s + nx * (bal_out - 0.12)
-                        py = p0[1] + ty * s + ny * (bal_out - 0.12)
+                        px = p0[0] + tx * s + nx * (bal_out - 0.08)
+                        py = p0[1] + ty * s + ny * (bal_out - 0.08)
                         bay_hash = (b.osm_id * 37 + ei * 17 + bi * 23 + fi * 11) % 100
-                        # Irregular varied balcony planting (~34% of bays, asymmetric sizes & offsets — never checkerboard!)
-                        if bay_hash < 34:
+                        # Rich lush overflowing balcony window boxes (~52% of bays!)
+                        if bay_hash < 52:
                             brng = random.Random(b.osm_id * 101 + ei * 31 + fi * 19 + bi * 7)
-                            off_s = brng.uniform(-bay_w * 0.14, bay_w * 0.14)
-                            box_w = bay_w * brng.uniform(0.32, 0.64)
+                            off_s = brng.uniform(-bay_w * 0.12, bay_w * 0.12)
+                            box_w = bay_w * brng.uniform(0.46, 0.74)
                             bx_p = px + tx * off_s
                             by_p = py + ty * off_s
-                            box_mat = 14 if (bay_hash % 3 == 0) else 3  # terracotta or limestone planter
-                            _bm_add_box(bm, box_w, 0.34, brng.uniform(0.24, 0.34), bx_p, by_p, fz_bot + 0.40, rot_z=rot_z, mat_idx=box_mat)
+                            box_mat = 14 if (bay_hash % 2 == 0) else 3
+                            _bm_add_box(bm, box_w, 0.40, brng.uniform(0.28, 0.36), bx_p, by_p, fz_bot + 0.44, rot_z=rot_z, mat_idx=box_mat)
                             _bm_add_organic_foliage(
-                                bm, bx_p + nx * 0.14, by_p + ny * 0.14, fz_bot + brng.uniform(0.68, 0.84),
-                                rx=min(0.74, box_w * 0.52), ry=brng.uniform(0.28, 0.44), rz=brng.uniform(0.24, 0.42),
-                                seed=b.osm_id * 13 + ei * 7 + fi * 19 + bi, mat_idx=8, n_lobes=2,
+                                bm, bx_p - nx * 0.04, by_p - ny * 0.04, fz_bot + brng.uniform(0.74, 0.88),
+                                rx=min(0.68, box_w * 0.44), ry=brng.uniform(0.20, 0.28), rz=brng.uniform(0.22, 0.34),
+                                seed=b.osm_id * 13 + ei * 7 + fi * 19 + bi, mat_idx=8, n_lobes=3,
                             )
-                        # Subtle drying linen laundry hanging on recessed balcony lines on upper residential storeys!
-                        elif has_laundry and fi >= 2 and 62 <= bay_hash < 78 and bay_w >= 3.0:
-                            lx = p0[0] + tx * s + nx * (bal_out - 0.22)
-                            ly = p0[1] + ty * s + ny * (bal_out - 0.22)
-                            # Thin taut drying line
-                            _bm_add_box(bm, bay_w * 0.68, 0.02, 0.02, lx, ly, fz_bot + 1.95, rot_z=rot_z, mat_idx=6)
-                            # 2-3 softly draped muted linen garments/sheets (oat, pale sage, clay)
-                            for li, (l_off, lw, lh) in enumerate(((-0.58, 0.52, 0.86), (0.04, 0.44, 0.72), (0.58, 0.48, 0.80))):
+                        # Clearly visible draped pale-linen drying laundry hanging on balcony rails/lines!
+                        elif fi >= 1 and 56 <= bay_hash < 86 and bay_w >= 2.6:
+                            lx = p0[0] + tx * s + nx * (bal_out + 0.04)
+                            ly = p0[1] + ty * s + ny * (bal_out + 0.04)
+                            _bm_add_box(bm, bay_w * 0.74, 0.025, 0.025, lx, ly, fz_bot + 2.02, rot_z=rot_z, mat_idx=6)
+                            for li, (l_off, lw, lh) in enumerate(((-0.66, 0.62, 1.08), (0.04, 0.54, 0.92), (0.66, 0.58, 1.02))):
                                 lmat = 11 + ((b.osm_id + fi + bi + li) % 3)
                                 _bm_add_box(
-                                    bm, lw, 0.05, lh,
-                                    lx + tx * l_off, ly + ty * l_off, fz_bot + 1.93 - lh * 0.5,
-                                    rot_z=rot_z + 0.04 * (li - 1),
-                                    rot_x=math.radians(4.0 if li % 2 == 0 else -3.0),
+                                    bm, lw, 0.06, lh,
+                                    lx + tx * l_off, ly + ty * l_off, fz_bot + 2.00 - lh * 0.5,
+                                    rot_z=rot_z + 0.05 * (li - 1),
+                                    rot_x=math.radians(6.0 if li % 2 == 0 else -4.0),
                                     mat_idx=lmat,
                                 )
 
@@ -538,18 +855,51 @@ def _build_detailed_2300_building(
                 _bm_add_box(bm, pier_w * 1.34, 0.96, 0.24, px, py, gnd_h - 0.52, rot_z=rot_z, mat_idx=1)
             _bm_add_box(bm, pier_w * 0.92, 0.72, height - gnd_h, px, py, gnd_h + (height - gnd_h) * 0.5, rot_z=rot_z, mat_idx=10 if not is_heritage else 0)
 
-        # Per-bay ground-floor grocer produce crates, window mullions & sun-adapted external shutters!
+        # Per-bay carved stone arcade arches, visibly used active ground floors (A5), mullions & shutters!
         for bi in range(n_bays):
             s = (bi + 0.5) * bay_w
             bx = p0[0] + tx * s
             by = p0[1] + ty * s
 
-            # Recessed ground-floor arcade shopfront mullion
-            _bm_add_box(bm, 0.09, 0.12, gnd_h - 0.65, bx - nx * 2.10 if not is_heritage else bx - nx * 0.30, by - ny * 2.10 if not is_heritage else by - ny * 0.30, (gnd_h - 0.65) * 0.5, rot_z=rot_z, mat_idx=6)
+            # A8: Robot-carved stepped stone arch spanning every ground-floor 2300 arcade bay!
+            if not is_heritage and bay_w >= 2.2:
+                _add_carved_stone_arch(
+                    bm, bx, by, tx, ty, nx, ny, rot_z,
+                    clear_w=max(1.4, bay_w - pier_w * 1.05),
+                    spring_z=gnd_h - 1.38,
+                    rise_h=0.78,
+                    mat_stone=3,
+                    mat_trim=1,
+                )
 
-            # A6: Populate grocer bays with vertical-farm produce crates under the shaded arcade!
-            if edge_sign_key == "grocer" and (bi == n_bays // 2 or (n_bays >= 3 and bi == n_bays // 2 - 1)):
-                _add_grocer_produce_crates(bm, bx, by, tx, ty, nx, ny, rot_z, mat_timber=10, mat_foliage=8, mat_terracotta=14, mat_sandstone=15)
+            # A5: Populate corridor-facing ground-floor bays with real open visibly used 2300 uses!
+            if is_corridor_edge and not is_heritage:
+                if edge_sign_key_b is not None and bi >= n_bays // 2:
+                    use_k = edge_sign_key_b
+                else:
+                    use_k = edge_sign_key or _SIGN_KEYS[(b.osm_id + bi) % len(_SIGN_KEYS)]
+                # Subtle dark-timber rear wall wainscot & shelving inside every open shop bay for depth
+                _bm_add_box(bm, min(2.4, bay_w * 0.76), 0.16, 1.05, bx - nx * 1.92, by - ny * 1.92, 0.525, rot_z=rot_z, mat_idx=10)
+                if use_k == "grocer":
+                    _add_grocer_produce_crates(
+                        bm, bx, by, tx, ty, nx, ny, rot_z,
+                        mat_timber=10, mat_fig=18, mat_apricot=19, mat_olive=20, mat_melon=21,
+                        seed=b.osm_id * 17 + bi * 31,
+                    )
+                elif use_k == "repair_workshop" and (bi == n_bays // 2 or bi % 2 == 0):
+                    _add_repair_workshop_bay(bm, bx, by, tx, ty, nx, ny, rot_z, mat_timber=10, mat_bronze=6, mat_stone=1, mat_lamp=17)
+                elif use_k == "cool_refuge" and (bi == n_bays // 2 or bi % 2 == 0):
+                    _add_cool_refuge_bay(bm, bx, by, tx, ty, nx, ny, rot_z, mat_stone=1, mat_bronze=6, mat_water=23, mat_mist=22, mat_lamp=17)
+                elif use_k == "tea_room":
+                    _add_tea_or_clinic_bay(bm, bx, by, tx, ty, nx, ny, rot_z, is_tea=True, mat_timber=10, mat_stone=1, mat_bronze=6, mat_foliage=8, mat_lamp=17)
+                elif use_k == "clinic" and (bi == n_bays // 2 or bi % 2 == 1):
+                    _add_tea_or_clinic_bay(bm, bx, by, tx, ty, nx, ny, rot_z, is_tea=False, mat_timber=10, mat_stone=1, mat_bronze=6, mat_foliage=8, mat_lamp=17)
+                else:
+                    # Secondary bays along corridor still have warm timber display counter & shelves
+                    _bm_add_box(bm, min(2.0, bay_w * 0.6), 0.55, 0.85, bx - nx * 1.25, by - ny * 1.25, 0.425, rot_z=rot_z, mat_idx=10)
+                    _bm_add_box(bm, min(1.8, bay_w * 0.55), 0.14, 0.06, bx - nx * 1.15, by - ny * 1.15, 3.15, rot_z=rot_z, mat_idx=17)
+            else:
+                _bm_add_box(bm, 0.09, 0.12, gnd_h - 0.65, bx - nx * 2.10 if not is_heritage else bx - nx * 0.30, by - ny * 2.10 if not is_heritage else by - ny * 0.30, (gnd_h - 0.65) * 0.5, rot_z=rot_z, mat_idx=6)
 
             # Upper-floor window mullions + A3 sun-adapted external louvered timber shutters!
             win_w_clear = max(0.75, bay_w - pier_w - 0.16)
@@ -883,31 +1233,30 @@ def build_context_buildings(
             continue
 
         height = b.height
+        # A8: Varied 6-8 storey heights (19-29.5 m) so neighbouring 2300 infill buildings step organically
+        # instead of forming a uniform-height grid!
+        h_step_var = ((b.osm_id * 7) % 5) * 2.35  # 0.0 .. +9.4 m organic height stepping across 6-8 storeys
         if clip_u == "A":
-            # In 2300, bulky 20th/21st-century eastern glass boxes (x > 220, height > 65m) have been replaced
-            # by mid-rise podium blocks + our slender 2300 eastern super-tall lattice towers!
             if cx > 220.0 and height > 65.0:
-                height = 32.0 + (b.osm_id % 18)
+                height = 24.0 + (b.osm_id % 14)
             elif -380.0 < cx < 180.0 and height > 40.0 and "height" not in b.tags:
-                height = 28.0
-            height = max(10.0, min(height, 58.0))
+                height = 22.0 + h_step_var
+            height = max(16.0, min(height, 36.0 if cx > 20.0 else 44.0))
         else:
-            # St Paul's Heights protected view corridor along Cheapside & St Paul's Churchyard:
-            # mid-rise 2300 infill (typically 16-28 m) preserves clear sky silhouettes around
-            # St Mary-le-Bow's steeple and St Paul's dome & west towers.
             if b.osm_id == 33083748:  # One New Change (exact protected-view height)
                 height = 23.5
             elif b.osm_id == 302634013:  # Cheapside House (2300 mid-rise replacement)
-                height = 25.5
+                height = 26.8
             elif b.osm_id == 172649356:  # West Cheapside corner pavilion block
-                height = 24.5
+                height = 22.4
             elif cx < -480.0 and -20.0 < cy < 185.0:
-                height = max(11.0, min(height, 26.5))
+                height = max(17.5, min(26.5, 18.0 + h_step_var * 0.85))
             else:
-                height = max(12.0, min(height, 29.5))
+                height = max(18.5, min(29.8, 19.2 + h_step_var))
 
-        # Full 3D architectural detail for all nearby visible streets
-        if dist < detail_radius:
+        # Full 3D architectural detail for all nearby visible streets + B6: extend along Bank eastern sightline!
+        in_east_vista = (clip_u == "A" and cx > 40.0 and -125.0 < cy < 195.0 and dist < 350.0)
+        if dist < detail_radius or in_east_vista:
             obj = _build_detailed_2300_building(b, height, mats, coll, corridor_pts=corridor_pts, sign_counter=sign_counter)
             if obj is not None:
                 detailed_count += 1

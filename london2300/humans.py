@@ -106,44 +106,42 @@ HAIR_STYLES_F = ("bob01", "bob02", "long01", "ponytail01", "braid01", "afro01", 
 HAIR_STYLES_M = ("short01", "short02", "short03", "short04", "afro01")
 EYE_MATERIALS = ("brown", "brownlight", "blue", "bluegreen", "green", "grey")
 
-# A12 2300 hot-climate wardrobe: loose, layered, draped silhouettes (wraps, tunics, wide cropped
-# trousers, tiered linen dresses) — ZERO 2020s jeans, cargo shorts, logo T-shirts, or dark business suits!
+# A4 2300 hot-climate wardrobe (DESIGN.md): loose, layered, draped linen & technical-weave garments
+# (kimono wraps, long tunics, wide cropped harem trousers, tiered linen dresses) — ZERO polo shirts,
+# T-shirts, shorts, jeans, or 2020s sundresses!
 OUTFITS_FEMALE: list[tuple[list[str], str]] = [
     (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
     (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
     (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
     (["toigo_dress_with_tiered_skirt"], "dress"),
-    (["toigo_halter_dress_midi"], "dress"),
-    (["toigo_shift_dress"], "dress"),
-    (["toigo_halter_dress_knee_length"], "dress"),
-    (["toigo_camisole_top", "toigo_harem_pants"], "two_piece"),
+    (["toigo_dress_with_tiered_skirt"], "dress"),
+    (["mindfront_kimono", "toigo_wool_pants"], "wrap_set"),
 ]
 
 OUTFITS_MALE: list[tuple[list[str], str]] = [
     (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
+    (["mindfront_kimono", "toigo_wool_pants"], "wrap_set"),
     (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
-    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
-    (["toigo_basic_tucked_t-shirt", "toigo_harem_pants"], "two_piece"),
-    (["namuhekam_male_polo_shirt", "toigo_wool_pants"], "two_piece"),
 ]
 
 OUTFITS_WORKER: list[tuple[list[str], str]] = [
-    (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
-    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
+    (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
+    (["mindfront_kimono", "toigo_wool_pants"], "wrap_set"),
 ]
 
 OUTFITS_CHILD_M: list[tuple[list[str], str]] = [
     (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
-    (["namuhekam_male_polo_shirt", "toigo_harem_pants"], "two_piece"),
 ]
 OUTFITS_CHILD_F: list[tuple[list[str], str]] = [
-    (["toigo_shift_dress"], "dress"),
     (["toigo_dress_with_tiered_skirt"], "dress"),
     (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
 ]
 OUTFITS_FEMALE_TROUSERS: list[tuple[list[str], str]] = [
     (["wdg_mycenaean_tunic", "toigo_harem_pants"], "tunic_set"),
-    (["toigo_camisole_top", "toigo_harem_pants"], "two_piece"),
+    (["mindfront_kimono", "toigo_harem_pants"], "wrap_set"),
     (["wdg_mycenaean_tunic", "toigo_wool_pants"], "tunic_set"),
 ]
 
@@ -677,9 +675,9 @@ def _make_hair_material(
     bsdf = nt.nodes["Principled BSDF"]
 
     tc = nt.nodes.new("ShaderNodeTexCoord")
-    # High-frequency longitudinal hair strands along UV (breaks flat hair cards into crisp individual fibres!)
+    # Moderate longitudinal strand texture (avoids B4 noisy sparkly specular fireflies on alpha cards!)
     mp_str = nt.nodes.new("ShaderNodeMapping")
-    mp_str.inputs["Scale"].default_value = (92.0, 4.0, 1.0)
+    mp_str.inputs["Scale"].default_value = (36.0, 3.0, 1.0)
     nt.links.new(tc.outputs["UV"], mp_str.inputs["Vector"])
 
     strand_n = nt.nodes.new("ShaderNodeTexNoise")
@@ -791,29 +789,28 @@ def _make_hair_material(
         nt.links.new(strand_var.outputs["Result"], col_mix.inputs["B"])
         nt.links.new(col_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Soft anisotropic hair highlight (reads as real silky hair strands, NEVER a solid plastic helmet!)
+    # B4 FIX: Soft matte-satin natural hair highlight (zero pinpoint anisotropic sparkle fireflies!)
     r_hair = nt.nodes.new("ShaderNodeMapRange")
     r_hair.clamp = True
     r_hair.inputs["From Min"].default_value = 0.25
     r_hair.inputs["From Max"].default_value = 0.78
-    r_hair.inputs["To Min"].default_value = 0.24 if not is_eyebrow else 0.56
-    r_hair.inputs["To Max"].default_value = 0.42 if not is_eyebrow else 0.72
+    r_hair.inputs["To Min"].default_value = 0.50 if not is_eyebrow else 0.62
+    r_hair.inputs["To Max"].default_value = 0.68 if not is_eyebrow else 0.78
     nt.links.new(strand_n.outputs["Fac"], r_hair.inputs["Value"])
     nt.links.new(r_hair.outputs["Result"], bsdf.inputs["Roughness"])
 
     if "Anisotropic" in bsdf.inputs and not is_eyebrow:
-        bsdf.inputs["Anisotropic"].default_value = 0.85
+        bsdf.inputs["Anisotropic"].default_value = 0.22
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.54 if not is_eyebrow else 0.30
+        bsdf.inputs["Specular IOR Level"].default_value = 0.20 if not is_eyebrow else 0.18
     if "Sheen Weight" in bsdf.inputs:
-        bsdf.inputs["Sheen Weight"].default_value = 0.42 if not is_eyebrow else 0.12
+        bsdf.inputs["Sheen Weight"].default_value = 0.22 if not is_eyebrow else 0.10
     if "Sheen Roughness" in bsdf.inputs:
-        bsdf.inputs["Sheen Roughness"].default_value = 0.34
+        bsdf.inputs["Sheen Roughness"].default_value = 0.52
 
-    # Longitudinal hair-strand normal relief
     bump_h = nt.nodes.new("ShaderNodeBump")
-    bump_h.inputs["Strength"].default_value = 0.30 if not is_eyebrow else 0.14
-    bump_h.inputs["Distance"].default_value = 0.0025
+    bump_h.inputs["Strength"].default_value = 0.10 if not is_eyebrow else 0.08
+    bump_h.inputs["Distance"].default_value = 0.002
     nt.links.new(strand_n.outputs["Fac"], bump_h.inputs["Height"])
     nt.links.new(bump_h.outputs["Normal"], bsdf.inputs["Normal"])
     return m
@@ -1428,31 +1425,124 @@ def _attach_wide_brim_hat(
     _rigid_skinned_prop(f"{name}_widehat", bm, [m_hat, m_band], arm_obj, "head", coll)
 
 
+def _attach_wraparound_eyewear(
+    name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], tail_pos: dict[str, Vector], coll: bpy.types.Collection, rnd: random.Random
+) -> None:
+    """A4: Sleek 2300 slim wraparound smart eyewear skinned cleanly to `head` — clearly visible
+    continuous curved low-profile smoked-amber/graphite wraparound lens band + slender titanium temples."""
+    hp = head_pos["head"]
+    tp = tail_pos["head"]
+    eye_c = hp.lerp(tp, 0.48) + Vector((0.0, -0.098, 0.004))
+    bm = bmesh.new()
+    # Curved wraparound continuous lens ribbon across the brow/eyes (-72 deg .. +72 deg)
+    n_seg = 14
+    rx, ry = 0.080, 0.044
+    lens_h = 0.042
+    top_v = []
+    bot_v = []
+    for k in range(n_seg + 1):
+        u = -1.0 + 2.0 * (k / n_seg)
+        ang = u * math.radians(76.0)
+        vx = eye_c.x + math.sin(ang) * rx
+        vy = eye_c.y + (1.0 - math.cos(ang)) * ry
+        # Slight aerodynamic taper toward temples
+        hh = lens_h * (0.54 - 0.14 * u * u)
+        top_v.append(bm.verts.new((vx, vy, eye_c.z + hh)))
+        bot_v.append(bm.verts.new((vx, vy, eye_c.z - hh)))
+    for k in range(n_seg):
+        f = bm.faces.new((bot_v[k], bot_v[k + 1], top_v[k + 1], top_v[k]))
+        f.material_index = 0
+        f.smooth = True
+    # Slim brushed-titanium upper brow frame & temple arms sweeping back to ears
+    for k in range(n_seg):
+        p0 = top_v[k].co + Vector((0.0, 0.003, 0.003))
+        p1 = top_v[k + 1].co + Vector((0.0, 0.003, 0.003))
+        _bm_add_strut(bm, p0, p1, 0.0065, 0.0065, segs=6, mat_idx=1)
+    for side_idx, sx in ((0, -1.0), (n_seg, 1.0)):
+        p_t0 = top_v[side_idx].co + Vector((0.0, 0.002, -0.004))
+        p_t1 = Vector((eye_c.x + sx * 0.078, eye_c.y + 0.115, eye_c.z + 0.004))
+        _bm_add_strut(bm, p_t0, p_t1, 0.0055, 0.0050, segs=6, mat_idx=1)
+
+    lens_rgb = rnd.choice(((0.014, 0.018, 0.028), (0.032, 0.020, 0.012), (0.014, 0.028, 0.026)))
+    m_lens = _simple_pbr(f"{name}_eyewear_lens", lens_rgb, rough=0.06, metallic=0.22)
+    if "Coat Weight" in m_lens.node_tree.nodes["Principled BSDF"].inputs:
+        m_lens.node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value = 0.90
+    m_frame = _simple_pbr(f"{name}_eyewear_frame", (0.58, 0.56, 0.50), rough=0.26, metallic=0.86)
+    _rigid_skinned_prop(f"{name}_wrap_eyewear", bm, [m_lens, m_frame], arm_obj, "head", coll)
+
+
+def _attach_uv_hood(
+    name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], tail_pos: dict[str, Vector], coll: bpy.types.Collection, rnd: random.Random
+) -> None:
+    """A4: Close-fitted airy pale-linen 2300 UV sun hood / head-wrap hugging the crown and nape
+    cleanly without any rigid neck-cone protrusion."""
+    hp = head_pos["head"]
+    tp = tail_pos["head"]
+    c_mid = hp.lerp(tp, 0.54)
+    bm = bmesh.new()
+    segs = 20
+    # Close-contoured soft linen head-hood wrapping smoothly over the crown and upper nape
+    rings_spec = [
+        (hp.z - 0.025, 0.104, 0.108, +0.016),  # soft collar/nape hem
+        (c_mid.z - 0.02, 0.108, 0.116, +0.012), # ears & cheeks shade drape
+        (c_mid.z + 0.04, 0.105, 0.118, +0.008), # upper temple arch
+        (tp.z - 0.005, 0.092, 0.106, +0.010),  # crown curve
+        (tp.z + 0.020, 0.056, 0.072, +0.014),  # soft draped crown top
+    ]
+    rings = []
+    for zl, rx, ry, y_off in rings_spec:
+        ring = []
+        for s in range(segs):
+            u = s / float(segs - 1)
+            # Wrap cleanly around back & sides leaving the face open (-14 deg .. +194 deg; +Y is back)
+            ang = math.radians(-14.0 + u * 208.0)
+            vx = c_mid.x + math.cos(ang) * rx
+            vy = c_mid.y + math.sin(ang) * ry + y_off
+            ring.append(bm.verts.new((vx, vy, zl)))
+        rings.append(ring)
+    for ri in range(len(rings) - 1):
+        for s in range(segs - 1):
+            f = bm.faces.new((rings[ri][s], rings[ri][s + 1], rings[ri + 1][s + 1], rings[ri + 1][s]))
+            f.material_index = 0
+            f.smooth = True
+    top_center = bm.verts.new((c_mid.x, c_mid.y + 0.018, tp.z + 0.024))
+    for s in range(segs - 1):
+        f = bm.faces.new((rings[-1][s], rings[-1][s + 1], top_center))
+        f.material_index = 0
+        f.smooth = True
+
+    hood_rgb = rnd.choice(((0.76, 0.72, 0.64), (0.64, 0.60, 0.52), (0.50, 0.56, 0.48), (0.62, 0.46, 0.38)))
+    m_hood = _simple_pbr(f"{name}_uv_hood_mat", hood_rgb, rough=0.88, sheen=0.62)
+    _rigid_skinned_prop(f"{name}_uv_hood", bm, [m_hood], arm_obj, "head", coll)
+
+
 def _attach_draped_wrap(
     name: str, arm_obj: bpy.types.Object, head_pos: dict[str, Vector], coll: bpy.types.Collection, rnd: random.Random
 ) -> None:
-    """Attach a lightweight 2300 draped linen shoulder wrap / UV neck cape skinned to `spine_03`."""
+    """A4: Close-fitting 2300 draped linen shoulder stole / wrap hugging the collarbones, shoulders,
+    and upper back (zero bulky floating shell)."""
     sp = head_pos["spine_03"]
     nk = head_pos["neck_01"]
     bm = bmesh.new()
     segs = 22
-    # Open-front flowing shoulder shawl & rear UV neck cape hanging cleanly over spine_03
+    # Fitted linen shoulder stole draping closely over shoulders & upper torso
     layers = [
-        (nk.z + 0.015, 0.088, 0.082, 0.01),
-        (sp.z + 0.060, 0.195, 0.135, 0.03),
-        (sp.z - 0.045, 0.225, 0.158, 0.05),
-        (sp.z - 0.185, 0.205, 0.145, 0.07),
+        (nk.z + 0.020, 0.090, 0.084, 0.004),
+        (sp.z + 0.068, 0.196, 0.126, 0.012),
+        (sp.z - 0.025, 0.210, 0.132, 0.018),
+        (sp.z - 0.135, 0.194, 0.124, 0.022),
     ]
     rings = []
-    for z_l, rx, ry, back_off in layers:
+    asym = rnd.choice((-1.0, 1.0))
+    for li, (z_l, rx, ry, back_off) in enumerate(layers):
         ring = []
-        # Cover shoulders, back, and draped lapels (-25 deg around front to +205 deg)
         for s in range(segs):
             u = s / float(segs - 1)
-            ang = math.radians(-30.0 + u * 240.0)  # 0=+X, 90=+Y (back), 180=-X
-            vx = sp.x + math.cos(ang) * rx
-            vy = sp.y + math.sin(ang) * ry + back_off * max(0.0, math.sin(ang))
-            vz = z_l - 0.045 * max(0.0, math.sin(ang))
+            ang = math.radians(-35.0 + u * 250.0)
+            pleat = 1.0 + 0.032 * math.sin(7.0 * ang) * (li / 3.0)
+            vx = sp.x + math.cos(ang) * rx * pleat
+            vy = sp.y + math.sin(ang) * ry * pleat + back_off * max(0.0, math.sin(ang))
+            vz = z_l - 0.035 * max(0.0, math.sin(ang)) + asym * 0.028 * math.cos(ang) * (li / 3.0)
             ring.append(bm.verts.new((vx, vy, vz)))
         rings.append(ring)
     for ri in range(len(rings) - 1):
@@ -1461,8 +1551,8 @@ def _attach_draped_wrap(
             f.material_index = 0
             f.smooth = True
 
-    wrap_rgb = rnd.choice(((0.76, 0.72, 0.64), (0.64, 0.58, 0.48), (0.48, 0.56, 0.47), (0.60, 0.42, 0.34), (0.50, 0.56, 0.62)))
-    m_wrap = _simple_pbr(f"{name}_wrap_mat", wrap_rgb, rough=0.88, sheen=0.58)
+    wrap_rgb = rnd.choice(((0.76, 0.72, 0.64), (0.62, 0.54, 0.42), (0.46, 0.54, 0.46), (0.60, 0.38, 0.28), (0.44, 0.52, 0.60)))
+    m_wrap = _simple_pbr(f"{name}_wrap_mat", wrap_rgb, rough=0.88, sheen=0.64)
     _rigid_skinned_prop(f"{name}_uv_wrap", bm, [m_wrap], arm_obj, "spine_03", coll)
 
 
@@ -1487,29 +1577,29 @@ def _attach_exoskeleton(
 ) -> None:
     """Attach a believable 2300 powered exoskeleton assist built in exact character-local coordinates
     and rigidly skinned to pelvis, thighs, calves, and spine so every joint articulates cleanly."""
-    m_shell = _simple_pbr(f"{name}_exo_shell", (0.56, 0.54, 0.50), rough=0.42, metallic=0.12)
-    m_carbon = _simple_pbr(f"{name}_exo_carbon", (0.08, 0.085, 0.095), rough=0.38, metallic=0.58)
-    m_cuff = _simple_pbr(f"{name}_exo_cuff", (0.14, 0.15, 0.16), rough=0.84, sheen=0.3)
+    m_shell = _simple_pbr(f"{name}_exo_shell", (0.76, 0.72, 0.64), rough=0.38, metallic=0.14)
+    m_carbon = _simple_pbr(f"{name}_exo_carbon", (0.10, 0.11, 0.13), rough=0.34, metallic=0.68)
+    m_cuff = _simple_pbr(f"{name}_exo_cuff", (0.14, 0.16, 0.18), rough=0.78, sheen=0.3)
     m_led = bpy.data.materials.new(f"{name}_exo_led")
     m_led.use_nodes = True
     bsdf_l = m_led.node_tree.nodes["Principled BSDF"]
-    bsdf_l.inputs["Base Color"].default_value = (0.15, 0.55, 0.42, 1.0)
+    bsdf_l.inputs["Base Color"].default_value = (0.15, 0.62, 0.48, 1.0)
     if "Emission Color" in bsdf_l.inputs:
-        bsdf_l.inputs["Emission Color"].default_value = (0.20, 0.72, 0.52, 1.0)
-        bsdf_l.inputs["Emission Strength"].default_value = 1.6
+        bsdf_l.inputs["Emission Color"].default_value = (0.20, 0.85, 0.60, 1.0)
+        bsdf_l.inputs["Emission Strength"].default_value = 2.6
 
     mats = [m_shell, m_carbon, m_cuff, m_led]
     pv = head_pos["pelvis"]
 
-    # Hip belt & dorsal battery/compute pack right around pelvis (+Y is BACK!)
+    # Clearly readable sculpted hip-actuator belt & pale-ceramic dorsal power pack (+Y is BACK!)
     bm_pelv = bmesh.new()
-    _bm_add_box(bm_pelv, 0.22, 0.068, 0.10, pv.x, pv.y + 0.155, pv.z + 0.03, mat_idx=0, bevel=0.014)
-    _bm_add_box(bm_pelv, 0.022, 0.008, 0.008, pv.x, pv.y + 0.192, pv.z + 0.04, mat_idx=3)
+    _bm_add_box(bm_pelv, 0.28, 0.088, 0.13, pv.x, pv.y + 0.165, pv.z + 0.04, mat_idx=0, bevel=0.018)
+    _bm_add_box(bm_pelv, 0.042, 0.012, 0.014, pv.x, pv.y + 0.212, pv.z + 0.05, mat_idx=3)
     for side, sx in (("l", 1.0), ("r", -1.0)):
         th = head_pos[f"thigh_{side}"]
-        _bm_add_box(bm_pelv, 0.028, 0.20, 0.065, th.x + sx * 0.095, pv.y + 0.01, pv.z + 0.02, mat_idx=2, bevel=0.006)
-        _bm_add_cyl(bm_pelv, 0.038, 0.038, 0.032, th.x + sx * 0.115, th.y, th.z, segs=14, mat_idx=1, rot_y=math.pi * 0.5)
-        _bm_add_cyl(bm_pelv, 0.024, 0.024, 0.038, th.x + sx * 0.120, th.y, th.z, segs=12, mat_idx=0, rot_y=math.pi * 0.5)
+        _bm_add_box(bm_pelv, 0.036, 0.24, 0.082, th.x + sx * 0.105, pv.y + 0.01, pv.z + 0.02, mat_idx=2, bevel=0.008)
+        _bm_add_cyl(bm_pelv, 0.054, 0.054, 0.042, th.x + sx * 0.130, th.y, th.z, segs=16, mat_idx=1, rot_y=math.pi * 0.5)
+        _bm_add_cyl(bm_pelv, 0.034, 0.034, 0.052, th.x + sx * 0.135, th.y, th.z, segs=14, mat_idx=0, rot_y=math.pi * 0.5)
     _rigid_skinned_prop(f"{name}_exo_pelvis", bm_pelv, mats, arm_obj, "pelvis", coll)
 
     if exo_kind == "gait":
@@ -1517,41 +1607,42 @@ def _attach_exoskeleton(
             th = head_pos[f"thigh_{side}"]
             kn = head_pos[f"calf_{side}"]
             an = head_pos[f"foot_{side}"]
-            # Lateral carbon thigh strut from hip hub to knee hub + mid-thigh neoprene cuff
+            # Bold lateral pale-ceramic/carbon thigh strut + sculpted knee actuator pod + cuff (readable at 12-20 m!)
             bm_t = bmesh.new()
-            p_hip = th + Vector((sx * 0.112, 0.0, 0.0))
-            p_kn = kn + Vector((sx * 0.088, 0.0, 0.0))
-            _bm_add_strut(bm_t, p_hip, p_kn, 0.014, 0.012, segs=8, mat_idx=1)
+            p_hip = th + Vector((sx * 0.128, 0.0, 0.0))
+            p_kn = kn + Vector((sx * 0.104, 0.0, 0.0))
+            _bm_add_strut(bm_t, p_hip, p_kn, 0.022, 0.019, segs=10, mat_idx=0)
+            _bm_add_strut(bm_t, p_hip + Vector((0.0, 0.022, 0.0)), p_kn + Vector((0.0, 0.022, 0.0)), 0.014, 0.012, segs=8, mat_idx=1)
             mid_t = th.lerp(kn, 0.52)
-            _bm_add_cyl(bm_t, 0.086, 0.080, 0.064, mid_t.x, mid_t.y, mid_t.z, segs=16, mat_idx=2)
-            _bm_add_cyl(bm_t, 0.034, 0.034, 0.028, p_kn.x, p_kn.y, p_kn.z, segs=14, mat_idx=0, rot_y=math.pi * 0.5)
+            _bm_add_cyl(bm_t, 0.098, 0.090, 0.082, mid_t.x, mid_t.y, mid_t.z, segs=16, mat_idx=2)
+            _bm_add_cyl(bm_t, 0.048, 0.048, 0.040, p_kn.x, p_kn.y, p_kn.z, segs=16, mat_idx=1, rot_y=math.pi * 0.5)
+            _bm_add_cyl(bm_t, 0.028, 0.028, 0.048, p_kn.x + sx * 0.004, p_kn.y, p_kn.z, segs=12, mat_idx=0, rot_y=math.pi * 0.5)
             _rigid_skinned_prop(f"{name}_exo_thigh_{side}", bm_t, mats, arm_obj, f"thigh_{side}", coll)
 
-            # Lateral carbon calf strut from knee hub to upper ankle + mid-calf neoprene cuff
             bm_c = bmesh.new()
-            p_an = an + Vector((sx * 0.068, 0.0, 0.04))
-            _bm_add_strut(bm_c, p_kn, p_an, 0.012, 0.010, segs=8, mat_idx=1)
+            p_an = an + Vector((sx * 0.082, 0.0, 0.045))
+            _bm_add_strut(bm_c, p_kn, p_an, 0.020, 0.016, segs=10, mat_idx=0)
             mid_c = kn.lerp(an, 0.45)
-            _bm_add_cyl(bm_c, 0.064, 0.056, 0.056, mid_c.x, mid_c.y, mid_c.z, segs=16, mat_idx=2)
+            _bm_add_cyl(bm_c, 0.074, 0.066, 0.072, mid_c.x, mid_c.y, mid_c.z, segs=16, mat_idx=2)
             _rigid_skinned_prop(f"{name}_exo_calf_{side}", bm_c, mats, arm_obj, f"calf_{side}", coll)
 
     elif exo_kind == "carry":
         sp = head_pos["spine_03"]
         bm_sp = bmesh.new()
-        _bm_add_box(bm_sp, 0.17, 0.075, 0.34, sp.x, sp.y + 0.165, sp.z - 0.02, mat_idx=0, bevel=0.016)
+        _bm_add_box(bm_sp, 0.22, 0.095, 0.42, sp.x, sp.y + 0.175, sp.z - 0.01, mat_idx=0, bevel=0.020)
         for side, sx in (("l", 1.0), ("r", -1.0)):
             sh = head_pos[f"upperarm_{side}"]
-            _bm_add_strut(bm_sp, Vector((sp.x + sx * 0.08, sp.y + 0.14, sp.z + 0.12)), Vector((sh.x + sx * 0.02, sh.y, sh.z + 0.06)), 0.016, 0.014, segs=8, mat_idx=1)
-            _bm_add_cyl(bm_sp, 0.034, 0.034, 0.030, sh.x + sx * 0.055, sh.y, sh.z + 0.01, segs=14, mat_idx=1, rot_y=math.pi * 0.5)
+            _bm_add_strut(bm_sp, Vector((sp.x + sx * 0.09, sp.y + 0.15, sp.z + 0.16)), Vector((sh.x + sx * 0.04, sh.y, sh.z + 0.10)), 0.024, 0.020, segs=10, mat_idx=1)
+            _bm_add_cyl(bm_sp, 0.048, 0.048, 0.040, sh.x + sx * 0.070, sh.y, sh.z + 0.02, segs=16, mat_idx=0, rot_y=math.pi * 0.5)
         _rigid_skinned_prop(f"{name}_exo_spine", bm_sp, mats, arm_obj, "spine_03", coll)
 
-        # Modular weathered industrial crate carried cleanly in front (-Y) of chest!
+        # Modular industrial carry crate + articulated lower support arms cleanly in front of chest!
         sp2 = head_pos["spine_02"]
         bm_cr = bmesh.new()
-        _bm_add_box(bm_cr, 0.40, 0.28, 0.24, sp2.x, sp2.y - 0.30, sp2.z + 0.02, mat_idx=0, bevel=0.012)
-        _bm_add_box(bm_cr, 0.42, 0.30, 0.032, sp2.x, sp2.y - 0.30, sp2.z + 0.135, mat_idx=1, bevel=0.005)
-        _bm_add_box(bm_cr, 0.32, 0.01, 0.055, sp2.x, sp2.y - 0.442, sp2.z + 0.02, mat_idx=1)
-        m_crate = _simple_pbr(f"{name}_crate", (0.28, 0.35, 0.30), rough=0.64)
+        _bm_add_box(bm_cr, 0.44, 0.30, 0.26, sp2.x, sp2.y - 0.31, sp2.z + 0.02, mat_idx=0, bevel=0.014)
+        _bm_add_box(bm_cr, 0.46, 0.32, 0.036, sp2.x, sp2.y - 0.31, sp2.z + 0.145, mat_idx=1, bevel=0.005)
+        _bm_add_box(bm_cr, 0.34, 0.012, 0.060, sp2.x, sp2.y - 0.465, sp2.z + 0.02, mat_idx=1)
+        m_crate = _simple_pbr(f"{name}_crate", (0.28, 0.38, 0.32), rough=0.60)
         _rigid_skinned_prop(f"{name}_exo_crate", bm_cr, [m_crate, m_carbon], arm_obj, "spine_02", coll)
 
 
@@ -1603,7 +1694,8 @@ def build_human(
     if age_group == "child":
         cloth_folders, outfit_kind = rnd.choice(OUTFITS_CHILD_M if sex == "m" else OUTFITS_CHILD_F)
     elif is_cyclist:
-        cloth_folders, outfit_kind = rnd.choice(OUTFITS_FEMALE_TROUSERS if sex == "f" else OUTFITS_WORKER)
+        # Cyclists wear flowing draped kimono wrap + wide trousers (never short-sleeve T-shirt + 2020s backpack!)
+        cloth_folders, outfit_kind = (["mindfront_kimono", "toigo_harem_pants"], "wrap_set")
     elif exo_kind == "carry":
         cloth_folders, outfit_kind = rnd.choice(OUTFITS_WORKER)
     elif exo_kind == "gait" and sex == "f":
@@ -1617,15 +1709,14 @@ def build_human(
     all_garment_specs: list[tuple[str, str]] = [(f, "cloth") for f in cloth_folders]
     all_garment_specs.append((shoe_folder, "shoe"))
 
-    # A12 Eyewear (~66% of adults wear slim wraparound 2300 eyewear in bright summer sun!)
+    # A4: ~84% of adults (and 100% of cyclists) wear clearly visible 2300 slim wraparound smart eyewear
     if eyewear is None:
-        eyewear = (age_group != "child") and (rnd.random() < 0.66)
-    if eyewear:
-        all_garment_specs.append((rnd.choice(GLASSES_CATALOG), "glasses"))
+        eyewear = is_cyclist or ((age_group != "child") and (rnd.random() < 0.84))
 
-    # A12 Wide-brimmed summer sun hats (~38% of adults when not carrying a parasol)
-    has_wide_hat = allow_hat and (not with_parasol) and (age_group != "child") and (rnd.random() < 0.38)
-    has_wrap = (age_group != "child") and (exo_kind != "carry") and (rnd.random() < 0.42)
+    # A4: Wide-brimmed woven summer sun hats (~38% of adults) OR close-fitted linen UV sun hoods (~34% of non-hat)
+    has_wide_hat = allow_hat and (not with_parasol) and (age_group != "child") and (is_cyclist or rnd.random() < 0.38)
+    has_uv_hood = allow_hat and (not has_wide_hat) and (not with_parasol) and (age_group != "child") and (rnd.random() < 0.34)
+    has_wrap = (age_group != "child") and (exo_kind != "carry") and (not is_cyclist) and (rnd.random() < 0.65)
 
     # Load and fit shoes first so we know exact shoe-sole Z floor!
     fitted_garments: list[tuple[str, str, dict, np.ndarray]] = []
@@ -1787,8 +1878,12 @@ def build_human(
 
     if with_parasol:
         _attach_real_parasol(name, arm_obj, head_pos, coll, rnd)
+    if eyewear:
+        _attach_wraparound_eyewear(name, arm_obj, head_pos, tail_pos, coll, rnd)
     if has_wide_hat:
         _attach_wide_brim_hat(name, arm_obj, head_pos, tail_pos, coll, rnd)
+    elif has_uv_hood:
+        _attach_uv_hood(name, arm_obj, head_pos, tail_pos, coll, rnd)
     if has_wrap:
         _attach_draped_wrap(name, arm_obj, head_pos, coll, rnd)
     if carry in ("backpack", "backpack_coffee"):

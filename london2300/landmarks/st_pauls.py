@@ -27,7 +27,7 @@ import math
 import bmesh
 import bpy
 from mathutils import Vector
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from ..geo import OsmData, find_buildings_by_name
 from ..materials import MaterialPalette
@@ -1066,8 +1066,13 @@ def _build_real_churchyard_gardens_and_railings(osm: OsmData, mats: MaterialPale
         # Slots: 0=stpauls_portland_trim (dwarf wall & gate piers), 1=dark_iron (ornate railings & open gates), 2=gilded_gold (spear tips)
         C, I, AU = 0, 1, 2
         gx, gy = NE_GATE_XY
-        gate_half_gap = 2.65  # generous 5.3 m open NE pedestrian entrance gateway!
+        gate_half_gap = 5.40  # B2 FIX: generous 10.8 m open NE churchyard gate — keeps natural distance from camera!
         gate_piers_placed = False
+        # Clip C camera walking polyline through NE gate into churchyard (skip any railing within 3.2 m!)
+        cam_walk_c = LineString([
+            (-557.5, 118.2), (-562.2, 116.0), (-566.4, 114.2),
+            (-569.6, 109.6), (-573.2, 105.4), (-583.8, 105.2), (-594.8, 104.7),
+        ])
 
         for si in range(len(coords) - 1):
             x0, y0 = coords[si]
@@ -1086,31 +1091,30 @@ def _build_real_churchyard_gardens_and_railings(osm: OsmData, mats: MaterialPale
                 mx = x0 + tx * ((k + 0.5) * sub_len)
                 my = y0 + ty * ((k + 0.5) * sub_len)
                 d_gate = math.hypot(mx - gx, my - gy)
-                if d_gate < gate_half_gap:
-                    if not gate_piers_placed:
-                        # Place two grand rusticated Portland stone gate piers cleanly flanking the NE Gate path!
-                        # Path enters along (-0.52, -0.85) -> perpendicular gate line runs along (-0.85, +0.52)
+                if d_gate < gate_half_gap or cam_walk_c.distance(Point(mx, my)) < 3.2:
+                    if d_gate < gate_half_gap and not gate_piers_placed:
+                        # Place two grand rusticated Portland stone gate piers well clear of the walking path!
                         gate_piers_placed = True
                         gtx, gty = -0.852, 0.524
                         g_rot = math.atan2(gty, gtx)
                         for side in (-1.0, 1.0):
-                            px = gx + gtx * (side * (gate_half_gap + 0.35))
-                            py = gy + gty * (side * (gate_half_gap + 0.35))
+                            px = gx + gtx * (side * (gate_half_gap + 0.45))
+                            py = gy + gty * (side * (gate_half_gap + 0.45))
                             _bm_box(bm, 1.08, 1.08, 0.55, px, py, 0.275, rot_z=g_rot, mat_idx=C)
                             _bm_box(bm, 0.92, 0.92, 2.25, px, py, 1.65, rot_z=g_rot, mat_idx=C)
                             _bm_box(bm, 1.14, 1.14, 0.28, px, py, 2.88, rot_z=g_rot, mat_idx=C)
                             _bm_lathe(bm, px, py, [(3.02, 0.32), (3.18, 0.22), (3.42, 0.38), (3.64, 0.32), (3.82, 0.05)], segs=12, mat_idx=C)
-                            # Open wrought-iron heritage gate leaf swung inward along the path (-0.52, -0.85)!
-                            nx_in, ny_in = -0.524, -0.852
-                            gate_ang = math.atan2(ny_in, nx_in)
-                            gl_x = px + nx_in * 1.15
-                            gl_y = py + ny_in * 1.15
-                            _bm_box(bm, 2.15, 0.06, 0.07, gl_x, gl_y, 2.05, rot_z=gate_ang, mat_idx=I)
-                            _bm_box(bm, 2.15, 0.06, 0.07, gl_x, gl_y, 0.55, rot_z=gate_ang, mat_idx=I)
+                            # Open wrought-iron gate leaf swung flat outward along the railing line (never encroaching on path!)
+                            gl_dir_x, gl_dir_y = side * gtx, side * gty
+                            gate_ang = math.atan2(gl_dir_y, gl_dir_x)
+                            gl_x = px + gl_dir_x * 1.15 - gty * 0.22
+                            gl_y = py + gl_dir_y * 1.15 + gtx * 0.22
+                            _bm_box(bm, 2.05, 0.06, 0.07, gl_x, gl_y, 2.05, rot_z=gate_ang, mat_idx=I)
+                            _bm_box(bm, 2.05, 0.06, 0.07, gl_x, gl_y, 0.55, rot_z=gate_ang, mat_idx=I)
                             for gi in range(8):
-                                s_g = 0.25 + gi * 0.25
-                                _bm_box(bm, 0.032, 0.032, 1.75, px + nx_in * s_g, py + ny_in * s_g, 1.38, rot_z=gate_ang, mat_idx=I)
-                                _bm_box(bm, 0.055, 0.055, 0.14, px + nx_in * s_g, py + ny_in * s_g, 2.30, rot_z=gate_ang, mat_idx=AU)
+                                s_g = 0.25 + gi * 0.24
+                                _bm_box(bm, 0.032, 0.032, 1.75, px + gl_dir_x * s_g - gty * 0.22, py + gl_dir_y * s_g + gtx * 0.22, 1.38, rot_z=gate_ang, mat_idx=I)
+                                _bm_box(bm, 0.055, 0.055, 0.14, px + gl_dir_x * s_g - gty * 0.22, py + gl_dir_y * s_g + gtx * 0.22, 2.30, rot_z=gate_ang, mat_idx=AU)
                     continue
 
                 # Dressed Portland stone dwarf plinth wall (z = 0..0.56 m) + coping cap

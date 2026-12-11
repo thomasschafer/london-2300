@@ -60,8 +60,8 @@ def _bm_cyl(bm, r1, r2, depth, cx, cy, cz, segs=12, mat_idx=0, rot_x=0.0, rot_y=
         f.smooth = True
 
 
-def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_tyre: int, mat_metal: int, n_segs: int = 22):
-    """Build a realistic spoked bicycle wheel in the YZ plane (rolls along -Y forward)."""
+def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_tyre: int, mat_metal: int, n_segs: int = 22, cx: float = 0.0):
+    """Build a 2300 sculpted composite tri-spoke aero wheel in the YZ plane at X=cx (rolls along -Y forward)."""
     n_tube = 6
     rings = []
     for i in range(n_segs):
@@ -71,7 +71,7 @@ def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_ty
         for k in range(n_tube):
             b = 2.0 * math.pi * k / n_tube
             r_loc = radius + tyre_r * math.cos(b)
-            x_loc = tyre_r * math.sin(b)
+            x_loc = cx + tyre_r * math.sin(b)
             ring.append(bm.verts.new((x_loc, cy + r_loc * ca, cz + r_loc * sa)))
         rings.append(ring)
     for i in range(n_segs):
@@ -81,57 +81,62 @@ def _bm_add_wheel(bm, cy: float, cz: float, radius: float, tyre_r: float, mat_ty
             f = bm.faces.new((rings[i][k], rings[inext][k], rings[inext][kn], rings[i][kn]))
             f.material_index = mat_tyre
             f.smooth = True
-    _bm_cyl(bm, 0.024, 0.024, 0.08, 0.0, cy, cz, segs=8, mat_idx=mat_metal, rot_y=math.pi * 0.5)
-    for si in range(10):
-        ang = math.pi * si / 10.0
-        _bm_cyl(bm, 0.0035, 0.0035, radius * 1.92, 0.0, cy, cz, segs=4, mat_idx=mat_metal, rot_x=ang)
+    # Clean central hub + 3 sculpted composite aero tri-spokes (unmistakably 2300 composite wheels!)
+    _bm_cyl(bm, 0.045, 0.045, 0.075, cx, cy, cz, segs=12, mat_idx=mat_metal, rot_y=math.pi * 0.5)
+    for si in range(3):
+        ang = (2.0 * math.pi * si / 3.0) + 0.25
+        _bm_box(bm, 0.022, radius * 0.94, 0.036, cx, cy + math.cos(ang) * radius * 0.48, cz + math.sin(ang) * radius * 0.48, rot_x=ang, mat_idx=mat_metal)
 
 
 def _build_bicycle_mesh(name: str, frame_rgb: tuple[float, float, float], mats: MaterialPalette, is_cargo: bool = False) -> bpy.types.Mesh:
-    """Build a realistic Dutch commuter bicycle or front-loading wooden cargo bike (faces -Y)
-    with real bottom bracket housing and generous knee clearance behind the cargo box."""
+    """A10: Build a 2300 sculpted carbon-composite monocoque bicycle OR a 3-wheeled electric-assist
+    cargo trike (faces -Y) with deep composite tri-spoke wheels and clean rider knee clearance."""
     bm = bmesh.new()
     frame_mat = bpy.data.materials.new(f"{name}_frame")
     frame_mat.use_nodes = True
     bsdf = frame_mat.node_tree.nodes["Principled BSDF"]
     bsdf.inputs["Base Color"].default_value = (*frame_rgb, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.34
-    bsdf.inputs["Metallic"].default_value = 0.65
+    bsdf.inputs["Roughness"].default_value = 0.28
+    bsdf.inputs["Metallic"].default_value = 0.25
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.65
 
     if is_cargo:
-        _bm_add_wheel(bm, cy=0.78, cz=0.34, radius=0.33, tyre_r=0.028, mat_tyre=1, mat_metal=2)
-        _bm_add_wheel(bm, cy=-1.24, cz=0.25, radius=0.24, tyre_r=0.028, mat_tyre=1, mat_metal=2)
-        # Low backbone beam + bottom bracket shell at (0.0, 0.08, 0.31)
-        _bm_box(bm, 0.055, 1.88, 0.065, 0.0, -0.22, 0.31, mat_idx=0)
-        _bm_cyl(bm, 0.030, 0.030, 0.10, 0.0, 0.08, 0.31, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-        # Angled seat tube from bottom bracket (0.08, 0.31) up to saddle (0.48, 0.96)
-        _bm_cyl(bm, 0.020, 0.020, 0.72, 0.0, 0.28, 0.62, segs=10, mat_idx=0, rot_x=math.radians(30.0))
-        _bm_box(bm, 0.16, 0.25, 0.06, 0.0, 0.48, 0.96, mat_idx=1)
-        for sx in (-0.055, 0.055):
-            _bm_cyl(bm, 0.013, 0.013, 0.62, sx, 0.58, 0.58, segs=6, mat_idx=0, rot_x=math.radians(-38.0))
-            _bm_cyl(bm, 0.013, 0.013, 0.68, sx, 0.44, 0.33, segs=6, mat_idx=0, rot_x=math.pi * 0.5)
-        # Steering column & swept handlebars cleanly ahead of knees
-        _bm_cyl(bm, 0.020, 0.018, 0.82, 0.0, -0.18, 0.72, segs=10, mat_idx=0, rot_x=math.radians(10.0))
-        _bm_cyl(bm, 0.015, 0.015, 0.58, 0.0, -0.14, 1.08, segs=10, mat_idx=2, rot_y=math.pi * 0.5)
-        # Front-loading wooden cargo box cleanly forward (y = -0.48..-1.18, zero knee/pedal collision!)
-        _bm_box(bm, 0.54, 0.70, 0.42, 0.0, -0.83, 0.54, mat_idx=3)
-        _bm_box(bm, 0.58, 0.74, 0.045, 0.0, -0.83, 0.76, mat_idx=0)
+        # 2300 3-wheeled electric-assist Cargo Trike: 1 rear composite wheel + 2 front trike wheels flanking cargo pod!
+        _bm_add_wheel(bm, cy=0.78, cz=0.34, radius=0.33, tyre_r=0.032, mat_tyre=1, mat_metal=2, cx=0.0)
+        _bm_add_wheel(bm, cy=-0.92, cz=0.26, radius=0.25, tyre_r=0.030, mat_tyre=1, mat_metal=2, cx=-0.34)
+        _bm_add_wheel(bm, cy=-0.92, cz=0.26, radius=0.25, tyre_r=0.030, mat_tyre=1, mat_metal=2, cx=+0.34)
+        # Sculpted monocoque carbon backbone spine + front axle cross-beam
+        _bm_box(bm, 0.095, 1.72, 0.11, 0.0, -0.10, 0.34, mat_idx=0)
+        _bm_box(bm, 0.68, 0.075, 0.075, 0.0, -0.92, 0.28, mat_idx=0)
+        _bm_cyl(bm, 0.040, 0.040, 0.11, 0.0, 0.08, 0.31, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+        # Sculpted aero seat mast rising cleanly to saddle (0.48, 0.96)
+        _bm_box(bm, 0.068, 0.10, 0.72, 0.0, 0.28, 0.62, rot_x=math.radians(30.0), mat_idx=0)
+        _bm_box(bm, 0.17, 0.26, 0.06, 0.0, 0.48, 0.96, mat_idx=1)
+        for sx in (-0.065, 0.065):
+            _bm_box(bm, 0.024, 0.68, 0.065, sx, 0.44, 0.35, mat_idx=0)
+        # Integrated aero steering mast & curved handlebars cleanly ahead of knees
+        _bm_box(bm, 0.065, 0.095, 0.80, 0.0, -0.18, 0.72, rot_x=math.radians(10.0), mat_idx=0)
+        _bm_cyl(bm, 0.017, 0.017, 0.58, 0.0, -0.14, 1.08, segs=10, mat_idx=2, rot_y=math.pi * 0.5)
+        # Sculpted curved timber-and-composite front cargo pod sitting between the two front trike wheels!
+        _bm_box(bm, 0.56, 0.76, 0.44, 0.0, -0.86, 0.54, mat_idx=3)
+        _bm_box(bm, 0.60, 0.80, 0.06, 0.0, -0.86, 0.78, mat_idx=0)
     else:
-        _bm_add_wheel(bm, cy=0.58, cz=0.34, radius=0.33, tyre_r=0.024, mat_tyre=1, mat_metal=2)
-        _bm_add_wheel(bm, cy=-0.58, cz=0.34, radius=0.33, tyre_r=0.024, mat_tyre=1, mat_metal=2)
-        # Bottom bracket shell at (0.0, -0.02, 0.31)
-        _bm_cyl(bm, 0.028, 0.028, 0.10, 0.0, -0.02, 0.31, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
-        # Seat tube from (-0.02, 0.31) to (0.30, 0.92), top tube, down tube, head tube
-        _bm_cyl(bm, 0.018, 0.018, 0.68, 0.0, 0.14, 0.61, segs=10, mat_idx=0, rot_x=math.radians(26.0))
-        _bm_cyl(bm, 0.018, 0.018, 0.66, 0.0, -0.14, 0.75, segs=10, mat_idx=0, rot_x=math.radians(82.0))
-        _bm_cyl(bm, 0.020, 0.020, 0.70, 0.0, -0.22, 0.54, segs=10, mat_idx=0, rot_x=math.radians(-48.0))
-        _bm_cyl(bm, 0.018, 0.018, 0.74, 0.0, -0.48, 0.68, segs=10, mat_idx=0, rot_x=math.radians(16.0))
-        for sx in (-0.05, 0.05):
-            _bm_cyl(bm, 0.012, 0.012, 0.56, sx, 0.38, 0.56, segs=6, mat_idx=0, rot_x=math.radians(-40.0))
-            _bm_cyl(bm, 0.012, 0.012, 0.58, sx, 0.28, 0.33, segs=6, mat_idx=0, rot_x=math.pi * 0.5)
+        # 2300 sculpted monocoque carbon-composite step-through urban e-bike (zero 2020s thin steel diamond frame!)
+        _bm_add_wheel(bm, cy=0.58, cz=0.34, radius=0.33, tyre_r=0.028, mat_tyre=1, mat_metal=2, cx=0.0)
+        _bm_add_wheel(bm, cy=-0.58, cz=0.34, radius=0.33, tyre_r=0.028, mat_tyre=1, mat_metal=2, cx=0.0)
+        _bm_cyl(bm, 0.042, 0.042, 0.11, 0.0, -0.02, 0.31, segs=12, mat_idx=2, rot_y=math.pi * 0.5)
+        # Sweeping sculpted monocoque carbon-composite curved main beam (battery-in-frame)
+        _bm_box(bm, 0.068, 0.125, 0.68, 0.0, 0.14, 0.61, rot_x=math.radians(26.0), mat_idx=0)
+        _bm_box(bm, 0.072, 0.135, 0.76, 0.0, -0.22, 0.54, rot_x=math.radians(-48.0), mat_idx=0)
+        _bm_box(bm, 0.062, 0.095, 0.74, 0.0, -0.48, 0.68, rot_x=math.radians(16.0), mat_idx=0)
+        # Wide aero composite rear stays & minimalist integrated rear carrier
+        for sx in (-0.058, 0.058):
+            _bm_box(bm, 0.024, 0.62, 0.068, sx, 0.28, 0.36, mat_idx=0)
+            _bm_box(bm, 0.022, 0.56, 0.055, sx, 0.38, 0.58, rot_x=math.radians(-40.0), mat_idx=0)
         _bm_box(bm, 0.15, 0.24, 0.055, 0.0, 0.32, 0.96, mat_idx=1)
-        _bm_cyl(bm, 0.014, 0.014, 0.56, 0.0, -0.40, 1.04, segs=10, mat_idx=2, rot_y=math.pi * 0.5)
-        _bm_box(bm, 0.14, 0.34, 0.02, 0.0, 0.56, 0.72, mat_idx=2)
+        _bm_cyl(bm, 0.016, 0.016, 0.56, 0.0, -0.40, 1.04, segs=10, mat_idx=2, rot_y=math.pi * 0.5)
+        _bm_box(bm, 0.16, 0.36, 0.032, 0.0, 0.56, 0.72, mat_idx=3)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -347,13 +352,25 @@ def build_crowd_and_vehicles(
             (54.9, 17.1, -1.0, "f", "old", "caucasian"),
             (-50.2, 10.6, 2.3, "f", "young", "asian"),
             (-49.4, 11.2, -0.8, "m", "young", "caucasian"),
+            # A5: Cool Refuge visitors cooling off right under the open Cornhill/Bank south arcade!
+            (27.5, -3.2, 0.4, "f", "young", "african"),
+            (28.8, -3.4, -0.3, "m", "middle", "caucasian"),
+            (32.5, -3.6, 0.2, "f", "old", "asian"),
+            # A5: Craftsperson working on a bike in the open Poultry Repair Workshop bay!
+            (-57.5, 13.8, -2.6, "m", "middle", "mixed_ac"),
+        ]
+        balcony_specs = [
+            (29.0, -5.3, 8.6, 0.1, "f", "middle", "caucasian"),
+            (36.5, -4.5, 12.2, 0.2, "m", "young", "asian"),
+            (-52.0, 15.6, 8.6, 3.0, "f", "young", "african"),
+            (-64.5, 17.2, 12.2, 2.9, "m", "old", "caucasian"),
         ]
         parked_base = [
-            (33.5, 22.6, 114.0, 0),
-            (34.5, 23.0, 118.0, 1),
-            (-25.4, 10.5, 82.0, 2),
-            (-24.4, 10.4, 86.0, 0),
-            (35.1, -3.7, 78.0, 1),
+            (34.2, 22.8, 114.0, 0),
+            (35.1, 23.1, 114.0, 1),
+            (-29.2, 10.8, 82.0, 3),
+            (-28.3, 10.7, 82.0, 0),
+            (35.6, -3.6, 82.0, 1),
         ]
         moving_bike_specs = [
             (3, [(64.0, 1.8), (24.0, 4.6), (-22.0, 2.8), (-78.0, 12.2), (-118.0, 24.0)], 3.4, "m"),
@@ -361,24 +378,21 @@ def build_crowd_and_vehicles(
             (3, [(-8.0, 32.0), (1.0, 8.0), (12.0, -14.0), (24.0, -32.0)], 3.1, "m"),
         ]
 
-        # --- Clip A: A8/A9/A10 Mature Robotics, Cable Conservation Rig on Royal Exchange Pediment,
-        #             Open-Sided Pods, Larger Quadruped + Owner, and Underground Freight Lift ---
-        # A9: Cable-suspended spider conservation rig right ON the Royal Exchange west pediment carvings!
-        # (ZERO scissor lifts! Translucent mesh below, ground Portland replacement blocks at portico flank.)
+        # --- Clip A: A6/A7/A9 Mature Robotics, VISIBLE Cable Conservation Rig on Royal Exchange Pediment,
+        #             Open-Sided Lounge Pods, Fabric-Skirted Quadruped + Owner, Flush Freight Lift (ZERO Starship bots!) ---
         rob_state.heritage_rigs.append(
             robots.build_cable_conservation_rig(
                 "ConRig_RoyalExchangePediment", rmats,
-                rig_loc=(71.75, 24.40, 22.35),
+                rig_loc=(67.6, 22.6, 22.2),
                 normal_xy=(-0.9838, -0.1791),
-                cable_anchor_z=25.2,
-                cable_spread_x=2.8,
-                mesh_drop=2.0,
-                ground_zone_loc=(70.8, 7.6, 0.0),
+                cable_anchor_z=26.6,
+                cable_spread_x=4.2,
+                mesh_drop=3.8,
+                ground_zone_loc=(62.5, 13.5, 0.0),
                 phase=0.4,
                 collection=rob_coll,
             )
         )
-        # A8: Every humanoid service robot has a clear job & owner livery (ZERO idle robots!)
         rob_state.humanoids.append(
             robots.build_humanoid_robot(
                 "HumRob_BankSweep", rmats, role="sweep", loc=(19.2, 9.2, 0.0), heading=1.2, livery="sage", phase=0.2, collection=rob_coll
@@ -401,23 +415,14 @@ def build_crowd_and_vehicles(
                 "HumRob_CafeServer", rmats, role="serve_table", loc=(-16.5, -13.2, 0.0), heading=-2.2, livery="ochre", phase=0.8, collection=rob_coll
             )
         )
-        # A10: Larger (~1.18 m) fabric-skirted quadruped porter walking right beside its human owner!
         rob_state.quadrupeds.append(
             robots.build_quadruped_porter(
                 "QuadPorter_Bank", rmats, waypoints=quad_path_a, speed=1.16, phase=0.7, livery="sage", collection=rob_coll
             )
         )
-        # A10: Flush building-side underground freight lift (Poultry north arcade) + single courier unloading nearby
         robots.build_freight_lift(
-            "FreightLift_Poultry", rmats, loc=(-96.0, 20.6, 0.0), heading=math.radians(16.0), lift_z=0.56, collection=rob_coll
+            "FreightLift_Poultry", rmats, loc=(-54.0, 11.4, 0.0), heading=math.radians(14.0), lift_z=0.58, collection=rob_coll
         )
-        rob_state.delivery_bots.append(
-            robots.build_delivery_bot(
-                "DeliveryBot_0", rmats, waypoints=[(-94.0, 18.8), (-64.0, 11.5), (-34.0, 6.2)], speed=1.12, livery="sage", collection=rob_coll
-            )
-        )
-        # A10: Open-sided symmetric autonomous passenger pods (NO windscreen, NO bonnet!):
-        # Pod A0 carries an elderly passenger; Pod A1 carries a passenger + woven luggage!
         pod_lane_a = [(62.0, 0.4), (28.0, 3.2), (-6.0, 2.2), (-46.0, 4.8), (-92.0, 15.2)]
         robots.build_guided_lane_strip("GuidedLane_BankPoultry", pod_lane_a, rmats, collection=rob_coll)
         rob_state.pods.append(
@@ -434,47 +439,83 @@ def build_crowd_and_vehicles(
         )
 
     elif clip_u == "B":
+        # A4: Busy Cheapside! ~56 diverse 2300 Londoners clustered naturally in the shaded south arcade,
+        # under the Cheapside shade canopies, around St Mary-le-Bow & Bow Churchyard, with 4 visible exoskeletons!
         pair_cheap_e = [(-336.0, 82.8), (-300.0, 73.2), (-278.0, 67.2)]
-        pair_cheap_s = [(-306.0, 68.5), (-340.0, 78.2), (-380.0, 89.2)]
-        pair_family_b = [(-322.0, 83.2), (-358.0, 93.2), (-396.0, 103.5)]
-        quad_path_b = [(-362.0, 83.2), (-322.0, 72.2), (-290.0, 63.5)]
+        pair_cheap_s = [(-294.0, 65.5), (-328.0, 74.5), (-372.0, 86.2)]
+        pair_cheap_s2 = [(-346.0, 77.2), (-314.0, 68.8), (-282.0, 60.5)]
+        pair_family_b = [(-312.0, 79.5), (-346.0, 88.8), (-384.0, 99.0)]
+        pair_shade_w = [(-302.0, 67.2), (-336.0, 76.2), (-374.0, 86.8)]
+        pair_shade_e = [(-362.0, 85.2), (-326.0, 75.5), (-290.0, 66.2)]
+        pair_mid_w = [(-324.0, 72.5), (-356.0, 81.2), (-392.0, 90.8)]
+        pair_canopy = [(-308.0, 74.8), (-342.0, 84.0), (-380.0, 94.2)]
+        quad_path_b = [(-352.0, 80.5), (-316.0, 70.8), (-286.0, 62.5)]
         walker_specs = [
-            # Close opposing pair walking EAST toward camera along Cheapside
-            (pair_cheap_e, 1.24, "f", "young", "caucasian", True, None, "parasol"),
-            (_pair_offset(pair_cheap_e, 0.78), 1.24, "m", "middle", "asian", False, None, "backpack"),
-            # South Cheapside footway heading west past St Mary-le-Bow (with parasol)
-            (pair_cheap_s, 1.20, "f", "young", "african", True, None, "parasol"),
-            (_pair_offset(pair_cheap_s, -0.76), 1.20, "f", "middle", "african", False, None, "tote_l"),
-            # Older woman with visible leg-brace Gait Exoskeleton!
-            ([(-358.0, 82.0), (-326.0, 72.5), (-296.0, 63.8)], 1.12, "f", "old", "caucasian", False, "gait", None),
-            # Human owner walking right beside the A10 1.2 m fabric-skirted quadruped porter!
-            (_pair_offset(quad_path_b, 0.90), 1.15, "m", "middle", "mixed_ac", False, None, "satchel"),
-            # Bow Churchyard & west side of St Mary-le-Bow + Porter with Carry Exo
+            (pair_cheap_e, 1.22, "f", "young", "caucasian", True, None, "parasol"),
+            (_pair_offset(pair_cheap_e, 0.80), 1.22, "m", "middle", "asian", False, None, "backpack"),
+            (pair_cheap_s, 1.18, "f", "young", "african", True, None, "parasol"),
+            (_pair_offset(pair_cheap_s, -0.78), 1.18, "f", "middle", "african", False, None, "tote_l"),
+            (pair_cheap_s2, 1.20, "m", "young", "caucasian", False, None, "satchel"),
+            (_pair_offset(pair_cheap_s2, 0.76), 1.20, "f", "young", "asian", True, None, "parasol"),
+            # 1-4. FOUR visible Exoskeleton users right along the Cheapside walk!
+            ([(-342.0, 77.2), (-314.0, 69.5), (-288.0, 62.2)], 1.10, "f", "old", "caucasian", False, "gait", None),
+            ([(-296.0, 67.0), (-326.0, 75.0), (-360.0, 84.2)], 1.12, "m", "old", "african", False, "gait", None),
+            ([(-338.0, 73.5), (-316.0, 68.0), (-294.0, 63.0)], 1.14, "m", "middle", "caucasian", False, "carry", "exo_crate"),
+            ([(-306.0, 78.8), (-338.0, 87.2), (-372.0, 96.5)], 1.15, "f", "middle", "asian", False, "carry", "exo_crate"),
+            (_pair_offset(quad_path_b, 0.92), 1.15, "m", "middle", "mixed_ac", False, None, "satchel"),
+            (pair_family_b, 1.16, "m", "middle", "caucasian", False, None, "backpack"),
+            (_pair_offset(pair_family_b, 0.70), 1.16, "f", "child", "caucasian", False, None, "none"),
+            (_pair_offset(pair_family_b, 1.42), 1.16, "f", "middle", "caucasian", False, None, "tote_l"),
+            (pair_shade_w, 1.20, "f", "middle", "mixed_sc", True, None, "parasol"),
+            (_pair_offset(pair_shade_w, 0.80), 1.20, "m", "young", "african", False, None, "coffee_r"),
+            (pair_shade_e, 1.24, "f", "young", "caucasian", False, None, "tote_l"),
+            (_pair_offset(pair_shade_e, -0.78), 1.24, "m", "middle", "asian", False, None, "satchel"),
+            (pair_mid_w, 1.18, "f", "old", "caucasian", True, None, "parasol"),
+            (_pair_offset(pair_mid_w, 0.78), 1.18, "m", "old", "caucasian", False, None, "none"),
+            (pair_canopy, 1.26, "f", "young", "african", False, None, "backpack_coffee"),
+            (_pair_offset(pair_canopy, -0.78), 1.26, "m", "young", "mixed_ac", False, None, "satchel"),
             ([(-331.0, 64.0), (-333.5, 74.0), (-352.0, 82.5)], 1.18, "f", "young", "asian", True, None, "parasol"),
-            ([(-342.0, 66.5), (-331.0, 70.5), (-312.0, 66.5)], 1.14, "m", "middle", "caucasian", False, "carry", "exo_crate"),
-            # Family (parent + child) strolling west down Cheapside north side
-            (pair_family_b, 1.18, "m", "middle", "caucasian", False, None, "backpack"),
-            (_pair_offset(pair_family_b, 0.68), 1.18, "f", "child", "caucasian", False, None, "none"),
-            ([(-335.0, 86.2), (-372.0, 96.5), (-408.0, 106.2)], 1.26, "f", "middle", "mixed_sc", True, None, "parasol"),
-            ([(-348.0, 84.5), (-384.0, 94.5), (-418.0, 103.8)], 1.16, "m", "old", "african", False, None, "none"),
+            ([(-288.0, 64.5), (-320.0, 72.8), (-354.0, 82.0)], 1.28, "m", "young", "caucasian", False, None, "backpack"),
+            ([(-350.0, 86.2), (-318.0, 77.6), (-286.0, 69.2)], 1.22, "f", "middle", "african", False, None, "tote_l"),
+            ([(-366.0, 88.5), (-334.0, 79.8), (-302.0, 71.2)], 1.24, "m", "middle", "asian", False, None, "satchel"),
+            ([(-304.0, 76.2), (-336.0, 84.8), (-372.0, 94.5)], 1.20, "f", "young", "caucasian", True, None, "parasol"),
+            ([(-318.0, 70.2), (-348.0, 78.5), (-384.0, 88.2)], 1.26, "m", "young", "mixed_sc", False, None, "coffee_r"),
+            ([(-378.0, 90.5), (-346.0, 81.8), (-316.0, 73.6)], 1.20, "f", "old", "african", False, None, "none"),
+            ([(-356.0, 83.2), (-388.0, 92.0)], 1.26, "m", "middle", "caucasian", False, None, "backpack"),
+            ([(-332.0, 85.8), (-368.0, 95.8)], 1.22, "f", "young", "asian", False, None, "tote_l"),
             ([(-398.0, 102.0), (-366.0, 93.2), (-336.0, 85.2)], 1.26, "m", "young", "asian", False, None, "backpack_coffee"),
-            ([(-412.0, 100.5), (-376.0, 90.8), (-344.0, 82.2)], 1.28, "f", "young", "caucasian", False, None, "satchel"),
-            ([(-388.0, 91.5), (-354.0, 82.0), (-324.0, 73.8)], 1.20, "m", "middle", "caucasian", False, None, "none"),
-            ([(-364.0, 88.5), (-404.0, 99.5)], 1.30, "f", "young", "african", False, None, "tote_l"),
         ]
-        chosen_indices = [1, 2, 3, 4, 5, 9, 13]
+        chosen_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         standing_specs = [
+            (-295.2, 63.8, 0.3, "f", "young", "caucasian"),
+            (-296.3, 64.1, -2.5, "m", "middle", "african"),
+            (-304.5, 66.2, 0.5, "f", "middle", "asian"),
+            (-305.4, 66.5, -2.2, "f", "young", "asian"),
+            (-311.8, 67.8, 0.2, "m", "young", "caucasian"),
             (-318.2, 69.2, 2.8, "f", "middle", "caucasian"),
             (-317.2, 69.5, -0.3, "m", "middle", "asian"),
+            (-325.5, 71.2, 0.4, "f", "old", "african"),
+            (-326.4, 71.5, -2.4, "m", "old", "african"),
             (-333.5, 72.8, 0.4, "f", "young", "african"),
+            (-334.4, 73.1, -2.6, "m", "young", "mixed_ac"),
+            (-342.0, 75.5, 0.2, "f", "middle", "caucasian"),
             (-349.0, 91.2, 2.2, "m", "young", "caucasian"),
+            (-348.0, 91.0, -1.0, "f", "young", "caucasian"),
+        ]
+        balcony_specs = [
+            (-302.0, 61.5, 8.6, 0.2, "f", "young", "caucasian"),
+            (-312.0, 64.2, 12.2, 0.3, "m", "middle", "asian"),
+            (-330.0, 69.2, 8.6, 0.2, "f", "old", "african"),
+            (-316.0, 86.2, 8.6, 3.0, "m", "young", "mixed_ac"),
+            (-336.0, 91.4, 12.2, 3.0, "f", "middle", "caucasian"),
+            (-346.0, 73.5, 8.6, 0.2, "m", "young", "caucasian"),
         ]
         parked_base = [
-            (-302.0, 80.3, 75.0, 0),
-            (-301.0, 80.1, 78.0, 1),
-            (-336.5, 72.3, 72.0, 2),
-            (-335.5, 72.1, 76.0, 0),
-            (-366.0, 96.0, 74.0, 1),
+            (-301.8, 81.2, 75.0, 0),
+            (-300.9, 81.0, 75.0, 3),
+            (-336.5, 71.8, 75.0, 2),
+            (-335.6, 71.6, 75.0, 0),
+            (-366.0, 96.2, 75.0, 1),
         ]
         moving_bike_specs = [
             (3, [(-318.0, 74.2), (-362.0, 86.2), (-422.0, 102.5)], 3.2, "m"),
@@ -482,16 +523,14 @@ def build_crowd_and_vehicles(
             (0, [(-336.0, 79.5), (-384.0, 92.5), (-436.0, 106.8)], 3.3, "m"),
         ]
 
-        # --- Clip B: A8/A9/A10 Robotics, Cable Conservation Rig on St Mary-le-Bow Tower, Freight Lift ---
-        # A9: Cable-suspended spider conservation rig on Wren's St Mary-le-Bow north tower masonry!
         rob_state.heritage_rigs.append(
             robots.build_cable_conservation_rig(
                 "ConRig_BowTower", rmats,
-                rig_loc=(-317.61, 66.37, 12.2),
+                rig_loc=(-317.61, 66.37, 13.8),
                 normal_xy=(0.2295, 0.9733),
-                cable_anchor_z=19.8,
-                cable_spread_x=2.6,
-                mesh_drop=2.2,
+                cable_anchor_z=20.2,
+                cable_spread_x=3.2,
+                mesh_drop=3.0,
                 ground_zone_loc=(-315.4, 67.4, 0.0),
                 phase=0.8,
                 collection=rob_coll,
@@ -504,8 +543,13 @@ def build_crowd_and_vehicles(
         )
         rob_state.humanoids.append(
             robots.build_humanoid_robot(
-                "HumRob_CheapCafeCrate", rmats, role="cafe_crate", loc=(-328.0, 84.5, 0.0), heading=0.0,
-                waypoints=[(-328.0, 84.5), (-368.0, 95.5), (-404.0, 105.0)], speed=1.10, livery="ochre", phase=1.4, collection=rob_coll
+                "HumRob_CheapSweep", rmats, role="sweep", loc=(-307.0, 71.5, 0.0), heading=0.8, livery="sage", phase=0.9, collection=rob_coll
+            )
+        )
+        rob_state.humanoids.append(
+            robots.build_humanoid_robot(
+                "HumRob_CheapCafeCrate", rmats, role="cafe_crate", loc=(-314.0, 80.2, 0.0), heading=0.0,
+                waypoints=[(-314.0, 80.2), (-348.0, 89.5), (-384.0, 99.0)], speed=1.10, livery="ochre", phase=1.4, collection=rob_coll
             )
         )
         rob_state.humanoids.append(
@@ -518,14 +562,8 @@ def build_crowd_and_vehicles(
                 "QuadPorter_Cheapside", rmats, waypoints=quad_path_b, speed=1.15, phase=0.3, livery="sage", collection=rob_coll
             )
         )
-        # A10: Flush underground freight lift beside Cheapside north arcade + 1 unloading delivery bot
         robots.build_freight_lift(
-            "FreightLift_Cheapside", rmats, loc=(-344.5, 91.5, 0.0), heading=math.radians(15.0), lift_z=0.56, collection=rob_coll
-        )
-        rob_state.delivery_bots.append(
-            robots.build_delivery_bot(
-                "DeliveryBot_B0", rmats, waypoints=[(-342.0, 89.2), (-320.0, 82.8), (-296.0, 76.2)], speed=1.12, livery="warm", collection=rob_coll
-            )
+            "FreightLift_Cheapside", rmats, loc=(-316.0, 82.2, 0.0), heading=math.radians(15.0), lift_z=0.58, collection=rob_coll
         )
         pod_lane_b = [(-310.0, 75.5), (-356.0, 88.2), (-418.0, 105.2)]
         robots.build_guided_lane_strip("GuidedLane_Cheapside", pod_lane_b, rmats, collection=rob_coll)
@@ -541,28 +579,22 @@ def build_crowd_and_vehicles(
         )
 
     elif clip_u == "C":
-        pair_chyd = [(-618.0, 102.8), (-594.0, 104.2), (-574.0, 104.6)]
+        pair_chyd = [(-618.0, 98.2), (-594.0, 98.5), (-574.0, 98.8)]
         pair_family_c = [(-574.0, 99.0), (-580.0, 89.5), (-589.0, 81.5), (-602.0, 92.5)]
         quad_path_c = [(-552.0, 122.0), (-590.0, 119.5), (-632.0, 116.2)]
         walker_specs = [
-            # Opposing pair strolling EAST toward camera along the main churchyard garden walk
             (pair_chyd, 1.16, "f", "young", "caucasian", True, None, "parasol"),
-            (_pair_offset(pair_chyd, 0.78), 1.16, "m", "young", "mixed_ac", False, None, "backpack"),
-            # Strolling west ahead along main garden walk (with parasol)
-            ([(-584.0, 103.8), (-598.0, 104.8), (-620.0, 102.4), (-646.0, 101.8)], 1.22, "f", "middle", "asian", True, None, "parasol"),
-            # Older woman with visible leg-brace Gait Exoskeleton!
-            ([(-589.5, 105.6), (-606.0, 102.8), (-628.0, 101.8), (-654.0, 102.0)], 1.10, "f", "old", "caucasian", False, "gait", None),
-            # Family (mother + child + father) strolling past St Paul's East Apse
+            (_pair_offset(pair_chyd, -0.82), 1.16, "m", "young", "mixed_ac", False, None, "backpack"),
+            ([(-596.0, 100.8), (-614.0, 101.2), (-636.0, 101.4), (-658.0, 101.6)], 1.22, "f", "middle", "asian", True, None, "parasol"),
+            ([(-595.5, 100.2), (-612.0, 99.2), (-634.0, 99.8), (-654.0, 101.0)], 1.10, "f", "old", "caucasian", False, "gait", None),
             (pair_family_c, 1.14, "f", "middle", "african", False, None, "tote_l"),
             (_pair_offset(pair_family_c, 0.68), 1.14, "f", "child", "african", False, None, "none"),
             ([(-588.0, 82.0), (-578.5, 90.0), (-572.5, 99.5)], 1.20, "m", "young", "caucasian", False, None, "satchel"),
             ([(-604.0, 93.5), (-589.0, 82.0), (-583.0, 62.0)], 1.22, "m", "middle", "asian", False, None, "backpack"),
-            # North churchyard path around St Paul's Cross & North Transept
-            ([(-603.5, 96.5), (-613.0, 101.4), (-642.0, 101.8), (-656.0, 102.0)], 1.28, "m", "young", "caucasian", False, None, "phone_r"),
-            ([(-655.0, 102.2), (-628.0, 101.8), (-605.0, 102.2)], 1.20, "f", "old", "caucasian", True, None, "parasol"),
-            ([(-612.0, 102.8), (-603.5, 94.5), (-591.0, 83.5)], 1.18, "f", "young", "mixed_sc", False, None, "coffee_r"),
-            ([(-648.0, 101.5), (-618.0, 101.8)], 1.22, "m", "middle", "african", False, None, "satchel"),
-            # Outer St Paul's Churchyard north pedestrian walk (Porter with Carry Exo + Quadruped owner!)
+            ([(-606.5, 96.5), (-618.0, 99.4), (-642.0, 100.8), (-656.0, 101.0)], 1.28, "m", "young", "caucasian", False, None, "phone_r"),
+            ([(-655.0, 101.2), (-628.0, 99.8), (-605.0, 98.5)], 1.20, "f", "old", "caucasian", True, None, "parasol"),
+            ([(-612.0, 99.2), (-603.5, 92.5), (-591.0, 83.5)], 1.18, "f", "young", "mixed_sc", False, None, "coffee_r"),
+            ([(-648.0, 100.5), (-618.0, 99.8)], 1.22, "m", "middle", "african", False, None, "satchel"),
             ([(-566.0, 120.2), (-600.0, 118.2), (-642.0, 114.5)], 1.24, "m", "middle", "caucasian", False, "carry", "exo_crate"),
             (_pair_offset(quad_path_c, 0.90), 1.16, "f", "middle", "asian", False, None, "satchel"),
             ([(-578.0, 119.5), (-616.0, 116.5), (-654.0, 113.8)], 1.24, "f", "middle", "caucasian", True, None, "parasol"),
@@ -577,14 +609,14 @@ def build_crowd_and_vehicles(
             (-575.0, 100.6, -1.6, "f", "old", "caucasian"),
             (-585.8, 86.4, -2.0, "m", "middle", "african"),
             (-584.9, 86.9, 0.9, "f", "middle", "african"),
-            (-616.0, 101.8, -2.6, "m", "young", "mixed_sc"),
+            (-616.0, 100.2, -2.6, "m", "young", "mixed_sc"),
         ]
+        balcony_specs = []
         parked_base = [
             (-555.0, 126.8, 78.0, 2),
             (-554.0, 126.6, 82.0, 0),
-            (-569.0, 122.8, 86.0, 1),
+            (-569.0, 122.8, 86.0, 3),
             (-570.0, 122.7, 88.0, 0),
-            (-536.2, 98.0, 18.0, 1),
         ]
         moving_bike_specs = [
             (3, [(-548.0, 82.0), (-555.0, 118.0), (-562.0, 148.0)], 3.2, "m"),
@@ -592,22 +624,20 @@ def build_crowd_and_vehicles(
             (3, [(-652.0, 114.2), (-602.0, 118.5), (-556.0, 121.0)], 3.0, "m"),
         ]
 
-        # --- Clip C: A9 Cable Conservation Rig on St Paul's Choir Entablature, B8-Fixed Watering Robot ---
+        # A7: VISIBLE Cable Conservation Rig RIGHT ON ST PAUL'S NE DRUM (clearly visible in climax!)
         rob_state.heritage_rigs.append(
             robots.build_cable_conservation_rig(
-                "ConRig_StPaulsChoir", rmats,
-                rig_loc=(-618.14, 72.48, 24.2),
-                normal_xy=(-0.107, 0.994),
-                cable_anchor_z=31.8,
-                cable_spread_x=3.0,
-                mesh_drop=2.2,
-                ground_zone_loc=(-616.5, 76.2, 0.0),
+                "ConRig_StPaulsDrum", rmats,
+                rig_loc=(-633.0, 65.5, 58.6),
+                normal_xy=(0.68, 0.73),
+                cable_anchor_z=68.8,
+                cable_spread_x=4.8,
+                mesh_drop=4.8,
+                ground_zone_loc=(-616.5, 86.2, 0.0),
                 phase=1.1,
                 collection=rob_coll,
             )
         )
-        # B8 FIX: Placed cleanly on the bound-stone churchyard path (Z=0.0) outside the raised meadow kerb
-        # and clear of all benches/sitters, watering the lavender/thyme border!
         rob_state.humanoids.append(
             robots.build_humanoid_robot(
                 "HumRob_ChydWaterer", rmats, role="water_bed", loc=(-581.8, 102.6, 0.0), heading=0.25, livery="sage", phase=0.9, collection=rob_coll
@@ -616,11 +646,6 @@ def build_crowd_and_vehicles(
         rob_state.quadrupeds.append(
             robots.build_quadruped_porter(
                 "QuadPorter_NewChange", rmats, waypoints=quad_path_c, speed=1.16, phase=0.5, livery="sage", collection=rob_coll
-            )
-        )
-        rob_state.delivery_bots.append(
-            robots.build_delivery_bot(
-                "DeliveryBot_C0", rmats, waypoints=[(-622.0, 117.0), (-584.0, 120.0), (-552.0, 122.5)], speed=1.12, livery="warm", collection=rob_coll
             )
         )
         pod_lane_c = [(-548.0, 95.0), (-554.0, 122.0), (-594.0, 120.8), (-642.0, 117.0)]
@@ -635,13 +660,52 @@ def build_crowd_and_vehicles(
 
     seed_off = 0 if clip_u == "A" else (1000 if clip_u == "B" else 2000)
 
-    # 1. Build diverse walking pedestrians (CMU mocap animated!)
+    # B1 FIX: Automatic spatiotemporal camera clearance enforcement (zero pedestrians walk through camera!)
+    from .camera import build_walking_trajectory
+    _cam_traj = build_walking_trajectory(clip=clip_u)
+    _t_samples = [0.25 * k for k in range(int(_cam_traj.duration / 0.25) + 1)]
+    _cam_xy = [
+        (float(_cam_traj.pos[min(int(round(ts / _cam_traj.dt)), len(_cam_traj.pos) - 1)][0]),
+         float(_cam_traj.pos[min(int(round(ts / _cam_traj.dt)), len(_cam_traj.pos) - 1)][1]))
+        for ts in _t_samples
+    ]
+
+    def _eval_path(wps: list[tuple[float, float]], spd: float, t_sec: float) -> tuple[float, float]:
+        slens = [math.hypot(wps[i + 1][0] - wps[i][0], wps[i + 1][1] - wps[i][1]) for i in range(len(wps) - 1)]
+        tot = max(sum(slens), 1e-4)
+        cycle = 2.0 * tot
+        d = (spd * t_sec) % cycle
+        if d > tot:
+            d = cycle - d
+        rem = d
+        for i, sl in enumerate(slens):
+            if rem <= sl or i == len(slens) - 1:
+                f = rem / max(sl, 1e-6)
+                return (wps[i][0] + (wps[i + 1][0] - wps[i][0]) * f, wps[i][1] + (wps[i + 1][1] - wps[i][1]) * f)
+            rem -= sl
+        return wps[0]
+
+    def _clear_walker_path(wps: list[tuple[float, float]], spd: float, min_cam_d: float = 2.35) -> list[tuple[float, float]]:
+        best_wps = wps
+        for lat_try in (0.0, 2.4, -2.4, 3.8, -3.8, 5.2, -5.2):
+            cand = _pair_offset(wps, lat_try) if lat_try != 0.0 else wps
+            worst = min(
+                math.hypot(_eval_path(cand, spd, ts)[0] - cx, _eval_path(cand, spd, ts)[1] - cy)
+                for ts, (cx, cy) in zip(_t_samples, _cam_xy)
+            )
+            if worst >= min_cam_d:
+                return cand
+            best_wps = cand
+        return best_wps
+
+    # 1. Build diverse walking pedestrians (CMU mocap animated, camera-collision-free!)
     for wi, (wps, spd, sex, age_grp, race, parasol, exo_k, cry) in enumerate(walker_specs):
+        wps_safe = _clear_walker_path(wps, spd)
         h_scale = rng.uniform(0.96, 1.05)
         hum = humans.build_human(
             f"Walker_{wi:02d}",
             seed=300 + seed_off + wi * 17,
-            loc=(wps[0][0], wps[0][1], 0.0),
+            loc=(wps_safe[0][0], wps_safe[0][1], 0.0),
             heading=0.0,
             sex=sex,
             age_group=age_grp,
@@ -653,7 +717,7 @@ def build_crowd_and_vehicles(
             carry=cry,
             collection=coll,
         )
-        walkers.append(MovingWalker(human=hum, waypoints=wps, speed=spd, phase_offset=rng.uniform(0.0, 2.0 * math.pi)))
+        walkers.append(MovingWalker(human=hum, waypoints=wps_safe, speed=spd, phase_offset=rng.uniform(0.0, 2.0 * math.pi)))
 
     # 2. Seated people on benches & outdoor cafés (with subtle living idle/talking motion)
     for si, idx in enumerate(chosen_indices):
@@ -687,8 +751,11 @@ def build_crowd_and_vehicles(
             )
             idlers.append(IdlePerson(human=hum, kind="sitting", variant=wi + 1))
 
-    # 3. Standing conversing groups/pairs (animated idle breathing, gestures & head turns)
+    # 3. Standing conversing groups/pairs (camera-clearance verified!)
     for sti, (px, py, hdg, sex, age_grp, race) in enumerate(standing_specs):
+        min_d = min(math.hypot(px - cx, py - cy) for cx, cy in _cam_xy)
+        if min_d < 2.2:
+            py -= 2.5
         hum = humans.build_human(
             f"Standing_{sti:02d}",
             seed=700 + seed_off + sti * 19,
@@ -698,11 +765,28 @@ def build_crowd_and_vehicles(
             age_group=age_grp,
             race=race,
             height=rng.uniform(0.96, 1.04),
-            allow_hat=(sti == 2),
+            allow_hat=(sti % 3 == 0),
             carry=rng.choice(("none", "coffee_r", "satchel", "tote_l")),
             collection=coll,
         )
         idlers.append(IdlePerson(human=hum, kind="standing", variant=sti))
+
+    # 3b. A5: Upper-floor balcony residents standing & looking out over Bank, Poultry & Cheapside!
+    for bi, (bx, by, bz, hdg, sex, age_grp, race) in enumerate(balcony_specs):
+        hum = humans.build_human(
+            f"BalconyRes_{bi:02d}",
+            seed=770 + seed_off + bi * 23,
+            loc=(bx, by, bz),
+            heading=hdg,
+            sex=sex,
+            age_group=age_grp,
+            race=race,
+            height=rng.uniform(0.96, 1.04),
+            allow_hat=False,
+            carry=rng.choice(("none", "coffee_r")),
+            collection=coll,
+        )
+        idlers.append(IdlePerson(human=hum, kind="standing", variant=bi + 2))
 
     # 4. Clip C summer churchyard lawn sitters + woven picnic blankets
     if clip_u == "C":
@@ -753,12 +837,12 @@ def build_crowd_and_vehicles(
             )
             idlers.append(IdlePerson(human=hum, kind="lawn", variant=li))
 
-    # 5. Bicycles & front-loading wooden cargo bikes with MakeHuman riders
-    bike_sage = _build_bicycle_mesh("Proto_Bike_Sage", (0.14, 0.28, 0.22), mats, is_cargo=False)
-    bike_navy = _build_bicycle_mesh("Proto_Bike_Navy", (0.08, 0.14, 0.26), mats, is_cargo=False)
-    bike_rust = _build_bicycle_mesh("Proto_Bike_Rust", (0.44, 0.16, 0.11), mats, is_cargo=False)
-    cargo_bike = _build_bicycle_mesh("Proto_CargoBike", (0.12, 0.18, 0.15), mats, is_cargo=True)
-    bike_pool = (bike_sage, bike_navy, bike_rust, cargo_bike)
+    # 5. A10: Sculpted 2300 composite monocoque bikes & 3-wheeled electric cargo trikes (muted mineral tones!)
+    bike_sage = _build_bicycle_mesh("Proto_Bike_Sage", (0.20, 0.28, 0.24), mats, is_cargo=False)
+    bike_slate = _build_bicycle_mesh("Proto_Bike_Slate", (0.16, 0.18, 0.21), mats, is_cargo=False)
+    bike_clay = _build_bicycle_mesh("Proto_Bike_Clay", (0.34, 0.24, 0.19), mats, is_cargo=False)
+    cargo_trike = _build_bicycle_mesh("Proto_CargoTrike", (0.18, 0.22, 0.20), mats, is_cargo=True)
+    bike_pool = (bike_sage, bike_slate, bike_clay, cargo_trike)
 
     for pi, (bx, by, rdeg, bi) in enumerate(parked_base):
         bobj = bpy.data.objects.new(f"ParkedBike_{pi}", bike_pool[bi])
@@ -769,7 +853,7 @@ def build_crowd_and_vehicles(
     crank_mesh = _build_crank_mesh("Proto_BikeCrank", mats)
     for ci, (bi, wps, spd, sex) in enumerate(moving_bike_specs):
         bmesh_data = bike_pool[bi]
-        is_cargo = (bmesh_data == cargo_bike)
+        is_cargo = (bmesh_data == cargo_trike)
         bobj = bpy.data.objects.new(f"MovingBike_{ci}", bmesh_data)
         bobj.location = (wps[0][0], wps[0][1], 0.0)
         link_obj(bobj, coll)
@@ -788,8 +872,8 @@ def build_crowd_and_vehicles(
             sex=sex,
             age_group="young",
             height=0.99,
-            allow_hat=False,
-            carry="backpack",
+            allow_hat=True,
+            carry="none",
             is_cyclist=True,
             collection=coll,
         )

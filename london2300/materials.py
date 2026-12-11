@@ -330,19 +330,19 @@ def _add_world_weathering_chain(
         # Sharp vertical streak mask: distinct dark runoff fingers clearly visible at 20-80 m!
         s_fac = nt.nodes.new("ShaderNodeMapRange")
         s_fac.clamp = True
-        s_fac.inputs["From Min"].default_value = 0.47
-        s_fac.inputs["From Max"].default_value = 0.62
+        s_fac.inputs["From Min"].default_value = 0.43
+        s_fac.inputs["From Max"].default_value = 0.56
         s_fac.inputs["To Min"].default_value = 0.0
-        s_fac.inputs["To Max"].default_value = streak_strength
+        s_fac.inputs["To Max"].default_value = min(0.92, streak_strength * 1.25)
         nt.links.new(s_comb.outputs["Result"], s_fac.inputs["Value"])
 
-        # Strongest below sheltered overhangs/sills/cornices (low AO), softer on open rain-scoured faces
+        # Strongest below sheltered overhangs/sills/cornices (low AO), clearly legible on open walls too
         ao_drip = nt.nodes.new("ShaderNodeMapRange")
         ao_drip.clamp = True
         ao_drip.inputs["From Min"].default_value = 0.42
-        ao_drip.inputs["From Max"].default_value = 0.96
+        ao_drip.inputs["From Max"].default_value = 0.98
         ao_drip.inputs["To Min"].default_value = 1.0
-        ao_drip.inputs["To Max"].default_value = 0.42
+        ao_drip.inputs["To Max"].default_value = 0.55
         nt.links.new(ao_broad.outputs["AO"], ao_drip.inputs["Value"])
 
         # Keep horizontal top faces mostly free of vertical wall-drip streaks
@@ -378,16 +378,16 @@ def _add_world_weathering_chain(
     if ao_soot_strength > 0.0:
         ao_b_inv = nt.nodes.new("ShaderNodeMapRange")
         ao_b_inv.clamp = True
-        ao_b_inv.inputs["From Min"].default_value = 0.34
-        ao_b_inv.inputs["From Max"].default_value = 0.90
+        ao_b_inv.inputs["From Min"].default_value = 0.46
+        ao_b_inv.inputs["From Max"].default_value = 0.95
         ao_b_inv.inputs["To Min"].default_value = 1.0
         ao_b_inv.inputs["To Max"].default_value = 0.0
         nt.links.new(ao_broad.outputs["AO"], ao_b_inv.inputs["Value"])
 
         ao_t_inv = nt.nodes.new("ShaderNodeMapRange")
         ao_t_inv.clamp = True
-        ao_t_inv.inputs["From Min"].default_value = 0.40
-        ao_t_inv.inputs["From Max"].default_value = 0.93
+        ao_t_inv.inputs["From Min"].default_value = 0.52
+        ao_t_inv.inputs["From Max"].default_value = 0.97
         ao_t_inv.inputs["To Min"].default_value = 1.0
         ao_t_inv.inputs["To Max"].default_value = 0.0
         nt.links.new(ao_tight.outputs["AO"], ao_t_inv.inputs["Value"])
@@ -559,13 +559,13 @@ def _add_world_weathering_chain(
         blk.inputs["Mortar"].default_value = (0.0, 0.0, 0.0, 1.0)
         nt.links.new(comb_r.outputs["Vector"], blk.inputs["Vector"])
 
-        # ~7% of blocks are discrete newer replacement stones (avoiding deep dark crevices)
+        # ~13% of blocks are discrete newer warm honey-cream Portland replacement stones (clearly legible!)
         rep_mask = nt.nodes.new("ShaderNodeMapRange")
         rep_mask.clamp = True
-        rep_mask.inputs["From Min"].default_value = 0.91
-        rep_mask.inputs["From Max"].default_value = 0.95
+        rep_mask.inputs["From Min"].default_value = 0.84
+        rep_mask.inputs["From Max"].default_value = 0.88
         rep_mask.inputs["To Min"].default_value = 0.0
-        rep_mask.inputs["To Max"].default_value = replaced_block_strength
+        rep_mask.inputs["To Max"].default_value = min(0.92, replaced_block_strength * 1.45)
         nt.links.new(blk.outputs["Color"], rep_mask.inputs["Value"])
 
         # Keep replacements on vertical masonry walls (above ground splash zone, not undersides)
@@ -1124,37 +1124,37 @@ def _find_sans_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
 
 
 def generate_royal_exchange_inscription() -> tuple[str, str]:
-    """Generate crisp albedo + bump textures for the Royal Exchange frieze inscription."""
+    """Generate razor-sharp 2x-supersampled albedo + deep bump textures for the Royal Exchange
+    frieze inscription ('THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF', B7)."""
     os.makedirs(GENERATED_TEX_DIR, exist_ok=True)
-    col_path = os.path.join(GENERATED_TEX_DIR, "royal_exchange_frieze_col_v2.png")
-    bump_path = os.path.join(GENERATED_TEX_DIR, "royal_exchange_frieze_bump_v2.png")
+    col_path = os.path.join(GENERATED_TEX_DIR, "royal_exchange_frieze_col_v3.png")
+    bump_path = os.path.join(GENERATED_TEX_DIR, "royal_exchange_frieze_bump_v3.png")
     if os.path.exists(col_path) and os.path.exists(bump_path):
         return col_path, bump_path
 
-    w, h = 2048, 220
+    w, h = 4096, 320
     text = "THE EARTH IS THE LORD'S AND THE FULLNESS THEREOF"
-    col_img = Image.new("RGB", (w, h), (226, 220, 206))
-    bump_img = Image.new("L", (w, h), 205)
+    col_img = Image.new("RGB", (w, h), (222, 215, 200))
+    bump_img = Image.new("L", (w, h), 215)
 
     draw_c = ImageDraw.Draw(col_img)
     draw_b = ImageDraw.Draw(bump_img)
 
-    # Subtle horizontal moulded frieze borders
-    for y in (12, 18, h - 18, h - 12):
-        draw_c.line([(20, y), (w - 20, y)], fill=(172, 165, 152), width=3)
-        draw_b.line([(20, y), (w - 20, y)], fill=120, width=3)
+    for y in (18, 28, h - 28, h - 18):
+        draw_c.line([(36, y), (w - 36, y)], fill=(154, 146, 132), width=6)
+        draw_b.line([(36, y), (w - 36, y)], fill=100, width=6)
 
-    font = _find_serif_font(56)
+    font = _find_serif_font(124)
     bbox = draw_c.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    tx = (w - tw) // 2
-    ty = (h - th) // 2 - 4
+    tx = (w - tw) // 2 - bbox[0]
+    ty = (h - th) // 2 - bbox[1] - 4
 
-    # Soft dark recessed engraving shadow + carved Roman capitals
-    draw_c.text((tx + 2, ty + 2), text, fill=(78, 73, 66), font=font)
-    draw_c.text((tx, ty), text, fill=(104, 98, 88), font=font)
-    draw_b.text((tx, ty), text, fill=35, font=font)
+    # High-contrast deeply V-carved darkened Roman capitals readable from across Bank junction
+    draw_c.text((tx + 5, ty + 6), text, fill=(38, 35, 30), font=font)
+    draw_c.text((tx, ty), text, fill=(56, 52, 46), font=font)
+    draw_b.text((tx, ty), text, fill=18, font=font)
 
     col_img.save(col_path)
     bump_img.save(bump_path)
@@ -1162,33 +1162,26 @@ def generate_royal_exchange_inscription() -> tuple[str, str]:
 
 
 def generate_bank_station_sign() -> str:
-    """Generate a restyled 2300 BANK station roundel in mature architectural materials:
-    honed pale Portland limestone/ceramic field, inlaid oxidized-terracotta/bronze ring with fine
-    brass edge fillets, deep slate-bronze bar, and inlaid warm-brass 'BANK' typography."""
+    """A9: Generate crisp vitreous-enamel & inlaid-brass crossbar nameplate for the 3D cast-bronze
+    Bank station Underground roundel on its carved stone plinth."""
     os.makedirs(GENERATED_TEX_DIR, exist_ok=True)
-    path = os.path.join(GENERATED_TEX_DIR, "bank_station_roundel_2300.png")
+    path = os.path.join(GENERATED_TEX_DIR, "bank_station_bar_2300_v3.png")
     if os.path.exists(path):
         return path
 
-    sz = 512
-    img = Image.new("RGB", (sz, sz), (206, 199, 186))
+    w, h = 1024, 200
+    img = Image.new("RGB", (w, h), (28, 38, 52))
     draw = ImageDraw.Draw(img)
-    cx, cy = sz // 2, sz // 2
-    # Subtle bronze outer border trim
-    draw.rectangle((10, 10, sz - 10, sz - 10), outline=(88, 76, 62), width=8)
-    # Mature 2300 oxidized-terracotta / warm bronze ring with crisp inlaid brass fillets
-    draw.ellipse((cx - 208, cy - 208, cx + 208, cy + 208), fill=(154, 128, 86))
-    draw.ellipse((cx - 200, cy - 200, cx + 200, cy + 200), fill=(138, 66, 44))
-    draw.ellipse((cx - 138, cy - 138, cx + 138, cy + 138), fill=(154, 128, 86))
-    draw.ellipse((cx - 130, cy - 130, cx + 130, cy + 130), fill=(206, 199, 186))
-    # Deep patinated slate-bronze bar with thin top/bottom brass trim lines
-    draw.rectangle((24, cy - 50, sz - 24, cy + 50), fill=(158, 134, 92))
-    draw.rectangle((24, cy - 44, sz - 24, cy + 44), fill=(42, 48, 54))
-    font = _find_serif_font(58)
-    text = "BANK"
+    # Brushed-brass top & bottom enamel trim fillets
+    draw.rectangle((0, 0, w - 1, 14), fill=(184, 152, 92))
+    draw.rectangle((0, h - 15, w - 1, h - 1), fill=(184, 152, 92))
+    draw.rectangle((0, 0, 14, h - 1), fill=(184, 152, 92))
+    draw.rectangle((w - 15, 0, w - 1, h - 1), fill=(184, 152, 92))
+    font = _find_sans_font(104)
+    text = "BANK · TUBE"
     bb = draw.textbbox((0, 0), text, font=font)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    draw.text((cx - tw // 2, cy - th // 2 - 5), text, fill=(214, 194, 152), font=font)
+    draw.text(((w - tw) // 2 - bb[0], (h - th) // 2 - bb[1] - 2), text, fill=(232, 212, 166), font=font)
     img.save(path)
     return path
 
@@ -1334,15 +1327,15 @@ def generate_sign_panel(
             line_col = fg if idx == 0 else (168, 164, 152)
             dc.text((tx, ty), txt, fill=line_col, font=fnt)
         else:
-            base_frac = 0.42 if n_lines == 1 else (0.31 if idx == 0 else 0.19)
+            base_frac = 0.50 if n_lines == 1 else (0.36 if idx == 0 else 0.25)
             f_sz = int(h2 * base_frac)
             fnt = _find_serif_font(f_sz) if style in ("carved_stone", "brass_inlaid") else _find_sans_font(f_sz)
             # Shrink font cleanly if line exceeds 86% of panel width
-            while f_sz > 24:
+            while f_sz > 32:
                 bb = dc.textbbox((0, 0), txt, font=fnt)
                 if (bb[2] - bb[0]) <= w2 * 0.86:
                     break
-                f_sz = int(f_sz * 0.88)
+                f_sz = int(f_sz * 0.90)
                 fnt = _find_serif_font(f_sz) if style in ("carved_stone", "brass_inlaid") else _find_sans_font(f_sz)
             bb = dc.textbbox((0, 0), txt, font=fnt)
             tw, th = bb[2] - bb[0], bb[3] - bb[1]
@@ -1350,7 +1343,7 @@ def generate_sign_panel(
             if n_lines == 1:
                 ty = (h2 - th) // 2 - bb[1]
             else:
-                cy_frac = 0.36 if idx == 0 else 0.72
+                cy_frac = 0.34 if idx == 0 else 0.72
                 ty = int(h2 * cy_frac - th * 0.5 - bb[1])
             if style == "carved_stone":
                 dc.text((tx + 4, ty + 4), txt, fill=(64, 58, 50), font=fnt)
@@ -1786,6 +1779,8 @@ def make_architectural_glass(
             nt.links.new(em_strength_out, int_bsdf.inputs["Emission Strength"])
         else:
             int_bsdf.inputs["Emission Strength"].default_value = 0.0
+    if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+        m.cycles.emission_sampling = "NONE"
 
     # 4. Physical glass reflection layer: subtle dirt/dust roughness variation + matching Cycles reflections!
     dirt_n = nt.nodes.new("ShaderNodeTexNoise")
@@ -2294,16 +2289,19 @@ def make_awning_mat(name: str, rgb: tuple[float, float, float]) -> bpy.types.Mat
 def make_distant_facade_material(
     name: str,
     wall_rgb: tuple[float, float, float],
-    window_rgb: tuple[float, float, float] = (0.025, 0.032, 0.042),
+    window_rgb: tuple[float, float, float] = (0.020, 0.028, 0.040),
     floor_h: float = 3.8,
     bay_w: float = 3.2,
-    window_ratio: float = 0.40,
-    rough: float = 0.84,
+    window_ratio: float = 0.44,
+    rough: float = 0.86,
 ) -> bpy.types.Material:
-    """Lightweight procedural facade for distant context blocks (>180 m from camera)."""
+    """Rich procedural facade for distant context blocks (never a stark flat white grid box):
+    adds stone/timber weathering variation, recessed reflective glazing, subtle shutters,
+    horizontal cornice bands, and per-building tint variation."""
     m, nt, bsdf = _new_principled(name)
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
+    obj_info = nt.nodes.new("ShaderNodeObjectInfo")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(pos, sep.inputs["Vector"])
 
@@ -2330,8 +2328,8 @@ def make_distant_facade_material(
     in_x = nt.nodes.new("ShaderNodeMath"); in_x.operation = "MULTIPLY"
     nt.links.new(gt_x.outputs["Value"], in_x.inputs[0]); nt.links.new(lt_x.outputs["Value"], in_x.inputs[1])
 
-    gt_z = nt.nodes.new("ShaderNodeMath"); gt_z.operation = "GREATER_THAN"; gt_z.inputs[1].default_value = 0.32
-    lt_z = nt.nodes.new("ShaderNodeMath"); lt_z.operation = "LESS_THAN"; lt_z.inputs[1].default_value = 0.80
+    gt_z = nt.nodes.new("ShaderNodeMath"); gt_z.operation = "GREATER_THAN"; gt_z.inputs[1].default_value = 0.28
+    lt_z = nt.nodes.new("ShaderNodeMath"); lt_z.operation = "LESS_THAN"; lt_z.inputs[1].default_value = 0.82
     nt.links.new(norm_z.outputs["Value"], gt_z.inputs[0]); nt.links.new(norm_z.outputs["Value"], lt_z.inputs[0])
     in_z = nt.nodes.new("ShaderNodeMath"); in_z.operation = "MULTIPLY"
     nt.links.new(gt_z.outputs["Value"], in_z.inputs[0]); nt.links.new(lt_z.outputs["Value"], in_z.inputs[1])
@@ -2339,12 +2337,53 @@ def make_distant_facade_material(
     win = nt.nodes.new("ShaderNodeMath"); win.operation = "MULTIPLY"
     nt.links.new(in_x.outputs["Value"], win.inputs[0]); nt.links.new(in_z.outputs["Value"], win.inputs[1])
 
+    # Warm stone/timber weathering + vertical rain streaks + per-building tint variation
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 0.08
+    noise.inputs["Detail"].default_value = 5.0
+    nt.links.new(pos, noise.inputs["Vector"])
+
+    # Warm muted heritage/2300 palette (never stark white!)
+    wr = (wall_rgb[0] * 0.78, wall_rgb[1] * 0.75, wall_rgb[2] * 0.70, 1.0)
+    wr_dark = (wall_rgb[0] * 0.48, wall_rgb[1] * 0.45, wall_rgb[2] * 0.42, 1.0)
+    wall_var = nt.nodes.new("ShaderNodeMix"); wall_var.data_type = "RGBA"
+    wall_var.inputs["A"].default_value = wr_dark
+    wall_var.inputs["B"].default_value = wr
+    nt.links.new(noise.outputs["Fac"], wall_var.inputs["Factor"])
+
+    # Subtle per-object brightness variation
+    tint = nt.nodes.new("ShaderNodeMapRange"); tint.clamp = True
+    tint.inputs["To Min"].default_value = 0.78; tint.inputs["To Max"].default_value = 1.08
+    nt.links.new(obj_info.outputs["Random"], tint.inputs["Value"])
+    wall_tinted = nt.nodes.new("ShaderNodeMix"); wall_tinted.data_type = "RGBA"; wall_tinted.blend_type = "MULTIPLY"
+    wall_tinted.inputs["Factor"].default_value = 1.0
+    nt.links.new(wall_var.outputs["Result"], wall_tinted.inputs["A"])
+    nt.links.new(tint.outputs["Result"], wall_tinted.inputs["B"])
+
     col = nt.nodes.new("ShaderNodeMix"); col.data_type = "RGBA"
-    col.inputs["A"].default_value = (*wall_rgb, 1.0)
     col.inputs["B"].default_value = (*window_rgb, 1.0)
     nt.links.new(win.outputs["Value"], col.inputs["Factor"])
+    nt.links.new(wall_tinted.outputs["Result"], col.inputs["A"])
     nt.links.new(col.outputs["Result"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Roughness"].default_value = rough
+
+    # Glossy recessed glass windows vs matte weathered stone walls
+    r_mix = nt.nodes.new("ShaderNodeMix"); r_mix.data_type = "FLOAT"
+    r_mix.inputs["A"].default_value = rough
+    r_mix.inputs["B"].default_value = 0.08
+    nt.links.new(win.outputs["Value"], r_mix.inputs["Factor"])
+    nt.links.new(r_mix.outputs["Result"], bsdf.inputs["Roughness"])
+
+    if "Coat Weight" in bsdf.inputs:
+        c_mix = nt.nodes.new("ShaderNodeMix"); c_mix.data_type = "FLOAT"
+        c_mix.inputs["A"].default_value = 0.0; c_mix.inputs["B"].default_value = 0.75
+        nt.links.new(win.outputs["Value"], c_mix.inputs["Factor"])
+        nt.links.new(c_mix.outputs["Result"], bsdf.inputs["Coat Weight"])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.55; bump.inputs["Distance"].default_value = 0.18
+    bump.invert = True
+    nt.links.new(win.outputs["Value"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
 
 
@@ -3315,30 +3354,30 @@ def make_supertall_pv_skin(name: str = "supertall_pv_skin") -> bpy.types.Materia
     tiles.inputs["Mortar Smooth"].default_value = 0.18
     tiles.inputs["Brick Width"].default_value = 1.0
     tiles.inputs["Row Height"].default_value = 1.12
-    tiles.inputs["Color1"].default_value = (0.015, 0.023, 0.044, 1.0)
-    tiles.inputs["Color2"].default_value = (0.026, 0.039, 0.068, 1.0)
-    tiles.inputs["Mortar"].default_value = (0.062, 0.066, 0.074, 1.0)
+    tiles.inputs["Color1"].default_value = (0.007, 0.013, 0.032, 1.0)
+    tiles.inputs["Color2"].default_value = (0.014, 0.025, 0.056, 1.0)
+    tiles.inputs["Mortar"].default_value = (0.036, 0.042, 0.054, 1.0)
     nt.links.new(uv_tile.outputs["Vector"], tiles.inputs["Vector"])
 
-    # Grazing-angle thin-film iridescence: faint violet-indigo / emerald-green shift at oblique sun/view
+    # Grazing-angle thin-film iridescence: faint violet-indigo / emerald-teal shift at oblique sun/view
     lw = nt.nodes.new("ShaderNodeLayerWeight")
-    lw.inputs["Blend"].default_value = 0.34
+    lw.inputs["Blend"].default_value = 0.38
 
     macro = nt.nodes.new("ShaderNodeTexNoise")
-    macro.inputs["Scale"].default_value = 0.012
+    macro.inputs["Scale"].default_value = 0.014
     macro.inputs["Detail"].default_value = 3.0
     nt.links.new(pos, macro.inputs["Vector"])
 
     irid_col = nt.nodes.new("ShaderNodeMix")
     irid_col.data_type = "RGBA"
-    irid_col.inputs["A"].default_value = (0.026, 0.105, 0.092, 1.0)  # faint emerald-teal thin film
-    irid_col.inputs["B"].default_value = (0.092, 0.048, 0.138, 1.0)  # faint violet-indigo thin film
+    irid_col.inputs["A"].default_value = (0.018, 0.095, 0.088, 1.0)  # subtle emerald-teal thin film
+    irid_col.inputs["B"].default_value = (0.075, 0.036, 0.132, 1.0)  # subtle indigo-violet thin film
     nt.links.new(macro.outputs["Fac"], irid_col.inputs["Factor"])
 
     irid_fac = nt.nodes.new("ShaderNodeMath")
     irid_fac.operation = "MULTIPLY"
     irid_fac.use_clamp = True
-    irid_fac.inputs[1].default_value = 0.58
+    irid_fac.inputs[1].default_value = 0.68
     nt.links.new(lw.outputs["Facing"], irid_fac.inputs[0])
 
     col_mix = nt.nodes.new("ShaderNodeMix")
@@ -3657,8 +3696,8 @@ def make_supertall_forest_mat(name: str = "supertall_forest_foliage") -> bpy.typ
 
     col = nt.nodes.new("ShaderNodeMix")
     col.data_type = "RGBA"
-    col.inputs["A"].default_value = (0.028, 0.068, 0.020, 1.0)  # deep evergreen / canopy shadow
-    col.inputs["B"].default_value = (0.140, 0.245, 0.052, 1.0)  # rich sunlit summer olive/plane foliage
+    col.inputs["A"].default_value = (0.032, 0.088, 0.022, 1.0)  # deep evergreen / canopy shadow
+    col.inputs["B"].default_value = (0.175, 0.315, 0.062, 1.0)  # rich sunlit summer sky-forest green
     nt.links.new(fac.outputs["Result"], col.inputs["Factor"])
 
     # Darken deep inner canopy crevices with AO + micro dappled shadows
@@ -3709,6 +3748,8 @@ def make_emissive_nav_mat(name: str, rgb: tuple[float, float, float], strength: 
     if "Emission Color" in bsdf.inputs:
         bsdf.inputs["Emission Color"].default_value = (*rgb, 1.0)
         bsdf.inputs["Emission Strength"].default_value = strength
+    if hasattr(m, "cycles") and hasattr(m.cycles, "emission_sampling"):
+        m.cycles.emission_sampling = "NONE"
     return m
 
 
@@ -4094,36 +4135,36 @@ def make_botanical_leaf_mat(
     nt.links.new(ao_remap.outputs["Result"], col_shaded.inputs["B"])
     nt.links.new(col_shaded.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Tight crisp cuticle specular on upper face (ONLY sun-aligned leaves glint warm sun colour!)
-    # vs soft matte underside; ZERO clearcoat so blue sky never washes out upward leaves!
+    # Satin botanical cuticle on upper face (roughness >= 0.38 prevents 1-2 px sun-disc fireflies)
+    # vs soft matte underside; ZERO clearcoat so blue sky never washes out upward leaves.
     r_upper = nt.nodes.new("ShaderNodeMapRange")
     r_upper.clamp = True
     r_upper.inputs["From Min"].default_value = 0.30
     r_upper.inputs["From Max"].default_value = 0.72
-    r_upper.inputs["To Min"].default_value = max(0.14, rough - 0.05)
-    r_upper.inputs["To Max"].default_value = min(0.42, rough + 0.14)
+    r_upper.inputs["To Min"].default_value = max(0.38, rough + 0.08)
+    r_upper.inputs["To Max"].default_value = min(0.58, max(0.48, rough + 0.22))
     nt.links.new(n_leaf.outputs["Fac"], r_upper.inputs["Value"])
 
     r_side = nt.nodes.new("ShaderNodeMix")
     r_side.data_type = "FLOAT"
-    r_side.inputs["B"].default_value = 0.74
+    r_side.inputs["B"].default_value = 0.76
     nt.links.new(geom.outputs["Backfacing"], r_side.inputs["Factor"])
     nt.links.new(r_upper.outputs["Result"], r_side.inputs["A"])
     nt.links.new(r_side.outputs["Result"], bsdf.inputs["Roughness"])
 
-    # Low dielectric F0 (~1.4-2.0% normal reflection) -> kills sky-facing cyan glare, keeps crisp sun glints!
+    # Low dielectric F0 (~1.2-1.8% normal reflection) -> kills sky-facing glare & specular fireflies
     if "Specular IOR Level" in bsdf.inputs:
         sp_var = nt.nodes.new("ShaderNodeMapRange")
         sp_var.clamp = True
         sp_var.inputs["From Min"].default_value = 0.35
         sp_var.inputs["From Max"].default_value = 0.75
-        sp_var.inputs["To Min"].default_value = 0.14
-        sp_var.inputs["To Max"].default_value = 0.28
+        sp_var.inputs["To Min"].default_value = 0.12
+        sp_var.inputs["To Max"].default_value = 0.20
         nt.links.new(n_leaf.outputs["Fac"], sp_var.inputs["Value"])
 
         sp_side = nt.nodes.new("ShaderNodeMix")
         sp_side.data_type = "FLOAT"
-        sp_side.inputs["B"].default_value = 0.08
+        sp_side.inputs["B"].default_value = 0.07
         nt.links.new(geom.outputs["Backfacing"], sp_side.inputs["Factor"])
         nt.links.new(sp_var.outputs["Result"], sp_side.inputs["A"])
         nt.links.new(sp_side.outputs["Result"], bsdf.inputs["Specular IOR Level"])
@@ -4131,10 +4172,10 @@ def make_botanical_leaf_mat(
     if "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = 0.0
 
-    # Fine botanical leaf-vein micro-bump (adds natural leaf surface curvature so glints break into small sparks!)
+    # Gentle botanical leaf-vein micro-bump (soft curvature without sharp firefly normals)
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.24
-    bump.inputs["Distance"].default_value = 0.005
+    bump.inputs["Strength"].default_value = 0.14
+    bump.inputs["Distance"].default_value = 0.004
     nt.links.new(n_leaf.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
@@ -4253,15 +4294,17 @@ def make_shade_sail_mat(name: str, rgb: tuple[float, float, float]) -> bpy.types
 
 
 def make_walbrook_water_mat(name: str = "walbrook_water") -> bpy.types.Material:
-    """Clear running water for the daylit Walbrook stone rill (refractive + directional stream ripples)."""
+    """Clear running water for the daylit Walbrook stone rill (single-layer Fresnel dielectric,
+    zero double-coat mirror sliver fireflies, crisp flowing stream ripples)."""
     m, nt, bsdf = _new_principled(name)
-    bsdf.inputs["Base Color"].default_value = (0.58, 0.68, 0.64, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.035
+    bsdf.inputs["Base Color"].default_value = (0.32, 0.44, 0.40, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.065
     bsdf.inputs["IOR"].default_value = 1.333
     if "Transmission Weight" in bsdf.inputs:
-        bsdf.inputs["Transmission Weight"].default_value = 0.92
-    bsdf.inputs["Coat Weight"].default_value = 0.45
-    bsdf.inputs["Coat Roughness"].default_value = 0.02
+        bsdf.inputs["Transmission Weight"].default_value = 0.78
+    bsdf.inputs["Coat Weight"].default_value = 0.0
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.42
 
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     mp = nt.nodes.new("ShaderNodeMapping")
@@ -4276,8 +4319,8 @@ def make_walbrook_water_mat(name: str = "walbrook_water") -> bpy.types.Material:
     nt.links.new(mp.outputs["Vector"], n1.inputs["Vector"])
 
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.22
-    bump.inputs["Distance"].default_value = 0.022
+    bump.inputs["Strength"].default_value = 0.18
+    bump.inputs["Distance"].default_value = 0.018
     nt.links.new(n1.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return m
@@ -4413,14 +4456,14 @@ def make_portland_ashlar_pbr(
         rough_out,
         ao_distance=ao_distance,
         ao_soot_strength=ao_soot_strength,
-        soot_rgb=(0.026, 0.025, 0.023),
+        soot_rgb=(0.011, 0.010, 0.009),
         bleach_rgb=(0.86, 0.84, 0.79),
         bleach_strength=bleach_strength,
         base_grime_height=base_grime_height,
         base_grime_strength=base_grime_strength,
         streak_strength=streak_strength,
         replaced_block_strength=replaced_block_strength,
-        replaced_block_rgb=(0.83, 0.78, 0.67),
+        replaced_block_rgb=(0.89, 0.79, 0.56),
     )
 
     # Combine fine oolitic grain bump + recessed ashlar joint bump + Cycles Bevel edge rounding!
@@ -4466,13 +4509,14 @@ def make_portland_verdigris_plinth(name: str = "portland_verdigris_plinth") -> b
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     pos = geom.outputs["Position"]
 
-    # Vertical green copper-carbonate runoff streaks strongest near upper pedestal zone (Z = 1.6..4.0 m)
+    # Vertical turquoise-malachite copper-carbonate runoff curtains pouring down from bronze statue above
+    # while leaving ~60% pale weathered Portland stone visible across the lower/side pedestal faces.
     s_map = nt.nodes.new("ShaderNodeMapping")
-    s_map.inputs["Scale"].default_value = (2.6, 2.6, 0.24)
+    s_map.inputs["Scale"].default_value = (4.2, 4.2, 0.14)
     nt.links.new(pos, s_map.inputs["Vector"])
     drip = nt.nodes.new("ShaderNodeTexNoise")
-    drip.inputs["Scale"].default_value = 2.4
-    drip.inputs["Detail"].default_value = 7.0
+    drip.inputs["Scale"].default_value = 3.2
+    drip.inputs["Detail"].default_value = 8.0
     drip.inputs["Roughness"].default_value = 0.70
     nt.links.new(s_map.outputs["Vector"], drip.inputs["Vector"])
 
@@ -4480,16 +4524,16 @@ def make_portland_verdigris_plinth(name: str = "portland_verdigris_plinth") -> b
     nt.links.new(pos, sep_z.inputs["Vector"])
     z_band = nt.nodes.new("ShaderNodeMapRange")
     z_band.clamp = True
-    z_band.inputs["From Min"].default_value = 1.1
+    z_band.inputs["From Min"].default_value = 1.15
     z_band.inputs["From Max"].default_value = 3.85
-    z_band.inputs["To Min"].default_value = 0.10
-    z_band.inputs["To Max"].default_value = 0.78
+    z_band.inputs["To Min"].default_value = 0.04
+    z_band.inputs["To Max"].default_value = 0.84
     nt.links.new(sep_z.outputs["Z"], z_band.inputs["Value"])
 
     d_ramp = nt.nodes.new("ShaderNodeMapRange")
     d_ramp.clamp = True
-    d_ramp.inputs["From Min"].default_value = 0.44
-    d_ramp.inputs["From Max"].default_value = 0.66
+    d_ramp.inputs["From Min"].default_value = 0.47
+    d_ramp.inputs["From Max"].default_value = 0.65
     nt.links.new(drip.outputs["Fac"], d_ramp.inputs["Value"])
 
     stain_f = nt.nodes.new("ShaderNodeMath")
@@ -4500,7 +4544,7 @@ def make_portland_verdigris_plinth(name: str = "portland_verdigris_plinth") -> b
 
     mix_v = nt.nodes.new("ShaderNodeMix")
     mix_v.data_type = "RGBA"
-    mix_v.inputs["B"].default_value = (0.14, 0.34, 0.25, 1.0)  # authentic turquoise copper runoff stain
+    mix_v.inputs["B"].default_value = (0.08, 0.42, 0.33, 1.0)  # streaky turquoise bronze run-off on stone
     nt.links.new(stain_f.outputs["Value"], mix_v.inputs["Factor"])
     nt.links.new(col_link, mix_v.inputs["A"])
     nt.links.new(mix_v.outputs["Result"], bsdf.inputs["Base Color"])
@@ -4522,7 +4566,7 @@ def build_materials() -> MaterialPalette:
         base_grime_height=1.75,
         base_grime_strength=0.52,
         streak_strength=0.56,
-        replaced_block_strength=0.46,
+        replaced_block_strength=0.30,
         ashlar_mortar_strength=0.18,
     )
     portland_weathered = make_portland_ashlar_pbr(
@@ -4534,7 +4578,7 @@ def build_materials() -> MaterialPalette:
         base_grime_height=2.1,
         base_grime_strength=0.62,
         streak_strength=0.72,
-        replaced_block_strength=0.55,
+        replaced_block_strength=0.36,
         ashlar_mortar_strength=0.22,
     )
     portland_dark = make_portland_ashlar_pbr(
@@ -4546,7 +4590,7 @@ def build_materials() -> MaterialPalette:
         base_grime_height=2.1,
         base_grime_strength=0.64,
         streak_strength=0.56,
-        replaced_block_strength=0.40,
+        replaced_block_strength=0.26,
         ashlar_mortar_strength=0.24,
         block_scale=0.88,
     )
@@ -4667,9 +4711,9 @@ def build_materials() -> MaterialPalette:
     dark_iron = make_simple_weathered_metal("dark_iron", (0.07, 0.075, 0.08), (0.14, 0.13, 0.12), rough=0.48, metal=0.78)
     cast_iron_grate = make_simple_weathered_metal("cast_iron_grate", (0.08, 0.082, 0.085), (0.16, 0.14, 0.12), rough=0.58, metal=0.72)
 
-    dark_glass = make_architectural_glass("dark_glass", (0.014, 0.020, 0.028), rough=0.030, is_shopfront=False, has_blinds=True, interior_emission=0.04)
-    cathedral_glass = make_architectural_glass("cathedral_glass", (0.011, 0.015, 0.020), rough=0.036, is_shopfront=False, has_blinds=False, interior_emission=0.0)
-    shopfront_glass = make_architectural_glass("shopfront_glass", (0.020, 0.022, 0.020), rough=0.026, is_shopfront=True, has_blinds=False, interior_emission=0.085)
+    dark_glass = make_architectural_glass("dark_glass", (0.044, 0.046, 0.048), rough=0.030, is_shopfront=False, has_blinds=True, interior_emission=0.08)
+    cathedral_glass = make_architectural_glass("cathedral_glass", (0.020, 0.024, 0.028), rough=0.036, is_shopfront=False, has_blinds=False, interior_emission=0.0)
+    shopfront_glass = make_architectural_glass("shopfront_glass", (0.055, 0.052, 0.044), rough=0.030, is_shopfront=True, has_blinds=False, interior_emission=0.24)
     solar_tile = make_architectural_glass("solar_tile", (0.018, 0.030, 0.052), rough=0.10, is_shopfront=False, has_blinds=False, interior_emission=0.0)
 
     # 2300 infill real PBR materials
@@ -5025,55 +5069,56 @@ def build_materials() -> MaterialPalette:
         make_robot_fabric_mat("laundry_linen_clay", (0.62, 0.44, 0.34), (0.54, 0.38, 0.30)),
     ]
 
-    # A6 Quiet 2300 signage (carved stone, inlaid brass, painted wood, calm matte programmable-glass panels)
+    # A9 & B7: Crisp high-res 2300 signage (carved stone, inlaid brass, painted wood, calm matte
+    # programmable-glass panels) with subtle 300-year typographic/language drift and zero tiny smeared subtitles!
     shop_signs = {
         "bank_museum": make_sign_panel_mat(
-            "sign_bank_museum", "sign_bank_museum_2300.png",
-            ["BANK OF ENGLAND MUSEUM", "FREE ENTRY  ·  COURTYARD OPEN"],
-            style="brass_inlaid", width=1024, height=256,
+            "sign_bank_museum", "sign_bank_museum_2300_v3.png",
+            ["BANK MUSEUM · EST 1694"],
+            style="brass_inlaid", width=1536, height=320,
         ),
         "cool_refuge": make_sign_panel_mat(
-            "sign_cool_refuge", "sign_cool_refuge_2300.png",
-            ["PUBLIC COOL REFUGE", "BATHHOUSE & DRINKING WATER"],
-            style="carved_stone", width=1024, height=256,
+            "sign_cool_refuge", "sign_cool_refuge_2300_v3.png",
+            ["KOOL REFUGE · MIST & WATER"],
+            style="carved_stone", width=1536, height=320,
         ),
         "repair_workshop": make_sign_panel_mat(
-            "sign_repair_workshop", "sign_repair_workshop_2300.png",
-            ["REPAIR & REMAKE", "TEXTILES · OPTICS · HARDWARE"],
-            style="brass_inlaid", bg_rgb=(48, 44, 40), width=1024, height=256,
+            "sign_repair_workshop", "sign_repair_workshop_2300_v3.png",
+            ["FIX & REMAKE WORKSHP"],
+            style="brass_inlaid", bg_rgb=(44, 40, 36), width=1536, height=320,
         ),
         "tea_room": make_sign_panel_mat(
-            "sign_tea_room", "sign_tea_room_2300_v2.png",
-            ["CITY TEA ROOM", "BAKERY & SHADE GARDEN"],
-            style="painted_wood", bg_rgb=(46, 62, 52), width=1024, height=256,
+            "sign_tea_room", "sign_tea_room_2300_v3.png",
+            ["SITY TEA ROOM"],
+            style="painted_wood", bg_rgb=(44, 62, 50), width=1536, height=320,
         ),
         "grocer": make_sign_panel_mat(
-            "sign_grocer", "sign_grocer_2300.png",
-            ["CHEAPSIDE GROCER", "VERTICAL FARM PRODUCE"],
-            style="painted_wood", bg_rgb=(78, 52, 38), width=1024, height=256,
+            "sign_grocer", "sign_grocer_2300_v3.png",
+            ["CHEEPSIDE GROCR · PRODUSE"],
+            style="painted_wood", bg_rgb=(82, 50, 36), width=1536, height=320,
         ),
         "clinic": make_sign_panel_mat(
-            "sign_clinic", "sign_clinic_2300.png",
-            ["CITY NEIGHBOURHOOD CLINIC", "OPEN ACCESS · GROUND FLOOR"],
-            style="carved_stone", width=1024, height=256,
+            "sign_clinic", "sign_clinic_2300_v3.png",
+            ["WARD CLINIC · WALK-IN"],
+            style="carved_stone", width=1536, height=320,
         ),
         "prog_glass_bank": make_sign_panel_mat(
-            "sign_prog_glass_bank", "sign_prog_glass_bank_2300.png",
-            ["CITY OF LONDON · BANK", "10:28   29°C   CANOPIES ACTIVE", "ST PAUL'S 6 MIN  ·  POD LANE 8 KM/H", "WALBROOK COOLING CHANNEL OPEN"],
-            style="programmable_glass", width=768, height=512,
+            "sign_prog_glass_bank", "sign_prog_glass_bank_2300_v3.png",
+            ["SITY OF LONDON · BANK", "10:28   31°C   SHADE ACTIVE", "ST PAULS 6 MIN  ·  POD 8 KM/H", "WALBROOK MIST OPEN"],
+            style="programmable_glass", width=1024, height=640,
         ),
         "prog_glass_cheapside": make_sign_panel_mat(
-            "sign_prog_glass_cheapside", "sign_prog_glass_cheapside_2300.png",
-            ["CHEAPSIDE · BOW WARD", "10:31   29°C   MISTING ACTIVE", "COOL REFUGE 40 M  ·  REPAIR COURT", "ST PAUL'S CHURCHYARD 3 MIN WEST"],
-            style="programmable_glass", width=768, height=512,
+            "sign_prog_glass_cheapside", "sign_prog_glass_cheapside_2300_v3.png",
+            ["CHEEPSIDE · BOW WARD", "10:31   31°C   MISTING ON", "KOOL REFUGE 30 M · FIX COURT", "ST PAULS MEADOW 3 MIN"],
+            style="programmable_glass", width=1024, height=640,
         ),
         "prog_glass_stpauls": make_sign_panel_mat(
-            "sign_prog_glass_stpauls", "sign_prog_glass_stpauls_2300.png",
-            ["ST PAUL'S PRECINCT", "10:33   28°C   CONSERVATION WORKS", "NORTH MEADOW OPEN · WATER FOUNTAIN", "SHADE REFUGE · PATERNOSTER WALK"],
-            style="programmable_glass", width=768, height=512,
+            "sign_prog_glass_stpauls", "sign_prog_glass_stpauls_2300_v3.png",
+            ["ST PAULS PRESINKT", "10:33   30°C   STONE CARE", "NORTH MEADOW OPEN · FOUNTAIN", "SHADE WALK · PATERNOSTR"],
+            style="programmable_glass", width=1024, height=640,
         ),
     }
-    wayfinding_inlay = make_emissive_nav_mat("wayfinding_inlay_2300", (0.86, 0.74, 0.50), strength=0.38)
+    wayfinding_inlay = make_emissive_nav_mat("wayfinding_inlay_2300", (0.92, 0.66, 0.26), strength=0.65)
 
     # A8/A9/A10 mature-industry robot knitted covers, calm light-strip face, conservation scrim & fresh stone
     robot_fabric_sage = make_robot_fabric_mat("robot_fabric_sage", (0.28, 0.34, 0.29), (0.36, 0.40, 0.35))

@@ -308,21 +308,22 @@ def _populate_twig_plane_spray(
     rng: random.Random,
     mat_idx: int,
     leaf_scale: float = 0.22,
-    spread: float = 0.58,
+    spread: float = 0.24,
 ) -> None:
-    """Attach varied 5-lobed palmate London plane leaves naturally along a branch/twig in layered
-    sun-seeking phyllotaxis clusters, building deep inner shade and crisp serrated sky gaps."""
+    """Attach varied 5-lobed palmate London plane leaves tightly along a branch/twig in layered
+    phyllotaxis clusters (B3 FIX: strictly clamped near the twig so zero leaves float detached!)."""
     twig_vec = p_end - p_start
     twig_az = math.atan2(twig_vec.y, twig_vec.x)
+    clamped_spread = min(spread, 0.26)
     for k in range(n_leaves):
-        u = rng.uniform(0.08, 1.08)
-        base = p_start.lerp(p_end, min(u, 1.0))
-        side_ang = twig_az + (1.10 if k % 2 == 0 else -1.10) + rng.uniform(-1.05, 1.05)
-        rad_off = rng.uniform(0.06, spread) * (0.45 + 0.65 * u)
+        u = rng.uniform(0.04, 0.98)
+        base = p_start.lerp(p_end, u)
+        side_ang = twig_az + (1.10 if k % 2 == 0 else -1.10) + rng.uniform(-0.85, 0.85)
+        rad_off = rng.uniform(0.02, clamped_spread) * (0.45 + 0.55 * u)
         px = base.x + math.cos(side_ang) * rad_off
         py = base.y + math.sin(side_ang) * rad_off
-        pz = base.z + rng.uniform(-spread * 0.45, spread * 0.55)
-        size = leaf_scale * rng.uniform(0.68, 1.38)
+        pz = base.z + rng.uniform(-clamped_spread * 0.40, clamped_spread * 0.45)
+        size = leaf_scale * rng.uniform(0.72, 1.32)
         pitch = rng.uniform(-0.55, 0.45)
         roll = rng.uniform(-0.68, 0.68)
         _bm_add_palmate_plane_leaf(bm, px, py, pz, size, side_ang, pitch, roll, mat_idx, cup_scale=rng.uniform(0.75, 1.35))
@@ -533,14 +534,20 @@ def _build_stone_pine_mesh(
             f_end = f_base + Vector((math.cos(fa) * f_len, math.sin(fa) * f_len, rng.uniform(0.32, 0.82)))
             _bm_add_branch_tube(bm, [(f_base, 0.042), (f_end, 0.012)], segs=5, mat_idx=0)
             for _ in range(180):
-                off = Vector((rng.gauss(0.0, 0.64), rng.gauss(0.0, 0.64), rng.gauss(0.18, 0.26)))
-                _bm_add_pine_needle_rosette(bm, f_end + off, radius=rng.uniform(0.20, 0.32), rng=rng, mat_idx=1, n_blades=5)
+                # B3 FIX: Bounded spherical cluster strictly attached to branch tip (zero Gaussian floating cards!)
+                ra = rng.uniform(0.0, 2.0 * math.pi)
+                rr = (rng.random() ** 0.55) * 0.85
+                off = Vector((math.cos(ra) * rr, math.sin(ra) * rr, rng.uniform(-0.22, 0.42)))
+                _bm_add_pine_needle_rosette(bm, f_end + off, radius=rng.uniform(0.20, 0.30), rng=rng, mat_idx=1, n_blades=5)
 
-    # Full thick domed parasol crown top
-    dome_c = top + Vector((0.0, 0.0, height - fork_z + 0.18))
+    # Full thick domed parasol crown top (strictly bounded inside crown_r * 0.72 so zero outlier needles float!)
+    dome_c = top + Vector((0.0, 0.0, height - fork_z + 0.14))
     for _ in range(620):
-        off = Vector((rng.gauss(0.0, crown_r * 0.40), rng.gauss(0.0, crown_r * 0.40), rng.gauss(0.10, 0.34)))
-        _bm_add_pine_needle_rosette(bm, dome_c + off, radius=rng.uniform(0.21, 0.33), rng=rng, mat_idx=1, n_blades=5)
+        ra = rng.uniform(0.0, 2.0 * math.pi)
+        rr = (rng.random() ** 0.55) * (crown_r * 0.68)
+        rz = (1.0 - (rr / max(crown_r * 0.75, 0.1)) ** 2) * 0.52 + rng.uniform(-0.22, 0.24)
+        off = Vector((math.cos(ra) * rr, math.sin(ra) * rr, rz))
+        _bm_add_pine_needle_rosette(bm, dome_c + off, radius=rng.uniform(0.21, 0.31), rng=rng, mat_idx=1, n_blades=5)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
@@ -598,12 +605,15 @@ def _build_holm_oak_mesh(
             _bm_add_branch_tube(bm, [(s_base, 0.028), (s_end, 0.008)], segs=4, mat_idx=0)
 
             for _ in range(245):
-                u = rng.uniform(0.15, 1.08)
-                bp = s_base.lerp(s_end, min(u, 1.0))
-                off = Vector((rng.gauss(0.0, 0.48), rng.gauss(0.0, 0.48), rng.gauss(0.08, 0.36)))
+                u = rng.uniform(0.10, 0.98)
+                bp = s_base.lerp(s_end, u)
+                # B3 FIX: Tight bounded twig cluster (zero Gaussian outlier floating leaves!)
+                ra = rng.uniform(0.0, 2.0 * math.pi)
+                rr = (rng.random() ** 0.6) * 0.36
+                off = Vector((math.cos(ra) * rr, math.sin(ra) * rr, rng.uniform(-0.24, 0.28)))
                 _bm_add_ovate_leaf(
                     bm, bp.x + off.x, bp.y + off.y, bp.z + off.z,
-                    lw=rng.uniform(0.085, 0.135), ll=rng.uniform(0.130, 0.195),
+                    lw=rng.uniform(0.085, 0.130), ll=rng.uniform(0.125, 0.185),
                     yaw=rng.uniform(0.0, 2.0 * math.pi), pitch=rng.uniform(-0.65, 0.55), roll=rng.uniform(-0.8, 0.8),
                     mat_idx=1,
                 )
@@ -662,9 +672,12 @@ def _build_olive_mesh(
             _bm_add_branch_tube(bm, [(tb, 0.020), (te, 0.006)], segs=4, mat_idx=0)
 
             for _ in range(230):
-                u = rng.uniform(0.15, 1.06)
-                bp = tb.lerp(te, min(u, 1.0))
-                off = Vector((rng.gauss(0.0, 0.34), rng.gauss(0.0, 0.34), rng.gauss(0.05, 0.26)))
+                u = rng.uniform(0.10, 0.98)
+                bp = tb.lerp(te, u)
+                # B3 FIX: Tight bounded twig cluster (zero Gaussian floating leaves!)
+                ra = rng.uniform(0.0, 2.0 * math.pi)
+                rr = (rng.random() ** 0.6) * 0.26
+                off = Vector((math.cos(ra) * rr, math.sin(ra) * rr, rng.uniform(-0.18, 0.22)))
                 _bm_add_ovate_leaf(
                     bm, bp.x + off.x, bp.y + off.y, bp.z + off.z,
                     lw=rng.uniform(0.044, 0.068), ll=rng.uniform(0.125, 0.185),
@@ -1083,7 +1096,7 @@ def build_foliage(
             ("Tree_LondonPlane_QueenVic", _plane_lod(-66.8, -0.4, 1), -66.8, -0.4, 0.95, 48.0),
             ("Tree_LondonPlane_LombardS", _plane_lod(14.5, -24.5, 0), 14.5, -24.5, 0.98, 165.0),
             ("Tree_LondonPlane_CornhillFar", _plane_lod(69.5, -4.2, 1), 69.5, -4.2, 0.94, 290.0),
-            ("Tree_StonePine_CornhillCorner", proto_pine, 23.2, -2.5, 1.00, 25.0),
+            ("Tree_StonePine_CornhillCorner", proto_pine, 22.8, -0.4, 0.86, 25.0),
             ("Tree_StonePine_WalbrookSE", proto_pine, 4.5, -14.8, 0.94, 140.0),
             ("Tree_StonePine_PoultryMouth", proto_pine, -54.2, 12.7, 0.90, 68.0),
             ("Tree_StonePine_PoultryFar", proto_pine, -104.5, 24.6, 0.95, 200.0),

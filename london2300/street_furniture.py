@@ -580,19 +580,40 @@ def _build_bank_station_entrances(
     _bm_box(bm, 1.8, 0.045, 0.045, L * 0.22, 0.0, 0.92, mat_idx=1)
     _bm_cyl(bm, 0.024, 0.024, 0.92, L * 0.48, 0.0, 0.46, segs=8, mat_idx=1)
 
-    # Mature 2300 carved pale Portland-stone & brushed-bronze monolithic entrance totem (NO thin 2020s pole!)
-    tx_tot, ty_tot = L * 0.5 + 0.04, W * 0.5 + 0.04
-    _bm_box(bm, 0.24, 0.56, 0.30, tx_tot, ty_tot, 0.15, mat_idx=2)   # dark stone base reveal
-    _bm_box(bm, 0.20, 0.50, 2.55, tx_tot, ty_tot, 1.56, mat_idx=0)   # monolithic carved stone stele
-    # Brushed bronze frame head holding the restyled 2300 inlaid stone/bronze BANK roundel
-    _bm_box(bm, 0.22, 0.78, 0.78, tx_tot, ty_tot, 2.98, mat_idx=1)
-    _bm_box(bm, 0.24, 0.82, 0.06, tx_tot, ty_tot, 3.39, mat_idx=0)   # crisp stone cap cornice
+    # A9: Sculpted carved pale Portland-stone plinth supporting a 3D cast-bronze & glossy vitreous-enamel
+    # Underground roundel (replaces the 2020s grey steel totem completely!).
+    tx_tot, ty_tot = L * 0.5 + 0.08, W * 0.5 + 0.08
+    # Stepped carved Portland stone plinth (0..1.28 m)
+    _bm_box(bm, 0.44, 0.72, 0.16, tx_tot, ty_tot, 0.08, mat_idx=2)    # recessed shadow foot
+    _bm_box(bm, 0.40, 0.66, 0.96, tx_tot, ty_tot, 0.64, mat_idx=0)    # carved Portland plinth shaft
+    _bm_box(bm, 0.46, 0.74, 0.09, tx_tot, ty_tot, 1.16, mat_idx=0)    # projecting stone cornice cap
+    _bm_box(bm, 0.34, 0.58, 0.08, tx_tot, ty_tot, 1.24, mat_idx=1)    # cast-bronze saddle collar
+    # Short cast-bronze fluted stem rising from the stone plinth to cradle the 3D sculptural roundel
+    _bm_cyl(bm, 0.068, 0.058, 0.58, tx_tot, ty_tot, 1.56, segs=12, mat_idx=1)
+    # 3D sculpted cast-bronze outer ring + recessed vitreous-enamel annulus (centred at z = 2.18 m, facing +/-X!)
+    rz_c = 2.18
+    r_out, r_in = 0.36, 0.24
+    n_ring = 28
+    for ri in range(n_ring):
+        a0 = 2.0 * math.pi * ri / n_ring
+        a1 = 2.0 * math.pi * (ri + 1) / n_ring
+        am = 0.5 * (a0 + a1)
+        seg_len = 2.0 * math.pi * (0.5 * (r_out + r_in)) / n_ring * 1.08
+        cy_r = ty_tot + math.cos(am) * (0.5 * (r_out + r_in))
+        cz_r = rz_c + math.sin(am) * (0.5 * (r_out + r_in))
+        # Outer & inner cast-bronze bezel rims + deep terracotta-red vitreous enamel body
+        _bm_box(bm, 0.10, seg_len, (r_out - r_in), tx_tot, cy_r, cz_r, rot_x=am + math.pi * 0.5, mat_idx=5)
+        _bm_box(bm, 0.118, seg_len, 0.022, tx_tot, ty_tot + math.cos(am) * r_out, rz_c + math.sin(am) * r_out, rot_x=am + math.pi * 0.5, mat_idx=1)
+        _bm_box(bm, 0.118, seg_len, 0.022, tx_tot, ty_tot + math.cos(am) * r_in, rz_c + math.sin(am) * r_in, rot_x=am + math.pi * 0.5, mat_idx=1)
+    # 3D protruding bronze-framed deep-navy/slate enamel crossbar across the roundel (width 0.88 m)
+    _bm_box(bm, 0.135, 0.90, 0.205, tx_tot, ty_tot, rz_c, mat_idx=1)
+    _bm_box(bm, 0.146, 0.86, 0.165, tx_tot, ty_tot, rz_c, mat_idx=4)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new("Proto_BankStationEntrance")
     bm.to_mesh(mesh)
     bm.free()
-    for m in (mats.portland_clean, mats.bronze_satin, mats.portland_dark, mats.cast_iron_grate, mats.dark_iron):
+    for m in (mats.portland_clean, mats.bronze_satin, mats.portland_dark, mats.cast_iron_grate, mats.dark_iron, mats.terracotta_wall):
         mesh.materials.append(m)
 
     entrances = [
@@ -614,13 +635,14 @@ def _build_bank_station_entrances(
         cr, sr = math.cos(rot_z), math.sin(rot_z)
         px = ex + tx_tot * cr - ty_tot * sr
         py = ey + tx_tot * sr + ty_tot * cr
+        # Crisp enamel & inlaid-brass BANK crossbar nameplate on both sides of the 3D roundel
         for side in (-1.0, 1.0):
             nx, ny = side * cr, side * sr
             add_uv_quad(
                 f"{ename}_Sign_{'F' if side > 0 else 'B'}",
-                width=0.68,
-                height=0.68,
-                loc=(px + nx * 0.116, py + ny * 0.116, 2.98),
+                width=0.82,
+                height=0.16,
+                loc=(px + nx * 0.078, py + ny * 0.078, rz_c),
                 normal_xy=(nx, ny),
                 material=mats.bank_station_sign,
                 collection=coll,
@@ -735,189 +757,167 @@ def _build_stone_fountain_proto(mats: MaterialPalette) -> bpy.types.Mesh:
 
 
 def _build_cafe_set_protos(mats: MaterialPalette) -> list[bpy.types.Mesh]:
-    """Five distinct outdoor café bistro set variants (varied chair pull-out & angles, 2 vs 3 chairs,
-    different tabletop items: empty, single espresso, two cups + ceramic jug, small potted herb, slate)
-    so neighbouring tables never read as identical clones."""
+    """A10: Five distinct 2300 woven-timber outdoor café table & chair sets (bent-ash curved timber
+    frames, woven cane/linen-cord backrests & seats, warm timber-slat / honed stone tabletops —
+    zero 2020s wire bistro chairs)."""
     configs = [
-        # (chairs: [(cx, cy, rot_z), ...], items_kind)
-        ([(-0.58, -0.06, 0.18), (0.62, 0.14, math.pi - 0.38)], "two_cups"),
-        ([(-0.64, -0.14, 0.34), (0.54, 0.06, math.pi + 0.12)], "empty"),
-        ([(-0.56, 0.08, -0.22), (0.60, -0.12, math.pi - 0.15), (0.04, 0.62, -math.pi * 0.52)], "jug_cup"),
-        ([(-0.54, -0.02, 0.08), (0.66, 0.18, math.pi - 0.48)], "single_cup"),
-        ([(-0.60, 0.12, -0.32), (0.56, -0.08, math.pi + 0.24)], "herb_pot"),
+        ([(-0.62, -0.06, 0.18), (0.64, 0.14, math.pi - 0.36)], "two_cups"),
+        ([(-0.66, -0.14, 0.34), (0.58, 0.06, math.pi + 0.12)], "empty"),
+        ([(-0.58, 0.08, -0.22), (0.62, -0.12, math.pi - 0.15), (0.04, 0.64, -math.pi * 0.52)], "jug_cup"),
+        ([(-0.58, -0.02, 0.08), (0.68, 0.18, math.pi - 0.44)], "single_cup"),
+        ([(-0.62, 0.12, -0.30), (0.60, -0.08, math.pi + 0.22)], "herb_pot"),
     ]
     meshes: list[bpy.types.Mesh] = []
     for vi, (chairs, items_kind) in enumerate(configs):
         bm = bmesh.new()
-        _bm_cyl(bm, 0.22, 0.06, 0.06, 0.0, 0.0, 0.03, segs=12, mat_idx=1)
-        _bm_cyl(bm, 0.032, 0.028, 0.70, 0.0, 0.0, 0.38, segs=10, mat_idx=1)
-        _bm_cyl(bm, 0.38, 0.38, 0.032, 0.0, 0.0, 0.74, segs=18, mat_idx=0)
+        # Slots: 0=cafe_table_top (honed pale stone), 1=engineered_timber (bent-ash sculpted legs & table rim),
+        #        2=cafe_ceramic, 3=bench_timber (warm woven cane/timber slats), 4=terracotta_wall, 5=foliage_planter
+        # Sculpted splayed 3-leg timber tripod café table
+        for li in range(3):
+            la = li * (2.0 * math.pi / 3.0) + 0.35
+            _bm_cyl(bm, 0.026, 0.020, 0.74, math.cos(la) * 0.24, math.sin(la) * 0.24, 0.37, segs=8, rot_x=math.sin(la) * 0.14, rot_z=la, mat_idx=1)
+        _bm_cyl(bm, 0.42, 0.41, 0.036, 0.0, 0.0, 0.74, segs=20, mat_idx=1)
+        _bm_cyl(bm, 0.38, 0.38, 0.012, 0.0, 0.0, 0.762, segs=20, mat_idx=0)
         if items_kind == "two_cups":
-            _bm_cyl(bm, 0.055, 0.055, 0.012, 0.14, 0.08, 0.762, segs=10, mat_idx=2)
-            _bm_cyl(bm, 0.036, 0.042, 0.075, 0.14, 0.08, 0.802, segs=10, mat_idx=2)
-            _bm_cyl(bm, 0.032, 0.038, 0.085, -0.15, -0.09, 0.80, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.055, 0.055, 0.012, 0.14, 0.08, 0.774, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.036, 0.042, 0.075, 0.14, 0.08, 0.814, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.032, 0.038, 0.085, -0.15, -0.09, 0.812, segs=10, mat_idx=2)
         elif items_kind == "jug_cup":
-            _bm_cyl(bm, 0.052, 0.036, 0.14, -0.04, 0.10, 0.825, segs=12, mat_idx=2)
-            _bm_cyl(bm, 0.034, 0.038, 0.072, 0.15, -0.08, 0.795, segs=10, mat_idx=2)
-            _bm_box(bm, 0.16, 0.22, 0.012, -0.16, -0.10, 0.762, rot_z=0.32, mat_idx=3)
+            _bm_cyl(bm, 0.052, 0.036, 0.14, -0.04, 0.10, 0.838, segs=12, mat_idx=2)
+            _bm_cyl(bm, 0.034, 0.038, 0.072, 0.15, -0.08, 0.808, segs=10, mat_idx=2)
+            _bm_box(bm, 0.16, 0.22, 0.014, -0.16, -0.10, 0.775, rot_z=0.32, mat_idx=3)
         elif items_kind == "single_cup":
-            _bm_cyl(bm, 0.052, 0.052, 0.010, -0.12, 0.06, 0.761, segs=10, mat_idx=2)
-            _bm_cyl(bm, 0.032, 0.036, 0.068, -0.12, 0.06, 0.796, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.052, 0.052, 0.010, -0.12, 0.06, 0.773, segs=10, mat_idx=2)
+            _bm_cyl(bm, 0.032, 0.036, 0.068, -0.12, 0.06, 0.808, segs=10, mat_idx=2)
         elif items_kind == "herb_pot":
-            _bm_cyl(bm, 0.052, 0.064, 0.095, 0.02, -0.02, 0.804, segs=12, mat_idx=4)
-            _bm_cyl(bm, 0.078, 0.042, 0.085, 0.02, -0.02, 0.885, segs=10, mat_idx=5)
+            _bm_cyl(bm, 0.056, 0.068, 0.098, 0.02, -0.02, 0.816, segs=12, mat_idx=4)
+            _bm_cyl(bm, 0.086, 0.048, 0.095, 0.02, -0.02, 0.902, segs=10, mat_idx=5)
 
+        # Woven timber armchairs: tapered solid ash legs, woven cane seat pan, curved timber armrest bow & slatted woven back
         for cx, cy, rot_z in chairs:
             cr, sr = math.cos(rot_z), math.sin(rot_z)
-            for lx, ly in ((-0.17, -0.17), (0.17, -0.17), (-0.17, 0.17), (0.17, 0.17)):
+            for lx, ly in ((-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)):
                 wx = cx + lx * cr - ly * sr
                 wy = cy + lx * sr + ly * cr
-                _bm_cyl(bm, 0.014, 0.012, 0.45, wx, wy, 0.225, segs=6, mat_idx=1)
-            _bm_box(bm, 0.40, 0.40, 0.03, cx, cy, 0.46, rot_z=rot_z, mat_idx=3)
-            for ly in (-0.16, 0.16):
-                wx = cx - 0.19 * cr - ly * sr
-                wy = cy - 0.19 * sr + ly * cr
-                _bm_cyl(bm, 0.014, 0.012, 0.39, wx, wy, 0.655, segs=6, mat_idx=1)
-            bx = cx - 0.20 * cr
-            by = cy - 0.20 * sr
-            _bm_box(bm, 0.03, 0.38, 0.15, bx, by, 0.77, rot_z=rot_z, mat_idx=3)
+                _bm_cyl(bm, 0.022, 0.017, 0.46, wx, wy, 0.23, segs=8, mat_idx=1)
+            # Woven timber/cane seat frame & corded seat pad
+            _bm_box(bm, 0.46, 0.46, 0.042, cx, cy, 0.46, rot_z=rot_z, mat_idx=1)
+            _bm_box(bm, 0.39, 0.39, 0.030, cx, cy, 0.482, rot_z=rot_z, mat_idx=3)
+            # Curved bent-wood arm & backrest rails
+            for ly in (-0.22, 0.22):
+                wx_b = cx - 0.21 * cr - ly * sr
+                wy_b = cy - 0.21 * sr + ly * cr
+                wx_f = cx + 0.16 * cr - ly * sr
+                wy_f = cy + 0.16 * sr + ly * cr
+                _bm_cyl(bm, 0.020, 0.018, 0.38, wx_b, wy_b, 0.65, segs=8, mat_idx=1)
+                _bm_cyl(bm, 0.018, 0.016, 0.24, wx_f, wy_f, 0.58, segs=8, mat_idx=1)
+                _bm_box(bm, 0.40, 0.042, 0.032, cx - 0.02 * cr - ly * sr, cy - 0.02 * sr + ly * cr, 0.70, rot_z=rot_z, mat_idx=1)
+            # Curved upper timber crest rail + woven vertical cane slats across backrest
+            _bm_box(bm, 0.045, 0.48, 0.055, cx - 0.22 * cr, cy - 0.22 * sr, 0.82, rot_z=rot_z, mat_idx=1)
+            for si in range(5):
+                sy_s = -0.16 + si * 0.08
+                _bm_box(bm, 0.022, 0.045, 0.30, cx - 0.22 * cr - sy_s * sr, cy - 0.22 * sr + sy_s * cr, 0.64, rot_z=rot_z, mat_idx=3)
 
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         mesh = bpy.data.meshes.new(f"Proto_CafeTableSet_{vi}")
         bm.to_mesh(mesh)
         bm.free()
-        for m in (mats.cafe_table_top, mats.cafe_chair_metal, mats.cafe_ceramic, mats.bench_timber, mats.terracotta_wall, mats.foliage_planter):
+        for m in (mats.cafe_table_top, mats.engineered_timber, mats.cafe_ceramic, mats.bench_timber, mats.terracotta_wall, mats.foliage_planter):
             mesh.materials.append(m)
         meshes.append(mesh)
     return meshes
 
 
 def _build_small_details(mats: MaterialPalette, coll: bpy.types.Collection, clip: str = "A") -> None:
-    """Flush drainage grates, inspection covers, bike stands, and subtle street puddles."""
-    bm_g = bmesh.new()
-    _bm_box(bm_g, 1.15, 0.26, 0.012, 0.0, 0.0, 0.006, mat_idx=0)
-    for si in range(9):
-        sx = -0.46 + si * 0.115
-        _bm_box(bm_g, 0.065, 0.18, 0.015, sx, 0.0, 0.0075, mat_idx=1)
-    bmesh.ops.recalc_face_normals(bm_g, faces=bm_g.faces)
-    grate_mesh = bpy.data.meshes.new("Proto_DrainGrate")
-    bm_g.to_mesh(grate_mesh)
-    bm_g.free()
-    grate_mesh.materials.append(mats.cast_iron_grate)
-    grate_mesh.materials.append(mats.dark_glass)
-
+    """A3 & A10: Carved stone-edge integrated bike docks (zero Sheffield stands!), minimal flush
+    stone-infilled brass access plates (almost no visible covers!), and subtle street puddles."""
+    # Flush stone-infilled brass-rimmed micro access hatch (only 1-2 tucked near building edges!)
     bm_m = bmesh.new()
-    _bm_box(bm_m, 0.68, 0.68, 0.012, 0.0, 0.0, 0.006, mat_idx=0)
-    _bm_box(bm_m, 0.58, 0.58, 0.015, 0.0, 0.0, 0.0075, mat_idx=1)
-    for rx in (-0.20, 0.0, 0.20):
-        _bm_box(bm_m, 0.03, 0.52, 0.018, rx, 0.0, 0.009, mat_idx=0)
+    _bm_box(bm_m, 0.46, 0.46, 0.008, 0.0, 0.0, 0.003, mat_idx=0)
+    _bm_box(bm_m, 0.40, 0.40, 0.010, 0.0, 0.0, 0.004, mat_idx=1)
     bmesh.ops.recalc_face_normals(bm_m, faces=bm_m.faces)
-    manhole_mesh = bpy.data.meshes.new("Proto_InspectionCover")
+    manhole_mesh = bpy.data.meshes.new("Proto_StoneInfillHatch")
     bm_m.to_mesh(manhole_mesh)
     bm_m.free()
-    manhole_mesh.materials.append(mats.cast_iron_grate)
-    manhole_mesh.materials.append(mats.dark_iron)
+    manhole_mesh.materials.append(mats.bronze_patina)
+    manhole_mesh.materials.append(mats.portland_clean)
 
+    # A10: Bike dock integrated into a carved pale-stone edge plinth (4-bike carved stone edge with
+    # flush recessed wheel slots & low curved bronze locking loops — zero freestanding Sheffield hoops!)
     bm_b = bmesh.new()
-    for sx in (-0.36, 0.36):
-        _bm_cyl(bm_b, 0.024, 0.024, 0.74, sx, 0.0, 0.37, segs=8, mat_idx=0)
-    _bm_box(bm_b, 0.74, 0.048, 0.048, 0.0, 0.0, 0.73, mat_idx=0)
+    # Slots: 0=portland_clean (carved stone edge plinth), 1=bronze_satin (integrated locking arcs & slot trim),
+    #        2=portland_dark (recessed wheel cradle grooves)
+    dock_len = 3.40
+    _bm_box(bm_b, dock_len, 0.52, 0.34, 0.0, 0.0, 0.17, mat_idx=0)
+    _bm_box(bm_b, dock_len + 0.04, 0.56, 0.05, 0.0, 0.0, 0.355, mat_idx=0)  # chamfered stone cap
+    for k in range(4):
+        sx = -1.20 + k * 0.80
+        # Recessed wheel slot carved into the front face of the stone edge
+        _bm_box(bm_b, 0.11, 0.24, 0.28, sx, -0.22, 0.14, mat_idx=2)
+        # Integrated low satin-bronze locking loop emerging seamlessly from the stone top
+        _bm_box(bm_b, 0.036, 0.28, 0.036, sx + 0.16, -0.02, 0.56, mat_idx=1)
+        _bm_cyl(bm_b, 0.018, 0.018, 0.20, sx + 0.16, -0.14, 0.46, segs=8, mat_idx=1)
+        _bm_cyl(bm_b, 0.018, 0.018, 0.20, sx + 0.16, +0.10, 0.46, segs=8, mat_idx=1)
     bmesh.ops.recalc_face_normals(bm_b, faces=bm_b.faces)
-    stand_mesh = bpy.data.meshes.new("Proto_BikeStand")
+    stand_mesh = bpy.data.meshes.new("Proto_StoneEdgeBikeDock")
     bm_b.to_mesh(stand_mesh)
     bm_b.free()
+    stand_mesh.materials.append(mats.portland_clean)
     stand_mesh.materials.append(mats.bronze_satin)
+    stand_mesh.materials.append(mats.portland_dark)
 
     if clip == "A":
-        grate_locs = [
-            (14.5, 18.2, 24.0), (22.0, 14.5, 16.0), (31.0, 9.2, -5.0),
-            (5.2, 4.2, -18.0), (-5.8, 1.8, -12.0), (-19.2, 7.6, -8.0),
-            (-31.5, 7.8, -8.0), (-44.5, 9.2, -12.0), (-60.5, 11.4, -15.0),
-            (14.2, 2.2, -12.0),
-        ]
         cover_locs = [
-            (11.8, 16.2, 24.0), (6.5, 14.8, 22.0), (17.5, 11.4, 8.0),
-            (26.5, 12.6, 4.0), (-1.2, 6.4, -14.0), (-12.5, 6.2, -10.0),
-            (-22.8, 2.8, -8.0), (-34.2, 6.2, -8.0), (-47.5, 5.4, -12.0),
-            (-62.0, 7.8, -15.0), (38.0, 8.8, 2.0),
+            (11.8, 19.6, 24.0),
+            (-47.5, 11.8, -12.0),
         ]
         bike_racks = (
-            (33.5, 22.8, 24.0, 4),
-            (-25.5, 10.6, -8.0, 4),
-            (35.0, -3.6, -8.0, 3),
+            (34.8, 22.8, 24.0),
+            (-28.8, 10.8, -8.0),
+            (36.0, -3.6, -8.0),
         )
         puddle_specs = [
             (31.2, 19.0, 0.80, 0.58, 18.0),
             (-48.6, 11.7, 0.64, 0.48, 12.0),
             (13.2, 17.5, 0.90, 0.58, 32.0),
-            (-28.4, 5.8, 0.95, 0.54, -10.0),
-            (-39.5, 7.8, 0.82, 0.50, 8.0),
         ]
     elif clip == "B":
-        grate_locs = [
-            (-286.0, 72.0, -15.0), (-302.0, 76.2, -15.0), (-318.0, 80.5, -15.0),
-            (-334.0, 84.8, -15.0), (-352.0, 89.2, -15.0), (-370.0, 93.8, -15.0),
-            (-295.0, 64.5, -15.0), (-314.0, 69.5, -15.0), (-346.0, 77.8, -15.0),
-        ]
         cover_locs = [
-            (-289.0, 74.2, -15.0), (-306.5, 73.5, -15.0), (-321.5, 81.8, -15.0),
-            (-336.0, 78.2, -15.0), (-358.0, 86.2, -15.0), (-378.0, 91.5, -15.0),
-            (-301.0, 68.0, -15.0), (-328.0, 74.5, -15.0),
+            (-306.5, 82.8, -15.0),
         ]
         bike_racks = (
-            (-302.0, 80.5, -15.0, 4),
-            (-336.5, 72.5, -15.0, 4),
-            (-366.0, 96.2, -15.0, 3),
+            (-301.0, 81.2, -15.0),
+            (-336.5, 71.8, -15.0),
+            (-366.0, 96.2, -15.0),
         )
         puddle_specs = [
             (-309.5, 79.8, 0.72, 0.50, -15.0),
             (-333.0, 71.2, 0.68, 0.48, -15.0),
-            (-299.0, 72.5, 0.88, 0.52, -12.0),
-            (-325.0, 77.8, 0.80, 0.48, -18.0),
         ]
     else:
-        grate_locs = [
-            (-502.0, 129.8, -15.0), (-518.0, 134.0, -15.0), (-534.0, 132.5, -24.0),
-            (-548.0, 124.5, -30.0), (-562.0, 119.5, -10.0), (-578.0, 118.0, -5.0),
-            (-538.0, 111.0, -72.0), (-546.0, 102.0, -72.0),
-        ]
         cover_locs = [
-            (-508.0, 131.5, -15.0), (-524.0, 133.0, -15.0), (-536.0, 126.0, -24.0),
-            (-550.0, 118.0, -28.0), (-568.0, 116.5, -8.0), (-584.0, 115.0, -5.0),
-            (-530.0, 118.5, -45.0),
+            (-550.0, 125.0, -28.0),
         ]
         bike_racks = (
-            (-506.0, 139.0, -15.0, 4),
-            (-555.0, 127.0, -12.0, 4),
-            (-536.0, 98.0, -72.0, 3),
+            (-506.0, 139.0, -15.0),
+            (-555.0, 127.0, -12.0),
         )
         puddle_specs = [
             (-526.0, 117.5, 0.72, 0.52, -35.0),
             (-561.0, 122.5, 0.68, 0.48, -10.0),
-            (-522.0, 130.5, 0.88, 0.54, -15.0),
-            (-544.0, 122.5, 0.82, 0.50, -22.0),
         ]
 
-    for i, (gx, gy, rdeg) in enumerate(grate_locs):
-        obj = bpy.data.objects.new(f"DrainGrate_{i}", grate_mesh)
-        obj.location = (gx, gy, 0.005)
-        obj.rotation_euler = (0.0, 0.0, math.radians(rdeg))
-        link_obj(obj, coll)
-
     for i, (mx, my, rdeg) in enumerate(cover_locs):
-        obj = bpy.data.objects.new(f"InspectionCover_{i}", manhole_mesh)
-        obj.location = (mx, my, 0.005)
+        obj = bpy.data.objects.new(f"StoneAccessHatch_{i}", manhole_mesh)
+        obj.location = (mx, my, 0.002)
         obj.rotation_euler = (0.0, 0.0, math.radians(rdeg))
         link_obj(obj, coll)
 
-    for gi, (bx, by, rdeg, count) in enumerate(bike_racks):
-        rad = math.radians(rdeg)
-        tx, ty = math.cos(rad), math.sin(rad)
-        for k in range(count):
-            obj = bpy.data.objects.new(f"BikeStand_{gi}_{k}", stand_mesh)
-            obj.location = (bx + tx * k * 0.95, by + ty * k * 0.95, 0.0)
-            obj.rotation_euler = (0.0, 0.0, rad + math.pi * 0.5)
-            link_obj(obj, coll)
+    for gi, (bx, by, rdeg) in enumerate(bike_racks):
+        obj = bpy.data.objects.new(f"StoneEdgeBikeDock_{gi}", stand_mesh)
+        obj.location = (bx, by, 0.0)
+        obj.rotation_euler = (0.0, 0.0, math.radians(rdeg))
+        link_obj(obj, coll)
 
     rng = random.Random(9001 if clip == "A" else (9011 if clip == "B" else 9021))
     for pi, (px, py, rx, ry, rdeg) in enumerate(puddle_specs):

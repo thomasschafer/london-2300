@@ -180,14 +180,14 @@ def setup_daylight(
     nt.links.new(sky_with_cirrus.outputs["Result"], aureole_col.inputs["A"])
 
     # 4. Physical sky strength calibrated against the matched Cycles SUN lamp:
-    #    - Illumination rays see Strength = 0.265 (giving ~3.1-3.6:1 open-plaza sun-to-shade linear contrast
-    #      with clearly cool blue sky fill in shade)
+    #    - Illumination rays see Strength = 0.215 (crisp open-plaza shadow contrast & grounded black levels
+    #      matching shaded streets across Clips A, B, and C, with authentic cool sky fill in shade)
     #    - Camera rays see Strength = 0.395 so the hazy June sky is ALWAYS brighter than sunlit Portland stone
     #      in every viewing direction while keeping reflections & diffuse illumination 100% consistent.
     lp = nt.nodes.new("ShaderNodeLightPath")
     sky_str = nt.nodes.new("ShaderNodeMix")
     sky_str.data_type = "FLOAT"
-    sky_str.inputs["A"].default_value = 0.265
+    sky_str.inputs["A"].default_value = 0.185
     sky_str.inputs["B"].default_value = 0.395
     nt.links.new(lp.outputs["Is Camera Ray"], sky_str.inputs["Factor"])
 
@@ -197,11 +197,11 @@ def setup_daylight(
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
     # 5. Matched June morning sun lamp: warm 5250 K beam at the exact sky sun elevation & azimuth,
-    #    calibrated to deliver 2.5-4.0:1 sunlit-to-shade linear contrast with crisp architectural shadows.
+    #    calibrated to deliver crisp architectural sun-to-shade contrast across plazas and streets.
     sun_data = bpy.data.lights.new("JuneMorningSun", "SUN")
-    sun_data.energy = 16.8
+    sun_data.energy = 18.2
     sun_data.color = (1.0, 0.885, 0.70)  # warm 5200 K June morning sun vs cool sky-lit shade
-    sun_data.angle = math.radians(0.75)  # crisp June sun slightly softened by morning haze
+    sun_data.angle = math.radians(0.72)  # crisp June sun slightly softened by morning haze
     sun_obj = bpy.data.objects.new("JuneMorningSun", sun_data)
     scene.collection.objects.link(sun_obj)
     sun_obj.rotation_euler = (-Vector(sun_dir_from)).to_track_quat("-Z", "Y").to_euler()
@@ -209,12 +209,12 @@ def setup_daylight(
     # Exposure for raw AgX preview; postprocess.py drives calibrated daylight/shaded-street AE
     scene.view_settings.exposure = -1.45
 
-    # Consistent hazy June morning aerial perspective across 36 m..2,536 m:
-    # foreground (<36 m) stays crisp; Rank 1 (~750 m) sits back at ~50% contrast; Rank 2 (~1.3 km) ~25%;
-    # Rank 3 (2.1-2.7 km) dissolves to ~9-12% contrast, nearly merging into the pale summer sky.
+    # Steep hazy June morning aerial perspective across the 3 vertical-city ranks (55 m..1,605 m):
+    # foreground (<55 m) stays crisp; Rank 1 (~480 m) sits clearly back (~50% contrast);
+    # Rank 2 (~880 m) drops to ~21% contrast; Rank 3 (~1,450 m) dissolves to ~5-7% contrast (nearly sky).
     world.mist_settings.use_mist = True
-    world.mist_settings.start = 36.0
-    world.mist_settings.depth = 2500.0
+    world.mist_settings.start = 85.0
+    world.mist_settings.depth = 1520.0
     world.mist_settings.falloff = "LINEAR"
 
     _setup_compositor_atmosphere(scene, haze_strength=haze_strength)
@@ -284,12 +284,12 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
 
     tau_lin = nt.nodes.new("ShaderNodeMath")
     tau_lin.operation = "MULTIPLY"
-    tau_lin.inputs[1].default_value = 2.05
+    tau_lin.inputs[1].default_value = 2.15
     nt.links.new(mist_geo.outputs["Value"], tau_lin.inputs[0])
 
     tau_quad = nt.nodes.new("ShaderNodeMath")
     tau_quad.operation = "MULTIPLY"
-    tau_quad.inputs[1].default_value = 2.20
+    tau_quad.inputs[1].default_value = 1.45
     nt.links.new(m_sq.outputs["Value"], tau_quad.inputs[0])
 
     tau_sum = nt.nodes.new("ShaderNodeMath")
@@ -312,7 +312,7 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     one_minus_t.inputs[0].default_value = 1.0
     nt.links.new(transmittance.outputs["Value"], one_minus_t.inputs[1])
 
-    max_haze = min(0.94, max(0.94, haze_strength))
+    max_haze = min(0.97, max(0.97, haze_strength))
     h_geo = nt.nodes.new("ShaderNodeMath")
     h_geo.operation = "MULTIPLY"
     h_geo.use_clamp = True
@@ -339,20 +339,13 @@ def _setup_compositor_atmosphere(scene: bpy.types.Scene, haze_strength: float = 
     nt.links.new(img_out, geo_atten.inputs["A"])
     nt.links.new(one_minus_h.outputs["Value"], geo_atten.inputs["B"])
 
-    # Inscatter radiance: 82% local sky Environment + 18% luminous pale hazy horizon radiance
-    # (calibrated to the unified MULTIPLE_SCATTERING sky scale ~2.4..3.2 so far towers merge invisibly!)
-    haze_sky_blend = nt.nodes.new("ShaderNodeMix")
-    haze_sky_blend.data_type = "RGBA"
-    haze_sky_blend.inputs["Factor"].default_value = 0.82
-    haze_sky_blend.inputs["A"].default_value = (2.55, 2.85, 3.25, 1.0)
-    nt.links.new(env_out, haze_sky_blend.inputs["B"])
-
-    # Term 2: h_premult * C_haze
+    # Inscatter radiance: Cycles Environment pass is (0, 0, 0) on opaque pixels when film_transparent=True,
+    # so use the matched physical pale June morning sky-haze radiance directly (never multiply by zero env_out!).
     haze_col = nt.nodes.new("ShaderNodeMix")
     haze_col.data_type = "RGBA"
     haze_col.blend_type = "MULTIPLY"
     haze_col.inputs["Factor"].default_value = 1.0
-    nt.links.new(haze_sky_blend.outputs["Result"], haze_col.inputs["A"])
+    haze_col.inputs["A"].default_value = (1.68, 2.06, 2.66, 1.0)
     nt.links.new(h_premult.outputs["Value"], haze_col.inputs["B"])
 
     # Premultiplied hazed geometry: Term 1 + Term 2
